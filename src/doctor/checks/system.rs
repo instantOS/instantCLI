@@ -86,7 +86,7 @@ impl DoctorCheck for ClockSynchronizationCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some("Enable systemd network time synchronization with timedatectl".to_string())
     }
 
@@ -283,7 +283,7 @@ impl DoctorCheck for PendingUpdatesCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some(
             "Install pacman-contrib if needed and update system packages with pacman -Syu"
                 .to_string(),

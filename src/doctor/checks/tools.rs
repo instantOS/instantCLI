@@ -109,7 +109,7 @@ impl DoctorCheck for GitConfigCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some("Run 'git config --global user.name \"Your Name\"' and 'git config --global user.email \"you@example.com\"'".to_string())
     }
 }
@@ -183,7 +183,7 @@ impl DoctorCheck for BatCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some("Run 'bat cache --build' to rebuild the cache".to_string())
     }
 
@@ -276,7 +276,7 @@ impl DoctorCheck for FzfVersionCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some(
             "Install mise and use it to install fzf and other CLI tools (starship, zoxide, lazygit, delta)"
                 .to_string(),

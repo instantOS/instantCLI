@@ -44,7 +44,7 @@ impl DoctorCheck for InternetCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some("Run nmtui to configure your network interface.".to_string())
     }
 
@@ -143,7 +143,7 @@ impl DoctorCheck for PacmanMirrorCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some("Test configured fallback mirrors and promote the first healthy one".to_string())
     }
 
@@ -219,7 +219,7 @@ impl DoctorCheck for InstantRepoCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some("Add InstantOS repository configuration to /etc/pacman.conf".to_string())
     }
 
@@ -279,7 +279,7 @@ impl DoctorCheck for InstantKeyringCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some("Import and trust the bundled instantOS public key (works offline)".into())
     }
 

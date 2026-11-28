@@ -130,7 +130,7 @@ impl DoctorMenuItem {
             action: Some(MenuAction::FixAll),
             status: "ALL".to_string(),
             message: "Apply all available fixes".to_string(),
-            fix_message: None,
+            remediation_message: None,
             check_id: None,
         })
     }
@@ -222,7 +222,7 @@ pub struct FixableIssue {
     pub action: Option<MenuAction>,
     pub status: String,
     pub message: String,
-    pub fix_message: Option<String>,
+    pub remediation_message: Option<String>,
 }
 
 impl FixableIssue {
@@ -233,7 +233,7 @@ impl FixableIssue {
             action: None,
             status: result.status.status_text().to_string(),
             message: result.status.message().to_string(),
-            fix_message: result.fix_message.clone(),
+            remediation_message: result.remediation_message.clone(),
         }
     }
 
@@ -260,16 +260,16 @@ impl FixableIssue {
         } else {
             builder = builder.field("Current Status", &self.message);
 
-            if let Some(fix_msg) = &self.fix_message {
+            if let Some(remediation) = &self.remediation_message {
                 let label = if manual {
                     "Manual remediation:"
                 } else {
-                    "Available Fix:"
+                    "Automatic fix:"
                 };
                 builder = builder
                     .blank()
                     .line(colors::MAUVE, None, label)
-                    .text(fix_msg);
+                    .text(remediation);
             } else if self.action != Some(MenuAction::FixAll) {
                 builder = builder
                     .blank()
@@ -349,7 +349,7 @@ pub struct ViewableCheck {
     pub status: String,
     pub message: String,
     pub details: Option<String>,
-    pub fix_message: Option<String>,
+    pub remediation_message: Option<String>,
 }
 
 impl ViewableCheck {
@@ -360,7 +360,7 @@ impl ViewableCheck {
             status: result.status.status_text().to_string(),
             message: result.status.message().to_string(),
             details: result.details.clone(),
-            fix_message: result.fix_message.clone(),
+            remediation_message: result.remediation_message.clone(),
         }
     }
 
@@ -376,10 +376,10 @@ impl ViewableCheck {
             lines.push(details.clone());
         }
 
-        if let Some(fix_message) = &self.fix_message {
+        if let Some(remediation_message) = &self.remediation_message {
             lines.push(String::new());
             lines.push("Remediation:".to_string());
-            lines.push(fix_message.clone());
+            lines.push(remediation_message.clone());
         }
 
         lines.push(String::new());
@@ -427,10 +427,10 @@ impl FzfSelectable for ViewableCheck {
             builder = builder.text(details).blank();
         }
 
-        if let Some(fix_message) = &self.fix_message {
+        if let Some(remediation_message) = &self.remediation_message {
             builder = builder
                 .line(colors::MAUVE, None, "Remediation:")
-                .text(fix_message)
+                .text(remediation_message)
                 .blank();
         }
 
@@ -442,7 +442,7 @@ impl FzfSelectable for ViewableCheck {
     }
 }
 
-/// Show available fixes (only for fixable failures)
+/// Show automatic fixes and manual remediation guidance for failing checks.
 pub fn show_available_fixes(results: &[CheckResult]) {
     use colored::*;
 
@@ -455,10 +455,12 @@ pub fn show_available_fixes(results: &[CheckResult]) {
         })
         .collect();
 
-    let non_fixable_failures: Vec<_> = results
+    let non_fixable_issues: Vec<_> = results
         .iter()
         .filter(|result| {
-            matches!(result.status, CheckStatus::Fail { .. }) && !result.status.is_fixable()
+            (matches!(result.status, CheckStatus::Fail { .. })
+                || matches!(result.status, CheckStatus::Warning { .. }))
+                && !result.status.is_fixable()
         })
         .collect();
 
@@ -471,7 +473,7 @@ pub fn show_available_fixes(results: &[CheckResult]) {
                         serde_json::json!({
                             "name": result.name,
                             "id": result.check_id,
-                            "fix_message": result.fix_message,
+                            "remediation_message": result.remediation_message,
                         })
                     })
                     .collect();
@@ -491,14 +493,16 @@ pub fn show_available_fixes(results: &[CheckResult]) {
                 );
             }
 
-            if !non_fixable_failures.is_empty() {
-                let manual_data: Vec<_> = non_fixable_failures
+            if !non_fixable_issues.is_empty() {
+                let manual_data: Vec<_> = non_fixable_issues
                     .iter()
                     .map(|result| {
                         serde_json::json!({
                             "name": result.name,
                             "id": result.check_id,
+                            "status": result.status.status_text(),
                             "message": result.status.message(),
+                            "remediation_message": result.remediation_message,
                         })
                     })
                     .collect();
@@ -523,7 +527,7 @@ pub fn show_available_fixes(results: &[CheckResult]) {
                 let fixes_msg = "\nAvailable fixes:".bold().yellow();
                 println!("{fixes_msg}");
                 for (i, result) in fixable_issues.iter().enumerate() {
-                    if let Some(ref msg) = result.fix_message {
+                    if let Some(ref msg) = result.remediation_message {
                         let check_name = result.name.bright_cyan();
                         let mut lines = msg.lines();
                         if let Some(first_line) = lines.next() {
@@ -540,12 +544,23 @@ pub fn show_available_fixes(results: &[CheckResult]) {
                 }
             }
 
-            if !non_fixable_failures.is_empty() {
+            if !non_fixable_issues.is_empty() {
                 let manual_msg = "\nRequires manual intervention:".bold().red();
                 println!("{manual_msg}");
-                for (i, result) in non_fixable_failures.iter().enumerate() {
+                for (i, result) in non_fixable_issues.iter().enumerate() {
                     let check_name = result.name.bright_magenta();
-                    println!("  {} {}: {}", i + 1, check_name, result.status.message());
+                    println!(
+                        "  {} {} {}: {}",
+                        i + 1,
+                        result.status.status_text(),
+                        check_name,
+                        result.status.message()
+                    );
+                    if let Some(ref msg) = result.remediation_message {
+                        for line in msg.lines() {
+                            println!("     {}", line);
+                        }
+                    }
                 }
             }
         }
@@ -593,7 +608,7 @@ pub fn should_escalate(check: &dyn super::DoctorCheck) -> Result<bool> {
     let message = format!(
         "Apply fix for '{}'? This requires administrator privileges.\nFix: {}",
         check.name(),
-        check.fix_message().unwrap_or_default()
+        check.remediation_message().unwrap_or_default()
     );
 
     match FzfWrapper::confirm(&message)
@@ -678,7 +693,7 @@ mod tests {
             name: check_id.to_string(),
             check_id: check_id.to_string(),
             status,
-            fix_message: None,
+            remediation_message: None,
             details: None,
         }
     }

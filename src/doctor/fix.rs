@@ -568,9 +568,35 @@ pub async fn fix_all_checks(max_concurrency: usize) -> Result<()> {
 /// The menu stays alive across fixes: after each run the checks are executed
 /// again, the outcome is shown in a dialog, and a refreshed menu is displayed.
 pub async fn run_doctor_menu(max_concurrency: usize) -> Result<()> {
+    let mut backend = LiveDoctorMenuBackend { max_concurrency };
+    run_doctor_menu_with(&mut backend).await
+}
+
+#[async_trait::async_trait]
+trait DoctorMenuBackend {
+    async fn run_checks(&mut self) -> Vec<CheckResult>;
+    async fn apply_fixes(&mut self, issues: Vec<FixableIssue>) -> Result<()>;
+}
+
+struct LiveDoctorMenuBackend {
+    max_concurrency: usize,
+}
+
+#[async_trait::async_trait]
+impl DoctorMenuBackend for LiveDoctorMenuBackend {
+    async fn run_checks(&mut self) -> Vec<CheckResult> {
+        run_all_checks(REGISTRY.all_checks(), self.max_concurrency).await
+    }
+
+    async fn apply_fixes(&mut self, issues: Vec<FixableIssue>) -> Result<()> {
+        fix_selected_checks(issues).await
+    }
+}
+
+async fn run_doctor_menu_with<B: DoctorMenuBackend>(backend: &mut B) -> Result<()> {
     use super::ui::run_success_menu;
 
-    let mut results = run_all_checks(REGISTRY.all_checks(), max_concurrency).await;
+    let mut results = backend.run_checks().await;
     let mut cursor = MenuCursor::new();
 
     loop {
@@ -663,8 +689,8 @@ pub async fn run_doctor_menu(max_concurrency: usize) -> Result<()> {
 
                 if selected.iter().any(|i| i.is_action(MenuAction::FixAll)) {
                     let before = results.clone();
-                    let fix_result = fix_selected_checks(all_issues).await;
-                    results = run_all_checks(REGISTRY.all_checks(), max_concurrency).await;
+                    let fix_result = backend.apply_fixes(all_issues).await;
+                    results = backend.run_checks().await;
                     let fix_error = fix_result.err();
                     show_fix_result_dialog(&before, &results, fix_error.as_ref());
                     continue;
@@ -693,8 +719,8 @@ pub async fn run_doctor_menu(max_concurrency: usize) -> Result<()> {
                 }
 
                 let before = results.clone();
-                let fix_result = fix_selected_checks(issues).await;
-                results = run_all_checks(REGISTRY.all_checks(), max_concurrency).await;
+                let fix_result = backend.apply_fixes(issues).await;
+                results = backend.run_checks().await;
                 let fix_error = fix_result.err();
                 show_fix_result_dialog(&before, &results, fix_error.as_ref());
 
@@ -816,9 +842,9 @@ fn show_manual_issues(issues: &[FixableIssue]) {
             "{} {}: {}",
             issue.status, issue.name, issue.message
         ));
-        if let Some(fix_message) = &issue.fix_message {
+        if let Some(remediation_message) = &issue.remediation_message {
             lines.push(String::new());
-            lines.push(fix_message.clone());
+            lines.push(remediation_message.clone());
         }
     }
 
@@ -848,7 +874,7 @@ mod tests {
             name: format!("{check_id} name"),
             check_id: check_id.to_string(),
             status,
-            fix_message: Some("fix it".to_string()),
+            remediation_message: Some("fix it".to_string()),
             details: None,
         }
     }
@@ -1026,5 +1052,158 @@ mod tests {
         let summary = fix_result_summary(&before, &before, Some(&error));
 
         assert!(summary.contains("Fix error: sudo was cancelled"));
+    }
+
+    struct FakeDoctorMenuBackend {
+        runs: std::collections::VecDeque<Vec<CheckResult>>,
+        fixes: std::collections::VecDeque<std::result::Result<(), String>>,
+        checks_run: usize,
+        applied: Vec<Vec<String>>,
+    }
+
+    impl FakeDoctorMenuBackend {
+        fn new(runs: Vec<Vec<CheckResult>>) -> Self {
+            Self {
+                runs: runs.into(),
+                fixes: std::collections::VecDeque::new(),
+                checks_run: 0,
+                applied: Vec::new(),
+            }
+        }
+
+        fn with_fix_error(mut self, message: &str) -> Self {
+            self.fixes.push_back(Err(message.to_string()));
+            self
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl DoctorMenuBackend for FakeDoctorMenuBackend {
+        async fn run_checks(&mut self) -> Vec<CheckResult> {
+            self.checks_run += 1;
+            self.runs
+                .pop_front()
+                .expect("test did not script enough check runs")
+        }
+
+        async fn apply_fixes(&mut self, issues: Vec<FixableIssue>) -> Result<()> {
+            self.applied.push(
+                issues
+                    .iter()
+                    .filter_map(|issue| issue.check_id.clone())
+                    .collect(),
+            );
+
+            match self.fixes.pop_front().unwrap_or(Ok(())) {
+                Ok(()) => Ok(()),
+                Err(message) => Err(anyhow::anyhow!(message)),
+            }
+        }
+    }
+
+    fn fixable_result(check_id: &str) -> CheckResult {
+        result(
+            check_id,
+            CheckStatus::Fail {
+                message: "broken".to_string(),
+                fixable: true,
+            },
+        )
+    }
+
+    #[tokio::test]
+    async fn doctor_menu_back_returns_without_applying_fixes() {
+        use crate::menu_utils::{MockQueue, scripted_responses_remaining};
+
+        let mut backend = FakeDoctorMenuBackend::new(vec![vec![fixable_result("fzf-version")]]);
+        let _mock = MockQueue::new().multi_select(vec![3]).guard();
+
+        run_doctor_menu_with(&mut backend).await.unwrap();
+
+        assert_eq!(backend.checks_run, 1);
+        assert!(backend.applied.is_empty());
+        assert_eq!(scripted_responses_remaining(), 0);
+    }
+
+    #[tokio::test]
+    async fn doctor_menu_cancel_returns_without_applying_fixes() {
+        use crate::menu_utils::{MockQueue, scripted_responses_remaining};
+
+        let mut backend = FakeDoctorMenuBackend::new(vec![vec![fixable_result("fzf-version")]]);
+        let _mock = MockQueue::new().cancel_selection().guard();
+
+        run_doctor_menu_with(&mut backend).await.unwrap();
+
+        assert_eq!(backend.checks_run, 1);
+        assert!(backend.applied.is_empty());
+        assert_eq!(scripted_responses_remaining(), 0);
+    }
+
+    #[tokio::test]
+    async fn doctor_menu_refreshes_after_fixing_a_single_issue() {
+        use crate::menu_utils::{MockQueue, scripted_responses_remaining};
+
+        let mut backend = FakeDoctorMenuBackend::new(vec![
+            vec![fixable_result("fzf-version")],
+            vec![result(
+                "fzf-version",
+                CheckStatus::Pass("up to date".to_string()),
+            )],
+        ]);
+        let _mock = MockQueue::new()
+            .multi_select(vec![2])
+            .message_ack()
+            .cancel_selection()
+            .guard();
+
+        run_doctor_menu_with(&mut backend).await.unwrap();
+
+        assert_eq!(backend.checks_run, 2);
+        assert_eq!(backend.applied, vec![vec!["fzf-version".to_string()]]);
+        assert_eq!(scripted_responses_remaining(), 0);
+    }
+
+    #[tokio::test]
+    async fn doctor_menu_shows_non_fixable_issues_and_stays_open() {
+        use crate::menu_utils::{MockQueue, scripted_responses_remaining};
+
+        let mut backend = FakeDoctorMenuBackend::new(vec![vec![result(
+            "git-config",
+            CheckStatus::Fail {
+                message: "not configured".to_string(),
+                fixable: false,
+            },
+        )]]);
+        let _mock = MockQueue::new()
+            .multi_select(vec![1])
+            .message_ack()
+            .multi_select(vec![2])
+            .guard();
+
+        run_doctor_menu_with(&mut backend).await.unwrap();
+
+        assert_eq!(backend.checks_run, 1);
+        assert!(backend.applied.is_empty());
+        assert_eq!(scripted_responses_remaining(), 0);
+    }
+
+    #[tokio::test]
+    async fn doctor_menu_surfaces_fix_errors_and_returns_to_the_menu() {
+        use crate::menu_utils::{MockQueue, scripted_responses_remaining};
+
+        let issue = fixable_result("fzf-version");
+        let mut backend = FakeDoctorMenuBackend::new(vec![vec![issue.clone()], vec![issue]])
+            .with_fix_error("simulated fix failure");
+        let _mock = MockQueue::new()
+            .multi_select(vec![2])
+            .message_ack()
+            .multi_select(vec![3])
+            .guard();
+
+        run_doctor_menu_with(&mut backend).await.unwrap();
+
+        assert_eq!(backend.checks_run, 2);
+        assert_eq!(backend.applied, vec![vec!["fzf-version".to_string()]]);
+        assert_eq!(scripted_responses_remaining(), 0);
     }
 }

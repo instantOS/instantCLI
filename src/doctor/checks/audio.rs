@@ -102,7 +102,7 @@ impl DoctorCheck for PipewireSessionManagerCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some(
             "Install wireplumber with: pacman -S wireplumber, then enable it with: systemctl --user enable --now wireplumber"
                 .to_string(),

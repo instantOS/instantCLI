@@ -74,11 +74,29 @@ impl DoctorCheck for PacmanCacheCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some("Clean pacman cache using paccache (keeps last 3 versions)".to_string())
     }
 
     async fn fix(&self) -> Result<()> {
+        use crate::common::deps::PACMAN_CONTRIB;
+        use crate::common::package::{InstallResult, ensure_all};
+
+        // paccache is part of pacman-contrib. Install it on demand so the
+        // doctor does not require pacman-contrib just to open.
+        if which::which("paccache").is_err() {
+            match ensure_all(&[&PACMAN_CONTRIB])? {
+                InstallResult::Installed | InstallResult::AlreadyInstalled => {}
+                _ => return Err(anyhow::anyhow!("pacman-contrib installation cancelled")),
+            }
+
+            if which::which("paccache").is_err() {
+                return Err(anyhow::anyhow!(
+                    "paccache is still unavailable after installing pacman-contrib"
+                ));
+            }
+        }
+
         // Use paccache to clean old packages, keeping last 3 versions
         let status = TokioCommand::new("paccache").arg("-r").status().await?;
 
@@ -174,7 +192,7 @@ impl DoctorCheck for PacmanStaleDownloadsCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some("Remove stale download directories from pacman cache".to_string())
     }
 
@@ -284,7 +302,7 @@ impl DoctorCheck for TrashBinSizeCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some("Empty the trash bin".to_string())
     }
 
@@ -619,7 +637,7 @@ impl DoctorCheck for SmartHealthCheck {
         CheckStatus::Pass(format!("All {} drive(s) healthy", healthy_drives.len()))
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some("Install smartmontools and enable smartd service".to_string())
     }
 
@@ -759,7 +777,7 @@ impl DoctorCheck for PacmanDbSyncCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some("Refresh pacman database with pacman -Sy".to_string())
     }
 
@@ -877,7 +895,7 @@ impl DoctorCheck for YayCacheCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some("Clear yay cache to free up disk space".to_string())
     }
 

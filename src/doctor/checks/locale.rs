@@ -50,7 +50,7 @@ impl DoctorCheck for LocaleCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some("Generate and set a UTF-8 locale (e.g., en_US.UTF-8)".to_string())
     }
 

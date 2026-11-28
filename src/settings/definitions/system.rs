@@ -234,7 +234,6 @@ impl Setting for SystemDoctor {
             .title("System Diagnostics")
             .icon(NerdFont::ShieldCheck)
             .summary("Run system diagnostics to check for common issues and available fixes.")
-            .requirements(vec![&PACMAN_CONTRIB])
             .search_keywords(&["health", "doctor"])
             .build()
     }
@@ -540,4 +539,19 @@ fn calculate_dir_size(path: &str) -> Result<u64> {
     }
 
     Ok(total_size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doctor_setting_has_no_platform_specific_requirements() {
+        let metadata = SystemDoctor.metadata();
+
+        assert!(
+            metadata.requirements.is_empty(),
+            "doctor checks handle their own dependencies so the menu opens on every supported distro"
+        );
+    }
 }

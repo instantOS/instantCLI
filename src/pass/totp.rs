@@ -1,16 +1,23 @@
 //! Local TOTP generation, including Steam Guard's non-standard encoder.
 //!
-//! `pass otp` shells out to `oathtool`, which only supports 6/7/8-digit
-//! standard TOTP. Steam Guard tokens use a 5-digit code over a custom base-26
-//! alphabet (`encoder=steam` in the otpauth URI), which oathtool rejects. This
-//! module parses an `otpauth://` URI and generates the code ourselves so those
-//! entries work without any external OTP helper.
+//! `pass otp` shells out to `oathtool` and parses entries with shell word
+//! splitting, so URIs containing unescaped spaces break even though their
+//! secret is valid. This module parses `otpauth://` URIs and generates TOTP
+//! codes ourselves; only HOTP entries are delegated to `pass otp`.
 
 use anyhow::{Result, anyhow, bail};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha1::Sha1;
+use sha2::{Sha256, Sha512};
 
 const STEAM_ALPHABET: &[u8] = b"23456789BCDFGHJKMNPQRTVWXY";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Algorithm {
+    Sha1,
+    Sha256,
+    Sha512,
+}
 
 /// A parsed `otpauth://totp/...` URI.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +25,7 @@ pub(super) struct OtpAuth {
     secret: Vec<u8>,
     digits: u32,
     period: u64,
+    algorithm: Algorithm,
     steam: bool,
     issuer: Option<String>,
     account: Option<String>,
@@ -47,6 +55,7 @@ impl OtpAuth {
         let mut secret: Option<Vec<u8>> = None;
         let mut digits: u32 = 6;
         let mut period: u64 = 30;
+        let mut algorithm = Algorithm::Sha1;
         let mut steam = label_issuer
             .as_deref()
             .is_some_and(|value| value.trim().eq_ignore_ascii_case("steam"));
@@ -72,6 +81,7 @@ impl OtpAuth {
                         .parse()
                         .map_err(|_| anyhow!("Invalid period value in otpauth URI: {value}"))?
                 }
+                "algorithm" => algorithm = parse_algorithm(&value)?,
                 "encoder" => steam = value.eq_ignore_ascii_case("steam"),
                 "issuer" => {
                     if value.eq_ignore_ascii_case("steam") {
@@ -103,6 +113,7 @@ impl OtpAuth {
             secret,
             digits,
             period,
+            algorithm,
             steam,
             issuer,
             account,
@@ -119,12 +130,6 @@ impl OtpAuth {
         self.account.as_deref()
     }
 
-    /// Whether `oathtool`/`pass otp` can handle this entry. Steam-encoded and
-    /// non-6/7/8-digit tokens must be generated locally instead.
-    pub(super) fn oathtool_supported(&self) -> bool {
-        !self.steam && matches!(self.digits, 6..=8)
-    }
-
     /// Generate the current code using the system clock.
     pub(super) fn generate(&self) -> Result<String> {
         let now = std::time::SystemTime::now()
@@ -136,7 +141,12 @@ impl OtpAuth {
 
     fn generate_at(&self, unix_time: u64) -> String {
         let counter = unix_time / self.period;
-        let hmac = hmac_sha1(&self.secret, &counter.to_be_bytes());
+        let counter = counter.to_be_bytes();
+        let hmac = match self.algorithm {
+            Algorithm::Sha1 => hmac_sha1(&self.secret, &counter),
+            Algorithm::Sha256 => hmac_sha256(&self.secret, &counter),
+            Algorithm::Sha512 => hmac_sha512(&self.secret, &counter),
+        };
 
         // Dynamic truncation (RFC 4226).
         let offset = (hmac[hmac.len() - 1] & 0x0f) as usize;
@@ -166,13 +176,15 @@ fn steam_encode(mut full: u32) -> String {
 
 /// Validate an `otpauth://` URI before it is stored.
 ///
-/// TOTP entries are parsed fully so invalid secrets and parameters are rejected
-/// before they reach `pass otp`. HOTP entries are left to `pass-otp`, which
-/// supports them but is not implemented locally.
+/// TOTP entries are parsed and generated once so invalid secrets, parameters,
+/// and algorithms are rejected before they reach the password store. HOTP
+/// entries are left to `pass-otp`, which supports them but is not implemented
+/// locally.
 pub(super) fn validate_otp_uri(uri: &str) -> Result<()> {
     let uri = uri.trim();
     if uri.starts_with("otpauth://totp/") {
-        OtpAuth::parse(uri).map(|_| ())
+        OtpAuth::parse(uri)?.generate()?;
+        Ok(())
     } else if uri.starts_with("otpauth://hotp/") {
         Ok(())
     } else {
@@ -180,8 +192,30 @@ pub(super) fn validate_otp_uri(uri: &str) -> Result<()> {
     }
 }
 
+fn parse_algorithm(value: &str) -> Result<Algorithm> {
+    let normalized = value.trim().to_ascii_uppercase().replace(['-', '_'], "");
+    match normalized.as_str() {
+        "SHA1" => Ok(Algorithm::Sha1),
+        "SHA256" => Ok(Algorithm::Sha256),
+        "SHA512" => Ok(Algorithm::Sha512),
+        _ => bail!("Unsupported algorithm in otpauth URI: {value}"),
+    }
+}
+
 fn hmac_sha1(key: &[u8], data: &[u8]) -> Vec<u8> {
     let mut mac = Hmac::<Sha1>::new_from_slice(key).expect("HMAC accepts keys of any size");
+    mac.update(data);
+    mac.finalize().into_bytes().to_vec()
+}
+
+fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts keys of any size");
+    mac.update(data);
+    mac.finalize().into_bytes().to_vec()
+}
+
+fn hmac_sha512(key: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut mac = Hmac::<Sha512>::new_from_slice(key).expect("HMAC accepts keys of any size");
     mac.update(data);
     mac.finalize().into_bytes().to_vec()
 }
@@ -299,7 +333,6 @@ mod tests {
         ))
         .unwrap();
         assert!(auth.steam);
-        assert!(!auth.oathtool_supported());
         // Cross-checked against an independent Python implementation of the
         // Steam Guard algorithm.
         assert_eq!(auth.generate_at(1111111111), "5PP3V");
@@ -313,7 +346,6 @@ mod tests {
         ))
         .unwrap();
         assert!(auth.steam);
-        assert!(!auth.oathtool_supported());
     }
 
     #[test]
@@ -321,7 +353,6 @@ mod tests {
         let auth =
             OtpAuth::parse(&format!("otpauth://totp/Steam:user?secret={RFC_SECRET}")).unwrap();
         assert!(auth.steam);
-        assert!(!auth.oathtool_supported());
         assert_eq!(auth.generate_at(1111111111), "5PP3V");
     }
 
@@ -331,13 +362,48 @@ mod tests {
         assert!(validate_otp_uri(&uri).is_ok());
         let auth = OtpAuth::parse(&uri).unwrap();
         assert!(auth.steam);
-        assert!(!auth.oathtool_supported());
     }
 
     #[test]
-    fn standard_entry_is_oathtool_supported() {
-        let auth = OtpAuth::parse(&format!("otpauth://totp/test?secret={RFC_SECRET}")).unwrap();
-        assert!(auth.oathtool_supported());
+    fn generates_sha256_and_sha512_codes() {
+        let sha256 = OtpAuth::parse(&format!(
+            "otpauth://totp/test?secret={RFC_SECRET}&digits=8&period=30&algorithm=SHA256"
+        ))
+        .unwrap();
+        assert_eq!(sha256.generate_at(59), "32247374");
+        assert_eq!(sha256.generate_at(1111111109), "34756375");
+
+        let sha512 = OtpAuth::parse(&format!(
+            "otpauth://totp/test?secret={RFC_SECRET}&digits=8&period=30&algorithm=sha512"
+        ))
+        .unwrap();
+        assert_eq!(sha512.generate_at(59), "69342147");
+        assert_eq!(sha512.generate_at(1111111109), "63049338");
+    }
+
+    #[test]
+    fn tolerates_unescaped_spaces_in_label_and_issuer() {
+        let uri = "otpauth://totp/Shko Online's App:sales%40shko.online?secret=OFYGYRIFFJBVQ5DC&issuer=Shko Online's App&algorithm=sha1&digits=6&period=30";
+        let auth = OtpAuth::parse(uri).unwrap();
+        assert_eq!(auth.issuer(), Some("Shko Online's App"));
+        assert_eq!(auth.account(), Some("sales@shko.online"));
+        // Cross-checked against an independent Python implementation.
+        assert_eq!(auth.generate_at(1111111111), "427128");
+    }
+
+    #[test]
+    fn rejects_unsupported_algorithms() {
+        let uri = format!("otpauth://totp/test?secret={RFC_SECRET}&algorithm=SHA384");
+        let error = OtpAuth::parse(&uri).unwrap_err();
+        assert!(error.to_string().contains("Unsupported algorithm"));
+    }
+
+    #[test]
+    fn accepts_algorithm_spelling_variants() {
+        for value in ["SHA1", "sha1", "SHA-1"] {
+            let uri = format!("otpauth://totp/test?secret={RFC_SECRET}&algorithm={value}");
+            assert!(OtpAuth::parse(&uri).is_ok(), "{value} should be accepted");
+        }
     }
 
     #[test]
