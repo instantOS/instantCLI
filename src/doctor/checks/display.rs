@@ -84,7 +84,7 @@ impl DoctorCheck for SwayDisplayCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some("Set all displays to their maximum resolution and refresh rate".to_string())
     }
 
@@ -195,7 +195,7 @@ impl DoctorCheck for SwaySetupCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some(format!(
             "Run `{}` setup sway to regenerate and reload the Sway config",
             env!("CARGO_BIN_NAME")

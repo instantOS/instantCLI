@@ -168,7 +168,7 @@ impl DoctorCheck for NerdFontCheck {
         Self::evaluate_coverage(&coverage, &current_font)
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some(format!(
             "Install {} to ~/.local/share/fonts/ and configure fontconfig priority",
             NERD_FONT_NAME

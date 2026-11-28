@@ -117,7 +117,7 @@ impl DoctorCheck for PolkitAgentCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some("Install a polkit agent (e.g., polkit-gnome) and add it to your autostart configuration.".to_string())
     }
 
@@ -208,7 +208,7 @@ impl DoctorCheck for FaillockCheck {
         CheckStatus::Pass("No failed login attempts detected".to_string())
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some("Reset failed login attempts for the current user. If the account is already locked, this must be run from an existing root shell or another admin account.".to_string())
     }
 
@@ -289,7 +289,7 @@ impl DoctorCheck for SshAuthSockCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some(
             "Add `export SSH_AUTH_SOCK=\"$XDG_RUNTIME_DIR/ssh-agent.socket\"` to your shell profile."
                 .to_string(),

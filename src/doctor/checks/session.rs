@@ -107,7 +107,7 @@ impl DoctorCheck for SessionEnvironmentCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some(
             "Remove the stale Wayland variables from the systemd user environment. \
              Already running apps keep their environment until restarted."

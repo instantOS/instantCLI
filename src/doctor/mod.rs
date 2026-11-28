@@ -147,7 +147,10 @@ pub struct CheckResult {
     pub name: String,
     pub check_id: String,
     pub status: CheckStatus,
-    pub fix_message: Option<String>,
+    /// Guidance for resolving this result. This may describe an automatic fix
+    /// or instructions the user has to follow manually; `status.is_fixable()`
+    /// says whether the doctor can apply it automatically in this state.
+    pub remediation_message: Option<String>,
     pub details: Option<String>,
 }
 
@@ -188,7 +191,12 @@ pub trait DoctorCheck: Send + Sync {
         self.execute().await.into()
     }
 
-    fn fix_message(&self) -> Option<String> {
+    /// Human-readable remediation guidance for this check.
+    ///
+    /// This is used for both automatic fixes and manual remediation. Whether
+    /// the doctor can apply the fix automatically is decided per result by
+    /// [`CheckStatus::is_fixable`], not by whether this message is present.
+    fn remediation_message(&self) -> Option<String> {
         None
     }
     async fn fix(&self) -> Result<()> {
@@ -214,6 +222,56 @@ pub mod ui;
 
 pub use cli::handle_doctor_command;
 
+const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+async fn execute_check_safely(
+    check: &(dyn DoctorCheck + Send + Sync),
+    timeout: std::time::Duration,
+) -> DetailedCheckStatus {
+    use futures_util::FutureExt;
+    use std::panic::AssertUnwindSafe;
+
+    match AssertUnwindSafe(tokio::time::timeout(timeout, check.execute_detailed()))
+        .catch_unwind()
+        .await
+    {
+        Ok(Ok(detailed)) => detailed,
+        Ok(Err(_elapsed)) => DetailedCheckStatus {
+            status: CheckStatus::Fail {
+                message: format!("Check timed out after {} seconds", timeout.as_secs()),
+                fixable: false,
+            },
+            details: Some(
+                "The check did not finish in time. An external command may be hanging or the check may contain a bug."
+                    .to_string(),
+            ),
+        },
+        Err(payload) => {
+            let panic_message = panic_payload_message(payload);
+            DetailedCheckStatus {
+                status: CheckStatus::Fail {
+                    message: format!("Check panicked: {panic_message}"),
+                    fixable: false,
+                },
+                details: Some(
+                    "The check crashed unexpectedly. Please report this as a doctor bug."
+                        .to_string(),
+                ),
+            }
+        }
+    }
+}
+
+fn panic_payload_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "unknown panic".to_string()
+    }
+}
+
 pub async fn run_all_checks(
     checks: Vec<Box<dyn DoctorCheck + Send + Sync>>,
     max_concurrency: usize,
@@ -221,7 +279,7 @@ pub async fn run_all_checks(
     use privileges::skip_reason_for_privilege_level;
     use std::sync::Arc;
     use sudo::RunningAs;
-    use tokio::task::JoinSet;
+    use tokio::task::{Id, JoinSet};
 
     // Check privileges once before spawning any tasks
     let is_root = matches!(sudo::check(), RunningAs::Root);
@@ -240,21 +298,28 @@ pub async fn run_all_checks(
     pb.set_message("Running health checks...");
     pb.enable_steady_tick(std::time::Duration::from_millis(100));
 
+    let check_meta: Vec<(String, String)> = checks
+        .iter()
+        .map(|check| (check.name().to_string(), check.id().to_string()))
+        .collect();
+
     let max_concurrency = max_concurrency.max(1);
     let mut join_set: JoinSet<(usize, CheckResult)> = JoinSet::new();
+    let mut task_indexes: std::collections::HashMap<Id, usize> = std::collections::HashMap::new();
     let mut pending = checks.into_iter().enumerate();
     let mut results: Vec<Option<CheckResult>> = vec![None; total];
 
     let spawn_check =
         |join_set: &mut JoinSet<(usize, CheckResult)>,
+         task_indexes: &mut std::collections::HashMap<Id, usize>,
          (index, check): (usize, Box<dyn DoctorCheck + Send + Sync>)| {
             let completed = Arc::clone(&completed);
             let pb = pb.clone();
 
-            join_set.spawn(async move {
+            let handle = join_set.spawn(async move {
                 let name = check.name().to_string();
                 let check_id = check.id().to_string();
-                let fix_message = check.fix_message();
+                let remediation_message = check.remediation_message();
 
                 // Check privilege requirements before running
                 let detailed = if let Some(skip_reason) =
@@ -262,7 +327,7 @@ pub async fn run_all_checks(
                 {
                     CheckStatus::Skipped(skip_reason.to_string()).into()
                 } else {
-                    check.execute_detailed().await
+                    execute_check_safely(check.as_ref(), CHECK_TIMEOUT).await
                 };
 
                 // Update progress
@@ -275,28 +340,50 @@ pub async fn run_all_checks(
                         name,
                         check_id,
                         status: detailed.status,
-                        fix_message,
+                        remediation_message,
                         details: detailed.details,
                     },
                 )
             });
+            task_indexes.insert(handle.id(), index);
         };
 
     for _ in 0..max_concurrency {
         if let Some(item) = pending.next() {
-            spawn_check(&mut join_set, item);
+            spawn_check(&mut join_set, &mut task_indexes, item);
         } else {
             break;
         }
     }
 
-    while let Some(joined) = join_set.join_next().await {
-        if let Ok((index, result)) = joined {
-            results[index] = Some(result);
+    while let Some(joined) = join_set.join_next_with_id().await {
+        match joined {
+            Ok((task_id, (index, result))) => {
+                task_indexes.remove(&task_id);
+                results[index] = Some(result);
+            }
+            Err(error) => {
+                if let Some(index) = task_indexes.remove(&error.id()) {
+                    let (name, check_id) = &check_meta[index];
+                    results[index] = Some(CheckResult {
+                        name: name.clone(),
+                        check_id: check_id.clone(),
+                        status: CheckStatus::Fail {
+                            message: format!("Check task failed: {error}"),
+                            fixable: false,
+                        },
+                        remediation_message: None,
+                        details: Some(
+                            "The doctor could not complete this check. Please report this as a doctor bug."
+                                .to_string(),
+                        ),
+                    });
+                }
+            }
         }
 
         if let Some(item) = pending.next() {
-            spawn_check(&mut join_set, item);
+            spawn_check(&mut join_set, &mut task_indexes, item);
         }
     }
 
@@ -335,11 +422,13 @@ fn print_check_list_json(checks: &[Box<dyn DoctorCheck + Send + Sync>]) {
                 &check.check_privilege_level(),
                 &check.fix_privilege_level(),
             );
+            let remediation_message = check.remediation_message();
 
             serde_json::json!({
                 "id": check.id(),
                 "name": check.name(),
-                "fix_available": check.fix_message().is_some(),
+                "has_remediation": remediation_message.is_some(),
+                "remediation_message": remediation_message,
                 "privileges": privileges,
                 "check_privilege": format!("{:?}", check.check_privilege_level()),
                 "fix_privilege": format!("{:?}", check.fix_privilege_level()),
@@ -370,12 +459,12 @@ fn print_check_list_text(checks: &[Box<dyn DoctorCheck + Send + Sync>]) {
                 .fg(Color::Blue)
                 .add_attribute(Attribute::Bold),
             Cell::new("Name").add_attribute(Attribute::Bold),
-            Cell::new("Fix Available").add_attribute(Attribute::Bold),
+            Cell::new("Remediation").add_attribute(Attribute::Bold),
             Cell::new("Privileges").add_attribute(Attribute::Bold),
         ]));
 
     for check in checks {
-        let fix = if check.fix_message().is_some() {
+        let remediation = if check.remediation_message().is_some() {
             char::from(NerdFont::Check)
         } else {
             char::from(NerdFont::Cross)
@@ -386,7 +475,7 @@ fn print_check_list_text(checks: &[Box<dyn DoctorCheck + Send + Sync>]) {
         table.add_row(Row::from(vec![
             Cell::new(check.id()),
             Cell::new(check.name()),
-            Cell::new(fix),
+            Cell::new(remediation),
             Cell::new(privileges),
         ]));
     }
@@ -418,7 +507,7 @@ pub fn print_results_table(results: &[CheckResult]) {
                         "fixable": result.status.is_fixable(),
                         "message": result.status.message(),
                         "fixable_indicator": result.status.fixable_indicator(),
-                        "fix_message": result.fix_message,
+                        "remediation_message": result.remediation_message,
                     })
                 })
                 .collect();
@@ -527,7 +616,7 @@ pub fn print_single_check_result_table(result: &CheckResult) {
                     "fixable": result.status.is_fixable(),
                     "message": result.status.message(),
                     "fixable_indicator": result.status.fixable_indicator(),
-                    "fix_message": result.fix_message,
+                    "remediation_message": result.remediation_message,
                     "details": result.details,
                     "needs_fix": matches!(result.status, CheckStatus::Fail { .. }),
                 })),
@@ -551,19 +640,25 @@ pub fn print_single_check_result_table(result: &CheckResult) {
                 print_wrapped_field("Details:", details, 100, 2);
             }
 
-            if matches!(result.status, CheckStatus::Fail { .. }) {
-                if result.status.is_fixable() {
-                    if let Some(ref msg) = result.fix_message {
+            if matches!(
+                result.status,
+                CheckStatus::Fail { .. } | CheckStatus::Warning { .. }
+            ) {
+                if let Some(ref msg) = result.remediation_message {
+                    if result.status.is_fixable() {
                         println!();
-                        println!("  {} {msg}", "Fix available:".bold().yellow());
+                        println!("  {} {msg}", "Automatic fix:".bold().yellow());
                         println!(
                             "  {} {} doctor fix {}",
                             "Run:".bold(),
                             env!("CARGO_BIN_NAME"),
                             result.check_id
                         );
+                    } else {
+                        println!();
+                        println!("  {} {msg}", "Manual remediation:".bold().red());
                     }
-                } else {
+                } else if matches!(result.status, CheckStatus::Fail { .. }) {
                     println!();
                     println!("  {}", "Manual intervention required.".bold().red());
                 }
@@ -654,5 +749,75 @@ pub fn print_fix_summary_table(check_name: &str, before_status: &str, after_stat
             println!("{}", "Fix Summary:".bold());
             println!("{table}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+
+    struct PanickingCheck;
+
+    #[async_trait]
+    impl DoctorCheck for PanickingCheck {
+        fn name(&self) -> &'static str {
+            "Panicking Check"
+        }
+
+        fn id(&self) -> &'static str {
+            "panicking-check"
+        }
+
+        async fn execute(&self) -> CheckStatus {
+            panic!("simulated check panic")
+        }
+    }
+
+    struct HangingCheck;
+
+    #[async_trait]
+    impl DoctorCheck for HangingCheck {
+        fn name(&self) -> &'static str {
+            "Hanging Check"
+        }
+
+        fn id(&self) -> &'static str {
+            "hanging-check"
+        }
+
+        async fn execute(&self) -> CheckStatus {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            CheckStatus::Pass("finished".to_string())
+        }
+    }
+
+    #[tokio::test]
+    async fn panicking_check_is_reported_as_a_failure() {
+        let result = execute_check_safely(&PanickingCheck, std::time::Duration::from_secs(1)).await;
+
+        match result.status {
+            CheckStatus::Fail { message, fixable } => {
+                assert!(!fixable);
+                assert!(message.contains("simulated check panic"));
+            }
+            other => panic!("expected failure, got {other:?}"),
+        }
+        assert!(result.details.is_some());
+    }
+
+    #[tokio::test]
+    async fn hanging_check_times_out_and_is_reported() {
+        let result =
+            execute_check_safely(&HangingCheck, std::time::Duration::from_millis(10)).await;
+
+        match result.status {
+            CheckStatus::Fail { message, fixable } => {
+                assert!(!fixable);
+                assert!(message.contains("timed out"));
+            }
+            other => panic!("expected timeout failure, got {other:?}"),
+        }
+        assert!(result.details.is_some());
     }
 }

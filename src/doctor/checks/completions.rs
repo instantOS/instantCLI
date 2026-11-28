@@ -96,7 +96,7 @@ impl DoctorCheck for ShellCompletionCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         let shell = DetectedShell::detect();
         let bin_name = env!("CARGO_BIN_NAME");
 
@@ -123,12 +123,6 @@ impl DoctorCheck for ShellCompletionCheck {
             )),
         }
     }
-
-    async fn fix(&self) -> Result<()> {
-        Err(anyhow::anyhow!(
-            "Please manually add the completion source line to your shell configuration file"
-        ))
-    }
 }
 
 impl ShellCompletionCheck {
@@ -151,20 +145,20 @@ impl ShellCompletionCheck {
             // Bash explicitly says no completion for this command
             CheckStatus::Fail {
                 message: "Bash completions are not installed".to_string(),
-                fixable: true,
+                fixable: false,
             }
         } else if !output.status.success() {
             // Command failed but not explicitly "not found"
             CheckStatus::Warning {
                 message: "Bash completions may not be loaded in current session".to_string(),
-                fixable: true,
+                fixable: false,
             }
         } else {
             // Edge case: exit code 0 but completion not found in output
             CheckStatus::Warning {
                 message: "Bash completions status unclear (completion function not found)"
                     .to_string(),
-                fixable: true,
+                fixable: false,
             }
         }
     }
@@ -195,14 +189,14 @@ impl ShellCompletionCheck {
             // Function not found
             CheckStatus::Fail {
                 message: "Zsh completions are not installed".to_string(),
-                fixable: true,
+                fixable: false,
             }
         } else {
             // Edge case: exit code 0 but function not in output
             CheckStatus::Warning {
                 message: "Zsh completions status unclear (completion function not found)"
                     .to_string(),
-                fixable: true,
+                fixable: false,
             }
         }
     }
@@ -277,7 +271,7 @@ impl DoctorCheck for ZshHealthCheck {
         }
     }
 
-    fn fix_message(&self) -> Option<String> {
+    fn remediation_message(&self) -> Option<String> {
         Some(
             "Remove broken ~/.zcompdump cache files, move aside a corrupted ~/.zsh_history if present, and restart Zsh"
                 .to_string(),
