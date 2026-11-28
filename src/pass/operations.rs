@@ -201,11 +201,9 @@ pub(super) fn copy_otp_entry(entry: &PassEntry) -> Result<()> {
 
 /// Generate an OTP code for the entry.
 ///
-/// Steam Guard and other non-standard tokens (5-digit, custom encoder) are
-/// generated locally because `oathtool`/`pass otp` cannot handle them. Standard
-/// 6/7/8-digit tokens are delegated to `pass otp` to preserve existing
-/// behaviour. TOTP URIs are still parsed first so a malformed secret produces a
-/// clear error instead of an `oathtool` base32 failure.
+/// TOTP entries are generated locally so URIs that `pass otp` cannot parse
+/// (for example labels containing unescaped spaces) still work. HOTP entries
+/// and entries without an `otpauth://` line are delegated to `pass otp`.
 fn generate_otp_code(entry: &PassEntry, otp_key: &str) -> Result<String> {
     let raw = run_stdout(["show", otp_key])?;
 
@@ -218,11 +216,9 @@ fn generate_otp_code(entry: &PassEntry, otp_key: &str) -> Result<String> {
                 entry.display_name
             )
         })?;
-        if !auth.oathtool_supported() {
-            return auth.generate().with_context(|| {
-                format!("Failed to generate OTP code for '{}'", entry.display_name)
-            });
-        }
+        return auth
+            .generate()
+            .with_context(|| format!("Failed to generate OTP code for '{}'", entry.display_name));
     }
 
     ensure_otp_dependency()?;
