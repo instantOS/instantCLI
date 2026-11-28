@@ -582,12 +582,7 @@ pub(crate) struct InstallInputs {
     pub locale: LocaleName,
     pub mirror_region: Option<String>,
     pub kernel: Kernel,
-    pub desktop: DesktopEnvironment,
-    pub display_manager: DisplayManager,
-    pub use_plymouth: bool,
-    pub autologin: bool,
-    pub use_xorg: bool,
-    pub minimal_mode: bool,
+    pub session: SessionAnswers,
 }
 
 /// Immutable installation decisions. Only construction can resolve compatibility.
@@ -606,11 +601,7 @@ pub struct InstallPlan {
     locale: LocaleName,
     mirror_region: Option<String>,
     kernel: Kernel,
-    desktop: DesktopEnvironment,
-    display_manager: DisplayManager,
-    autologin: bool,
-    use_xorg: bool,
-    minimal_mode: bool,
+    session: SessionAnswers,
     setup: super::system_configuration::SystemConfiguration,
     initramfs: super::system_configuration::InitramfsConfiguration,
     base_packages: Vec<String>,
@@ -779,29 +770,16 @@ impl InstallPlan {
                 .filter(|_| !linux_variant.is_artix())
                 .cloned(),
             kernel,
-            desktop: session.desktop,
-            display_manager: session.display_manager,
-            use_plymouth: session.use_plymouth,
-            autologin: session.autologin,
-            use_xorg: session.use_xorg,
-            minimal_mode: session.minimal_mode,
+            session,
         }))
     }
 }
 
 impl InstallPlan {
     fn resolve(inputs: InstallInputs) -> Self {
-        let session = SessionAnswers {
-            desktop: inputs.desktop,
-            display_manager: inputs.display_manager,
-            use_plymouth: inputs.use_plymouth,
-            autologin: inputs.autologin,
-            use_xorg: inputs.use_xorg,
-            minimal_mode: inputs.minimal_mode,
-        };
         let setup = super::system_configuration::SystemConfiguration::resolve(
             inputs.linux_variant,
-            &session,
+            &inputs.session,
             &inputs.system_info,
         );
         let initramfs = super::system_configuration::InitramfsConfiguration::resolve(
@@ -824,11 +802,7 @@ impl InstallPlan {
             locale: inputs.locale,
             mirror_region: inputs.mirror_region,
             kernel: inputs.kernel,
-            desktop: inputs.desktop,
-            display_manager: inputs.display_manager,
-            autologin: inputs.autologin,
-            use_xorg: inputs.use_xorg,
-            minimal_mode: inputs.minimal_mode,
+            session: inputs.session,
             setup,
             initramfs,
             base_packages,
@@ -875,20 +849,13 @@ impl InstallPlan {
     pub fn kernel(&self) -> Kernel {
         self.kernel
     }
-    pub fn desktop(&self) -> DesktopEnvironment {
-        self.desktop
-    }
-    pub fn display_manager(&self) -> DisplayManager {
-        self.display_manager
-    }
-    pub fn autologin(&self) -> bool {
-        self.autologin
-    }
-    pub fn use_xorg(&self) -> bool {
-        self.use_xorg
+    /// The parsed session choices. `setup` holds the configuration resolved
+    /// from these; consumers that need effective behavior should prefer it.
+    pub fn session(&self) -> SessionAnswers {
+        self.session
     }
     pub fn minimal_mode(&self) -> bool {
-        self.minimal_mode
+        self.session.minimal_mode
     }
 
     pub fn setup(&self) -> &super::system_configuration::SystemConfiguration {
@@ -907,7 +874,6 @@ impl InstallPlan {
     #[cfg(test)]
     pub(crate) fn with_test_inputs(self, edit: impl FnOnce(&mut InstallInputs)) -> Self {
         let mut inputs = InstallInputs {
-            use_plymouth: self.setup.plymouth().is_some(),
             system_info: self.system_info,
             environment: self.environment,
             linux_variant: self.linux_variant,
@@ -921,11 +887,7 @@ impl InstallPlan {
             locale: self.locale,
             mirror_region: self.mirror_region,
             kernel: self.kernel,
-            desktop: self.desktop,
-            display_manager: self.display_manager,
-            autologin: self.autologin,
-            use_xorg: self.use_xorg,
-            minimal_mode: self.minimal_mode,
+            session: self.session,
         };
         edit(&mut inputs);
         Self::resolve(inputs)
@@ -959,12 +921,14 @@ pub(crate) fn test_install_plan() -> InstallPlan {
         locale: LocaleName::parse("en_US.UTF-8").unwrap(),
         mirror_region: None,
         kernel: Kernel::Linux,
-        desktop: DesktopEnvironment::Tty,
-        display_manager: DisplayManager::Gdm,
-        use_plymouth: false,
-        autologin: false,
-        use_xorg: false,
-        minimal_mode: false,
+        session: SessionAnswers {
+            desktop: DesktopEnvironment::Tty,
+            display_manager: DisplayManager::Gdm,
+            use_plymouth: false,
+            autologin: false,
+            use_xorg: false,
+            minimal_mode: false,
+        },
     })
 }
 
@@ -1260,5 +1224,22 @@ mod tests {
             plan.environment(),
             InstallEnvironment::detect(&DiskPath::parse("/dev/sdb").unwrap())
         );
+    }
+
+    #[test]
+    fn re_resolving_test_inputs_keeps_raw_session_choices() {
+        let plan = test_install_plan()
+            .with_test_inputs(|inputs| {
+                inputs.linux_variant = ArchLinuxVariant::Artix(
+                    crate::arch::arch_linux_variant::ArtixInitSystem::OpenRC,
+                );
+                inputs.session.use_plymouth = true;
+            })
+            .with_test_inputs(|inputs| {
+                inputs.session.desktop = DesktopEnvironment::Sway;
+            });
+
+        assert!(plan.session().use_plymouth);
+        assert!(plan.setup().plymouth().is_none());
     }
 }

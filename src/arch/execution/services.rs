@@ -159,7 +159,7 @@ mod tests {
         ] {
             let plan = crate::arch::engine::test_install_plan().with_test_inputs(|inputs| {
                 inputs.linux_variant = variant;
-                inputs.minimal_mode = true;
+                inputs.session.minimal_mode = true;
             });
             let services = plan.setup().services();
             assert!(

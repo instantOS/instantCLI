@@ -93,7 +93,7 @@ fn collect_language_packages(inputs: &InstallInputs) -> Vec<String> {
 }
 
 fn collect_extended_packages(inputs: &InstallInputs, system: &SystemConfiguration) -> Vec<String> {
-    let minimal_mode = inputs.minimal_mode;
+    let minimal_mode = inputs.session.minimal_mode;
     let kernel = inputs.kernel;
     let linux_variant = inputs.linux_variant;
 
@@ -131,11 +131,11 @@ fn collect_extended_packages(inputs: &InstallInputs, system: &SystemConfiguratio
     // Standard Arch desktop packages
     // Note: instantOS packages are selected separately from INSTANT_PACKAGES
     if !minimal_mode {
-        let desktop = inputs.desktop;
+        let desktop = inputs.session.desktop;
 
         if desktop.requires_display_manager() {
             packages.push("xorg-xwayland".to_string());
-            let dm = inputs.display_manager;
+            let dm = inputs.session.display_manager;
             match dm {
                 crate::arch::config::DisplayManager::Gdm => {
                     packages.push("gdm".to_string());
@@ -148,7 +148,7 @@ fn collect_extended_packages(inputs: &InstallInputs, system: &SystemConfiguratio
                 crate::arch::config::DisplayManager::None => {}
             }
 
-            let use_xorg = inputs.use_xorg;
+            let use_xorg = inputs.session.use_xorg;
             if use_xorg || dm == crate::arch::config::DisplayManager::Lightdm {
                 packages.push("xorg-server".to_string());
             }
@@ -199,7 +199,7 @@ fn collect_extended_packages(inputs: &InstallInputs, system: &SystemConfiguratio
     }
 
     if !minimal_mode {
-        let desktop = inputs.desktop;
+        let desktop = inputs.session.desktop;
         if desktop.requires_display_manager() {
             packages.extend(collect_language_packages(inputs));
         }
@@ -390,7 +390,7 @@ mod tests {
     fn hyprland_selection_adds_hyprland_and_gdm_by_default() {
         let mut plan = base_plan();
         plan = plan.with_test_inputs(|inputs| {
-            inputs.desktop = DesktopEnvironment::Hyprland;
+            inputs.session.desktop = DesktopEnvironment::Hyprland;
         });
 
         let packages = plan.standard_packages();
@@ -404,10 +404,10 @@ mod tests {
     fn hyprland_selection_adds_hyprland_and_lightdm_when_selected() {
         let mut plan = base_plan();
         plan = plan.with_test_inputs(|inputs| {
-            inputs.desktop = DesktopEnvironment::Hyprland;
+            inputs.session.desktop = DesktopEnvironment::Hyprland;
         });
         plan = plan.with_test_inputs(|inputs| {
-            inputs.display_manager = DisplayManager::Lightdm;
+            inputs.session.display_manager = DisplayManager::Lightdm;
         });
 
         let packages = plan.standard_packages();
@@ -422,10 +422,10 @@ mod tests {
     fn hyprland_selection_with_no_display_manager_skips_dm_packages() {
         let mut plan = base_plan();
         plan = plan.with_test_inputs(|inputs| {
-            inputs.desktop = DesktopEnvironment::Hyprland;
+            inputs.session.desktop = DesktopEnvironment::Hyprland;
         });
         plan = plan.with_test_inputs(|inputs| {
-            inputs.display_manager = DisplayManager::None;
+            inputs.session.display_manager = DisplayManager::None;
         });
 
         let packages = plan.standard_packages();
@@ -440,10 +440,10 @@ mod tests {
     fn use_xorg_selection_adds_xorg_server() {
         let mut plan = base_plan();
         plan = plan.with_test_inputs(|inputs| {
-            inputs.desktop = DesktopEnvironment::InstantWM;
+            inputs.session.desktop = DesktopEnvironment::InstantWM;
         });
         plan = plan.with_test_inputs(|inputs| {
-            inputs.use_xorg = true;
+            inputs.session.use_xorg = true;
         });
 
         let packages = plan.standard_packages();
@@ -456,7 +456,7 @@ mod tests {
     fn default_instantwm_skips_xorg_server() {
         let mut plan = base_plan();
         plan = plan.with_test_inputs(|inputs| {
-            inputs.desktop = DesktopEnvironment::InstantWM;
+            inputs.session.desktop = DesktopEnvironment::InstantWM;
         });
 
         let packages = plan.standard_packages();
@@ -469,7 +469,7 @@ mod tests {
     fn instantwm_installs_launcher_wallpaper_and_browser_fonts() {
         let mut plan = base_plan();
         plan = plan.with_test_inputs(|inputs| {
-            inputs.desktop = DesktopEnvironment::InstantWM;
+            inputs.session.desktop = DesktopEnvironment::InstantWM;
         });
         let packages = plan.standard_packages();
         for required in [
@@ -494,7 +494,7 @@ mod tests {
             inputs.locale = crate::arch::engine::LocaleName::parse("de_DE.UTF-8").unwrap();
         });
         plan = plan.with_test_inputs(|inputs| {
-            inputs.desktop = DesktopEnvironment::Sway;
+            inputs.session.desktop = DesktopEnvironment::Sway;
         });
 
         let packages = plan.standard_packages();
@@ -524,7 +524,7 @@ mod tests {
     fn artix_minimal_mode_skips_arch_repository_support() {
         let mut plan = artix_plan(ArtixInitSystem::Runit);
         plan = plan.with_test_inputs(|inputs| {
-            inputs.minimal_mode = true;
+            inputs.session.minimal_mode = true;
         });
         let packages = plan.standard_packages();
 
@@ -536,10 +536,10 @@ mod tests {
     fn artix_display_manager_gets_its_init_package() {
         let mut plan = artix_plan(ArtixInitSystem::S6);
         plan = plan.with_test_inputs(|inputs| {
-            inputs.desktop = DesktopEnvironment::Hyprland;
+            inputs.session.desktop = DesktopEnvironment::Hyprland;
         });
         plan = plan.with_test_inputs(|inputs| {
-            inputs.display_manager = DisplayManager::Gdm;
+            inputs.session.display_manager = DisplayManager::Gdm;
         });
 
         let packages = plan.standard_packages();
@@ -552,10 +552,10 @@ mod tests {
     fn artix_lightdm_gets_its_init_package() {
         let mut plan = artix_plan(ArtixInitSystem::Dinit);
         plan = plan.with_test_inputs(|inputs| {
-            inputs.desktop = DesktopEnvironment::Sway;
+            inputs.session.desktop = DesktopEnvironment::Sway;
         });
         plan = plan.with_test_inputs(|inputs| {
-            inputs.display_manager = DisplayManager::Lightdm;
+            inputs.session.display_manager = DisplayManager::Lightdm;
         });
 
         let packages = plan.standard_packages();
@@ -693,7 +693,7 @@ mod tests {
     fn artix_never_plans_plymouth() {
         let mut plan = artix_plan(ArtixInitSystem::OpenRC);
         plan = plan.with_test_inputs(|inputs| {
-            inputs.use_plymouth = true;
+            inputs.session.use_plymouth = true;
         });
 
         let packages = plan.standard_packages();

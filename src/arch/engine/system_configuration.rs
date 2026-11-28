@@ -194,10 +194,10 @@ mod tests {
                     for encrypted in [false, true] {
                         let plan = test_install_plan().with_test_inputs(|inputs| {
                             inputs.linux_variant = variant;
-                            inputs.minimal_mode = minimal;
-                            inputs.use_plymouth = plymouth_requested;
-                            inputs.desktop = DesktopEnvironment::Sway;
-                            inputs.display_manager = DisplayManager::Lightdm;
+                            inputs.session.minimal_mode = minimal;
+                            inputs.session.use_plymouth = plymouth_requested;
+                            inputs.session.desktop = DesktopEnvironment::Sway;
+                            inputs.session.display_manager = DisplayManager::Lightdm;
                             inputs.system_info.vm_type = Some("kvm".to_string());
                             inputs.storage = StoragePlan::Automatic {
                                 disk: inputs.storage.disk().clone(),
@@ -273,7 +273,7 @@ mod tests {
     #[test]
     fn changing_inputs_does_not_mutate_the_original_plan() {
         let original = test_install_plan().with_test_inputs(|inputs| {
-            inputs.use_plymouth = true;
+            inputs.session.use_plymouth = true;
         });
         let changed = original.clone().with_test_inputs(|inputs| {
             inputs.linux_variant = ArchLinuxVariant::Artix(ArtixInitSystem::Dinit);

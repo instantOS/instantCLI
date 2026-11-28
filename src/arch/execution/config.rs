@@ -1246,7 +1246,7 @@ mod tests {
     fn artix_never_plans_plymouth() {
         let mut plan = artix_plan(ArtixInitSystem::OpenRC);
         plan = plan.with_test_inputs(|inputs| {
-            inputs.use_plymouth = true;
+            inputs.session.use_plymouth = true;
         });
 
         assert!(

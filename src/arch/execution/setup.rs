@@ -4,7 +4,6 @@ use crate::arch::execution::pacman::Pacman;
 use anyhow::{Context, Result};
 use std::process::Command;
 
-use crate::arch::config::{DesktopEnvironment, DisplayManager};
 use crate::arch::engine::system_configuration::SystemConfiguration;
 use crate::arch::engine::{InstallContext, InstallPlan, SessionAnswers, StepId};
 use crate::common::config_edit::{set_keys, set_keys_in_section, update_file};
@@ -15,12 +14,8 @@ const INSTANTOS_DOTFILES_REPO: &str = "https://github.com/instantOS/dotfiles";
 
 struct SetupOptions {
     username: Option<String>,
-    desktop: DesktopEnvironment,
-    display_manager: DisplayManager,
+    session: SessionAnswers,
     system: SystemConfiguration,
-    autologin: bool,
-    use_xorg: bool,
-    minimal_mode: bool,
     keep_home: bool,
     linux_variant: ArchLinuxVariant,
 }
@@ -34,12 +29,8 @@ impl SetupOptions {
 
         Ok(Self {
             username: override_user.or_else(|| context.get_answer(&StepId::Username).cloned()),
-            desktop: session.desktop,
-            display_manager: session.display_manager,
+            session,
             system: SystemConfiguration::resolve(linux_variant, &session, &context.system_info),
-            autologin: session.autologin,
-            use_xorg: session.use_xorg,
-            minimal_mode: session.minimal_mode,
             keep_home: false,
             linux_variant,
         })
@@ -49,12 +40,8 @@ impl SetupOptions {
         let linux_variant = plan.linux_variant();
         Self {
             username: Some(plan.username().as_str().to_owned()),
-            desktop: plan.desktop(),
-            display_manager: plan.display_manager(),
+            session: plan.session(),
             system: plan.setup().clone(),
-            autologin: plan.autologin(),
-            use_xorg: plan.use_xorg(),
-            minimal_mode: plan.minimal_mode(),
             keep_home: plan.storage().keeps_home(),
             linux_variant,
         }
@@ -80,7 +67,7 @@ pub async fn setup_instantos(
 
     // Fresh installations prepare standard repositories in Config. Conversion
     // owns that work here, before installing service integrations or instantOS.
-    if !options.minimal_mode {
+    if !options.session.minimal_mode {
         Pacman::for_variant(options.linux_variant)
             .prepare_repositories(options.system.repositories(), executor)
             .await?;
@@ -103,7 +90,7 @@ async fn setup_instantos_with_options(
 ) -> Result<()> {
     println!("Setting up instantOS...");
 
-    let minimal_mode = options.minimal_mode;
+    let minimal_mode = options.session.minimal_mode;
 
     if !minimal_mode {
         // Set up instantOS repository and install instantOS packages
@@ -363,7 +350,7 @@ fn enable_services(executor: &dyn CommandRunner, options: &SetupOptions) -> Resu
         .map(|service| service.service_name)
         .collect();
 
-    let selected_dm = options.display_manager;
+    let selected_dm = options.session.display_manager;
     let selected_dm_service = selected_dm.answer_value();
 
     // Check if other display managers are enabled. The abstraction knows how
@@ -386,14 +373,14 @@ fn enable_services(executor: &dyn CommandRunner, options: &SetupOptions) -> Resu
             crate::arch::config::DisplayManager::Gdm => {
                 services.push(selected_dm_service);
                 configure_gdm_session(options, executor)?;
-                if options.autologin {
+                if options.session.autologin {
                     configure_gdm_autologin(options, executor)?;
                 }
             }
             crate::arch::config::DisplayManager::Lightdm => {
                 services.push(selected_dm_service);
                 configure_lightdm_session(options, executor)?;
-                if options.autologin {
+                if options.session.autologin {
                     configure_lightdm_autologin(options, executor)?;
                 }
             }
@@ -412,7 +399,7 @@ fn enable_services(executor: &dyn CommandRunner, options: &SetupOptions) -> Resu
             "Skipping {} setup because another display manager is enabled.",
             selected_dm_service
         );
-    } else if options.minimal_mode {
+    } else if options.session.minimal_mode {
         println!("Skipping display manager setup because minimal mode is enabled.");
     } else {
         println!("Skipping display manager setup because no graphical desktop was selected.");
@@ -471,7 +458,7 @@ fn update_os_release(executor: &dyn CommandRunner) -> Result<()> {
 }
 
 fn configure_lightdm_session(options: &SetupOptions, executor: &dyn CommandRunner) -> Result<()> {
-    let desktop = options.desktop;
+    let desktop = options.session.desktop;
     let Some(session_name) = desktop.session_name() else {
         return Ok(());
     };
@@ -522,7 +509,7 @@ fn configure_lightdm_autologin(options: &SetupOptions, executor: &dyn CommandRun
         .username
         .as_deref()
         .context("Username not set for autologin")?;
-    let session_name = options.desktop.session_name();
+    let session_name = options.session.desktop.session_name();
 
     if executor.dry_run() {
         println!("[DRY RUN] Enable autologin for user: {}", username);
@@ -595,8 +582,8 @@ fn setup_backlight_udev_rule(executor: &dyn CommandRunner) -> Result<()> {
 }
 
 fn configure_gdm_session(options: &SetupOptions, executor: &dyn CommandRunner) -> Result<()> {
-    let desktop = options.desktop;
-    let session_name = if options.use_xorg {
+    let desktop = options.session.desktop;
+    let session_name = if options.session.use_xorg {
         desktop.session_name()
     } else {
         desktop.gdm_session_name()
@@ -730,7 +717,7 @@ mod tests {
             inputs.linux_variant = ArchLinuxVariant::Artix(ArtixInitSystem::OpenRC);
         });
         plan = plan.with_test_inputs(|inputs| {
-            inputs.use_plymouth = true;
+            inputs.session.use_plymouth = true;
         });
 
         let options = SetupOptions::from_install_plan(&plan);
