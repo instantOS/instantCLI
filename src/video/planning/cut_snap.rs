@@ -8,6 +8,7 @@
 //!
 //! This module normally moves cuts within 60 ms of their target. A cut in
 //! audible speech at a wide split can move toward sustained quiet in the gap.
+//! If both cues play consecutively, that search can cross the nominal midpoint.
 //! Shared cuts may enter neighbouring edge words, bounded by half their duration.
 
 use std::io::Read;
@@ -124,10 +125,13 @@ impl AudioEnvelope {
     }
 
     /// Protect an edge whose normal cut still lands in audible activity. A
-    /// transient dip cannot establish quiet, and neither edge can claim audio
-    /// on the neighbouring cue's side of the gap.
-    fn recover_split_edge(&self, cut: f64, midpoint: f64) -> f64 {
-        let forward = cut < midpoint;
+    /// transient dip cannot establish quiet, and recovery stays within the
+    /// supplied limit and maximum recovery distance.
+    fn recover_split_edge(&self, cut: f64, boundary: f64) -> f64 {
+        if cut == boundary {
+            return cut;
+        }
+        let forward = cut < boundary;
         let direction = if forward { 1.0 } else { -1.0 };
         let index_at = |time: f64| (time / HOP_SECONDS).floor() as usize;
         let cut_index = index_at(cut);
@@ -146,7 +150,7 @@ impl AudioEnvelope {
             return cut;
         }
 
-        let limit = cut + direction * (midpoint - cut).abs().min(MAX_RECOVERY_SECONDS);
+        let limit = cut + direction * (boundary - cut).abs().min(MAX_RECOVERY_SECONDS);
         let limit_index = index_at(limit);
         let quiet_db = RECOVERY_QUIET_CEILING_DB.min(cut_db - RECOVERY_DROP_DB);
         // Allow the quiet run to straddle the search limit. Only the cut has
@@ -243,6 +247,7 @@ fn boundary_between(
     left_idx: usize,
     padding: f64,
     envelope: &AudioEnvelope,
+    played_consecutively: bool,
 ) -> Result<Boundary> {
     let left = &cues[left_idx];
     let right = &cues[left_idx + 1];
@@ -270,25 +275,48 @@ fn boundary_between(
             })?;
         Ok(Boundary::Shared(cut))
     } else {
-        let mut end = envelope.snapped_boundary_point(left_end + padding, left_end, mid)?;
-        let mut start = envelope.snapped_boundary_point(right_start - padding, mid, right_start)?;
-        if right_start - left_end >= MIN_RECOVERY_GAP_SECONDS {
-            end = envelope.recover_split_edge(end, mid);
-            start = envelope.recover_split_edge(start, mid);
+        let end = envelope.snapped_boundary_point(left_end + padding, left_end, mid)?;
+        let start = envelope.snapped_boundary_point(right_start - padding, mid, right_start)?;
+        if right_start - left_end < MIN_RECOVERY_GAP_SECONDS {
+            return Ok(Boundary::Split { end, start });
         }
-        Ok(Boundary::Split { end, start })
+
+        if played_consecutively {
+            // The timestamp midpoint can be inside speech when one cue's
+            // clock is off. Both cues are kept, so search the trimmed gap,
+            // stopping at the other cue's cut to avoid repeating audio.
+            let recovered_end = envelope.recover_split_edge(end, start);
+            let recovered_start = envelope.recover_split_edge(start, end);
+            if recovered_end <= recovered_start {
+                return Ok(Boundary::Split {
+                    end: recovered_end,
+                    start: recovered_start,
+                });
+            }
+        }
+        Ok(Boundary::Split {
+            end: envelope.recover_split_edge(end, mid),
+            start: envelope.recover_split_edge(start, mid),
+        })
     }
+}
+
+#[derive(Default)]
+pub(super) struct KeptNeighbors {
+    pub(super) previous: bool,
+    pub(super) next: bool,
 }
 
 /// Source range for `cues[idx]` with both edges snapped against the audio.
 /// Shared cuts may enter neighbouring edge words by up to half their duration;
-/// bounds depend on transcript neighbours, not whether they are kept in the edit.
+/// wide split recovery can search farther for consecutive kept cues.
 /// Contradictory shared constraints and non-positive snapped ranges are errors.
 pub(super) fn snapped_cue_bounds(
     cues: &[TranscriptCue],
     idx: usize,
     padding: f64,
     envelope: &AudioEnvelope,
+    neighbors: KeptNeighbors,
 ) -> Result<SourceRange> {
     let cue = &cues[idx];
     let cue_start = cue.start.as_secs_f64();
@@ -298,7 +326,7 @@ pub(super) fn snapped_cue_bounds(
         let target = (cue_start - padding).max(0.0);
         envelope.snapped_boundary_point(target, 0.0, cue_start)?
     } else {
-        match boundary_between(cues, idx - 1, padding, envelope)? {
+        match boundary_between(cues, idx - 1, padding, envelope, neighbors.previous)? {
             Boundary::Shared(cut) | Boundary::Split { start: cut, .. } => cut,
         }
     };
@@ -307,7 +335,7 @@ pub(super) fn snapped_cue_bounds(
         let target = cue_end + padding;
         envelope.snapped_boundary_point(target, cue_end, f64::INFINITY)?
     } else {
-        match boundary_between(cues, idx, padding, envelope)? {
+        match boundary_between(cues, idx, padding, envelope, neighbors.next)? {
             Boundary::Shared(cut) | Boundary::Split { end: cut, .. } => cut,
         }
     };
@@ -330,6 +358,15 @@ mod tests {
     use std::time::Duration;
 
     const RATE: u32 = 16_000;
+
+    fn snapped_cue_bounds(
+        cues: &[TranscriptCue],
+        idx: usize,
+        padding: f64,
+        envelope: &AudioEnvelope,
+    ) -> Result<SourceRange> {
+        super::snapped_cue_bounds(cues, idx, padding, envelope, KeptNeighbors::default())
+    }
 
     /// Build s16le PCM from `(duration_seconds, amplitude)` pieces. Non-zero
     /// amplitude is a 200 Hz tone; zero is digital silence.

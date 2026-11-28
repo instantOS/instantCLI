@@ -1,6 +1,6 @@
 use super::assignment_solver::{McmfEdge, add_edge, min_cost_max_flow};
 use super::core::{TimelinePlan, TimelinePlanItem};
-use super::cut_snap::{AudioEnvelope, snapped_cue_bounds};
+use super::cut_snap::{AudioEnvelope, KeptNeighbors, snapped_cue_bounds};
 use crate::video::document::SegmentKind;
 use crate::video::render::timeline::SourceRange;
 use crate::video::support::transcript::TranscriptCue;
@@ -183,7 +183,7 @@ fn pad_dialogue_clips(
     }
 
     for &idx in dialogue_indices {
-        let Some(TimelinePlanItem::Clip(clip)) = plan.items.get_mut(idx) else {
+        let Some(TimelinePlanItem::Clip(clip)) = plan.items.get(idx) else {
             continue;
         };
         let cue_id = clip
@@ -204,6 +204,18 @@ fn pad_dialogue_clips(
                 cue_idx,
                 DEFAULT_DIALOGUE_PADDING_SECONDS,
                 envelope,
+                KeptNeighbors {
+                    previous: is_kept_neighbor(
+                        plan.items[..idx].iter().rev(),
+                        cue_idx
+                            .checked_sub(1)
+                            .map(|previous| &source_cues[previous]),
+                    ),
+                    next: is_kept_neighbor(
+                        plan.items[idx + 1..].iter(),
+                        source_cues.get(cue_idx + 1),
+                    ),
+                },
             )
             .with_context(|| {
                 format!(
@@ -219,9 +231,27 @@ fn pad_dialogue_clips(
             ),
         };
         validate_positive_dialogue_bounds(&source_cues[cue_idx], time_window)?;
-        clip.time_window = time_window;
+        if let TimelinePlanItem::Clip(clip) = &mut plan.items[idx] {
+            clip.time_window = time_window;
+        }
     }
     Ok(())
+}
+
+fn is_kept_neighbor<'a>(
+    mut items: impl Iterator<Item = &'a TimelinePlanItem>,
+    cue: Option<&TranscriptCue>,
+) -> bool {
+    let Some(cue) = cue else {
+        return false;
+    };
+    matches!(
+        items.find(|item| !matches!(item, TimelinePlanItem::Music(_))),
+        Some(TimelinePlanItem::Clip(clip))
+            if clip.kind != SegmentKind::Silence
+                && clip.source_id == cue.source_id
+                && clip.cue_id == Some(cue.cue_id)
+    )
 }
 
 fn validate_positive_dialogue_bounds(cue: &TranscriptCue, bounds: SourceRange) -> Result<()> {
@@ -993,6 +1023,74 @@ mod tests {
         // into the deleted word, which really continues through 1.02 s.
         assert!(all_windows[1].start >= 1.02);
         assert!(all_windows[2].start >= 1.98 && all_windows[2].start < 2.0);
+    }
+
+    #[test]
+    fn wide_split_recovers_a_late_cue_start_only_with_its_kept_predecessor() -> Result<()> {
+        use crate::video::support::transcript::WordTiming;
+
+        let pcm = (0..48_000)
+            .flat_map(|sample| {
+                let time = f64::from(sample) / 16_000.0;
+                let amplitude = if (0.96..1.30).contains(&time) || time >= 2.7 {
+                    0.0
+                } else {
+                    0.5
+                };
+                let value = amplitude * (std::f64::consts::TAU * 200.0 * time).sin();
+                ((value * 32767.0) as i16).to_le_bytes()
+            })
+            .collect::<Vec<_>>();
+        let envelope = AudioEnvelope::from_s16le_reader(std::io::Cursor::new(pcm), 16_000)?;
+        let envelopes = SourceEnvelopes::from([("a".into(), envelope)]);
+        let cues = [(0.2, 1.0, "before"), (2.0, 2.7, "after")]
+            .into_iter()
+            .enumerate()
+            .map(|(cue_id, (start, end, text))| {
+                let start = Duration::from_secs_f64(start);
+                let end = Duration::from_secs_f64(end);
+                TranscriptCue {
+                    cue_id,
+                    start,
+                    end,
+                    text: text.to_string(),
+                    words: vec![WordTiming {
+                        word: text.to_string(),
+                        start,
+                        end,
+                    }],
+                    source_id: "a".into(),
+                }
+            })
+            .collect::<Vec<_>>();
+
+        let aligned_windows = |lines: &[&str]| -> Result<Vec<SourceRange>> {
+            let document = parse_video_document(&lines.join("\n"), Path::new("test.md"))?;
+            let mut plan = document.plan_timeline()?;
+            align_plan_with_subtitles(&mut plan, &cues, &envelopes)?;
+            Ok(plan
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    TimelinePlanItem::Clip(clip) => Some(clip.time_window),
+                    _ => None,
+                })
+                .collect())
+        };
+        let before = "`a#0@00:00.2-00:01.0` before";
+        let after = "`a#1@00:02.0-00:02.7` after";
+
+        let consecutive = aligned_windows(&[before, after])?;
+        // The transcript midpoint (1.50) is already inside the second cue's
+        // speech. The earlier quiet region is between the two spoken cues.
+        assert!(consecutive[1].start <= 1.30, "{:?}", consecutive[1]);
+        assert!(consecutive[0].end < consecutive[1].start);
+
+        let isolated = aligned_windows(&[after])?;
+        let reordered = aligned_windows(&[after, before])?;
+        assert!(isolated[0].start > 1.50, "{:?}", isolated[0]);
+        assert_eq!(isolated[0].start, reordered[0].start);
+        Ok(())
     }
 
     #[test]
