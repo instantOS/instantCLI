@@ -34,6 +34,20 @@ pub fn skip_reason_for_privilege_level(
     }
 }
 
+/// Arguments for the internal privileged batch-fix process.
+///
+/// `--batch-ids` is defined on the `doctor fix` subcommand, so the escalated
+/// invocation must be built explicitly. Reusing the original command line
+/// breaks when escalation is triggered from `doctor menu`.
+fn batch_fix_args(batch_ids: &str) -> Vec<String> {
+    vec![
+        "doctor".to_string(),
+        "fix".to_string(),
+        "--batch-ids".to_string(),
+        batch_ids.to_string(),
+    ]
+}
+
 /// Escalate privileges and fix a batch of checks.
 ///
 /// This runs a separate privileged process and waits for it to finish. It
@@ -45,16 +59,16 @@ pub fn escalate_for_fix(check_ids: Vec<String>) -> Result<(), anyhow::Error> {
     // Join check IDs with commas for the command line
     let batch_ids = check_ids.join(",");
 
-    // Get the current program path and args
+    // Get the current program path
     let current_exe = std::env::current_exe()
         .map_err(|e| anyhow::anyhow!("Failed to get current executable: {}", e))?;
 
-    // Build the sudo command with the batch IDs
+    // Build the sudo command with the batch IDs. Do not forward the original
+    // args: escalation can come from `doctor menu`, where `--batch-ids` is not
+    // a valid option.
     let status = Command::new("sudo")
         .arg(&current_exe)
-        .args(std::env::args().skip(1)) // Pass through existing args
-        .arg("--batch-ids")
-        .arg(&batch_ids)
+        .args(batch_fix_args(&batch_ids))
         .status()
         .map_err(|e| anyhow::anyhow!("Failed to execute sudo: {}", e))?;
 
@@ -77,4 +91,39 @@ pub enum PrivilegeError {
     NeedRoot,
     #[error("This operation must not run as root for security reasons")]
     MustNotBeRoot,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::batch_fix_args;
+
+    #[test]
+    fn escalated_batch_args_parse_as_doctor_fix() {
+        let args = batch_fix_args("locale,pacman-cache");
+        let matches = crate::cli_command()
+            .try_get_matches_from(std::iter::once("ins".to_string()).chain(args))
+            .expect("escalated batch arguments must parse");
+
+        let (doctor, doctor_matches) = matches.subcommand().expect("doctor subcommand");
+        assert_eq!(doctor, "doctor");
+        let (fix, fix_matches) = doctor_matches.subcommand().expect("fix subcommand");
+        assert_eq!(fix, "fix");
+        assert_eq!(
+            fix_matches
+                .get_one::<String>("batch_ids")
+                .map(String::as_str),
+            Some("locale,pacman-cache")
+        );
+    }
+
+    #[test]
+    fn batch_ids_are_not_valid_on_doctor_menu() {
+        // Regression: escalation from `doctor menu` used to append
+        // `--batch-ids` to the menu command line, which clap rejected.
+        assert!(
+            crate::cli_command()
+                .try_get_matches_from(["ins", "doctor", "menu", "--batch-ids", "pacman-cache"])
+                .is_err()
+        );
+    }
 }
