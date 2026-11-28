@@ -13,6 +13,25 @@ pub fn prune_snapshots(game_name: Option<String>, zero_changes: bool) -> Result<
     let config = InstantGameConfig::load()?;
     let local = InstallationsConfig::load()?;
     config.validate_ownership(&local)?;
+    let ids = owner_ids(&config, game_name);
+    let restic = ResticWrapper::new(
+        config.repo.as_path().to_string_lossy().into_owned(),
+        config.repo_password.clone(),
+    )?;
+    if !zero_changes {
+        println!(
+            "Retention policy per save owner: {:?}",
+            config.retention_policy.effective().to_rules()
+        );
+    }
+    for id in ids {
+        prune_owner(&config, &restic, &id, zero_changes)?;
+        super::cache::invalidate_snapshot_cache();
+    }
+    Ok(())
+}
+
+fn owner_ids(config: &InstantGameConfig, game_name: Option<String>) -> Vec<OwnerId> {
     let mut ids = if let Some(name) = game_name {
         vec![config.owner_id(&name)]
     } else {
@@ -31,155 +50,194 @@ pub fn prune_snapshots(game_name: Option<String>, zero_changes: bool) -> Result<
     };
     ids.sort();
     ids.dedup();
-    let restic = ResticWrapper::new(
-        config.repo.as_path().to_string_lossy().into_owned(),
-        config.repo_password.clone(),
-    )?;
-    if !zero_changes {
-        println!(
-            "Retention policy per save owner: {:?}",
-            config.retention_policy.effective().to_rules()
-        );
+    ids
+}
+
+fn prune_owner(
+    config: &InstantGameConfig,
+    restic: &ResticWrapper,
+    id: &OwnerId,
+    zero_changes: bool,
+) -> Result<()> {
+    let _lock = SaveLock::owner(id)?;
+    let current = InstallationsConfig::load()?;
+    let snapshots = save_runtime::fresh_snapshots(config, id)?;
+    let heads = save_runtime::history_heads(&snapshots)?;
+    ensure!(
+        heads.len() <= 1,
+        "{} has unresolved branches; pruning is blocked until reconciliation",
+        id.label()
+    );
+
+    let keep = snapshots_to_keep(config, id, &snapshots, &current, &heads, zero_changes)?;
+    let targets: Vec<_> = snapshots
+        .iter()
+        .filter(|snapshot| !keep.contains(&snapshot.id))
+        .map(|snapshot| snapshot.id.clone())
+        .collect();
+
+    if !targets.is_empty() {
+        compact_history_if_needed(config, restic, id, &snapshots, &keep, &heads)?;
     }
-    for id in ids {
-        let _lock = SaveLock::owner(&id)?;
-        let current = InstallationsConfig::load()?;
-        let snapshots = save_runtime::fresh_snapshots(&config, &id)?;
-        let shared = matches!(id, OwnerId::Group(_));
-        let heads = save_runtime::history_heads(&snapshots)?;
+
+    restic
+        .forget_snapshots(&targets, true)
+        .context("Pruning save history")?;
+    println!(
+        "{}: removed {} snapshots; active heads and recovery checkpoints retained",
+        id.label(),
+        targets.len()
+    );
+    Ok(())
+}
+
+fn snapshots_to_keep(
+    config: &InstantGameConfig,
+    id: &OwnerId,
+    snapshots: &[Snapshot],
+    current: &InstallationsConfig,
+    heads: &[Snapshot],
+    zero_changes: bool,
+) -> Result<HashSet<String>> {
+    let mut keep: HashSet<_> = heads.iter().map(|snapshot| snapshot.id.clone()).collect();
+
+    if let Ok(saves) = current.owner_saves(id) {
         ensure!(
-            heads.len() <= 1,
-            "{} has unresolved branches; pruning is blocked until reconciliation",
+            saves.pending_restore.is_none(),
+            "{} has an incomplete restore; pruning is blocked",
             id.label()
         );
-        let mut keep: HashSet<_> = heads.iter().map(|snapshot| snapshot.id.clone()).collect();
-        if let Ok(saves) = current.owner_saves(&id) {
+
+        if matches!(id, OwnerId::Group(_)) {
+            let digest = save_runtime::content_digest(saves.save_path.as_path())?;
             ensure!(
-                saves.pending_restore.is_none(),
-                "{} has an incomplete restore; pruning is blocked",
+                heads
+                    .first()
+                    .is_some_and(|head| save_runtime::snapshot_matches_baseline(saves, head))
+                    || !matches!(
+                        save_runtime::baseline_action(
+                            saves,
+                            &digest,
+                            heads.first().map(|head| head.id.as_str())
+                        ),
+                        save_runtime::BaselineAction::Reconcile
+                    ),
+                "{} needs reconciliation; pruning is blocked",
                 id.label()
             );
-            if shared {
-                let digest = save_runtime::content_digest(saves.save_path.as_path())?;
-                ensure!(
-                    heads
-                        .first()
-                        .is_some_and(|head| save_runtime::snapshot_matches_baseline(saves, head))
-                        || !matches!(
-                            save_runtime::baseline_action(
-                                saves,
-                                &digest,
-                                heads.first().map(|head| head.id.as_str())
-                            ),
-                            save_runtime::BaselineAction::Reconcile
-                        ),
-                    "{} needs reconciliation; pruning is blocked",
-                    id.label()
-                );
-            }
-            for pin in [
-                &saves.nearest_checkpoint,
-                &saves.acknowledged_snapshot,
-                &saves
-                    .baseline
-                    .as_ref()
-                    .and_then(|baseline| baseline.remote_head.clone()),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                if let Some(snapshot) = snapshots.iter().find(|snapshot| snapshot.matches_id(pin)) {
-                    keep.insert(snapshot.id.clone());
-                }
-            }
         }
-        for snapshot in &snapshots {
-            if snapshot
-                .tags
-                .iter()
-                .any(|tag| tag == "instantgame-preserved")
-            {
+
+        for pin in [
+            &saves.nearest_checkpoint,
+            &saves.acknowledged_snapshot,
+            &saves
+                .baseline
+                .as_ref()
+                .and_then(|baseline| baseline.remote_head.clone()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Some(snapshot) = snapshots.iter().find(|snapshot| snapshot.matches_id(pin)) {
                 keep.insert(snapshot.id.clone());
             }
-            for preserved in snapshot
-                .tags
-                .iter()
-                .filter_map(|tag| tag.strip_prefix("instantgame-preserve:"))
-            {
-                keep.insert(preserved.into());
-            }
         }
-        if zero_changes {
-            let mut retained_zero_change = false;
-            for snapshot in &snapshots {
-                let zero = snapshot
-                    .summary
-                    .as_ref()
-                    .is_some_and(|summary| summary.files_new == 0 && summary.files_changed == 0);
-                if !zero || !retained_zero_change {
-                    keep.insert(snapshot.id.clone());
-                }
-                retained_zero_change |= zero;
-            }
-        } else {
-            keep.extend(retained_ids(
-                &snapshots,
-                config.retention_policy.effective(),
-            )?);
-        }
-        let targets: Vec<_> = snapshots
-            .iter()
-            .filter(|snapshot| !keep.contains(&snapshot.id))
-            .map(|snapshot| snapshot.id.clone())
-            .collect();
-        if !targets.is_empty() && requires_compaction(&snapshots, &keep, &heads)? {
-            let head = heads
-                .first()
-                .context("Save history has no current head; history was not pruned")?;
-            // Publish the shorter lineage before deleting anything. This is a
-            // regular save snapshot understood by existing readers. A crash
-            // leaves either the old complete history or the compacted history;
-            // no retained ancestor can become a spurious competing head.
-            let spinner = create_spinner(format!("{}: Compacting save history...", id.label()));
-            let mut tags: Vec<_> = head
-                .tags
-                .iter()
-                .filter(|tag| {
-                    !tag.starts_with("instantgame-parent:")
-                        && !tag.starts_with("instantgame-preserve:")
-                        && !tag.starts_with("instantgame-save-time:")
-                        && *tag != "rewrite"
-                })
-                .cloned()
-                .collect();
-            tags.extend(compaction_tags(&snapshots, &keep));
-            tags.push(format!(
-                "instantgame-save-time:{}",
-                save_runtime::snapshot_save_time(head)?.to_rfc3339()
-            ));
-            tags.sort_unstable();
-            tags.dedup();
-            let result = restic.copy_snapshot_with_tags(head, &tags);
-            spinner.finish_and_clear();
-            let compacted_id =
-                result.context("Compacting save history; original snapshots were not removed")?;
-            let observed = save_runtime::fresh_snapshots(&config, &id)?;
-            let observed_heads = save_runtime::history_heads(&observed)?;
-            ensure!(
-                observed_heads.len() == 1 && observed_heads[0].id == compacted_id,
-                "Save history changed during compaction; original snapshots were not removed. Sync saves before retrying pruning"
-            );
-        }
-        restic
-            .forget_snapshots(&targets, true)
-            .context("Pruning save history")?;
-        println!(
-            "{}: removed {} snapshots; active heads and recovery checkpoints retained",
-            id.label(),
-            targets.len()
-        );
-        super::cache::invalidate_snapshot_cache();
     }
+
+    for snapshot in snapshots {
+        if snapshot
+            .tags
+            .iter()
+            .any(|tag| tag == "instantgame-preserved")
+        {
+            keep.insert(snapshot.id.clone());
+        }
+        for preserved in snapshot
+            .tags
+            .iter()
+            .filter_map(|tag| tag.strip_prefix("instantgame-preserve:"))
+        {
+            keep.insert(preserved.into());
+        }
+    }
+
+    if zero_changes {
+        retain_zero_change_boundaries(snapshots, &mut keep);
+    } else {
+        keep.extend(retained_ids(
+            snapshots,
+            config.retention_policy.effective(),
+        )?);
+    }
+
+    Ok(keep)
+}
+
+/// Keep one snapshot per run of zero-change saves, preserving the boundary
+/// between runs even when the policy would otherwise drop all of them.
+fn retain_zero_change_boundaries(snapshots: &[Snapshot], keep: &mut HashSet<String>) {
+    let mut retained_zero_change = false;
+    for snapshot in snapshots {
+        let zero = snapshot
+            .summary
+            .as_ref()
+            .is_some_and(|summary| summary.files_new == 0 && summary.files_changed == 0);
+        if !zero || !retained_zero_change {
+            keep.insert(snapshot.id.clone());
+        }
+        retained_zero_change |= zero;
+    }
+}
+
+fn compact_history_if_needed(
+    config: &InstantGameConfig,
+    restic: &ResticWrapper,
+    id: &OwnerId,
+    snapshots: &[Snapshot],
+    keep: &HashSet<String>,
+    heads: &[Snapshot],
+) -> Result<()> {
+    if !requires_compaction(snapshots, keep, heads)? {
+        return Ok(());
+    }
+
+    let head = heads
+        .first()
+        .context("Save history has no current head; history was not pruned")?;
+    // Publish the shorter lineage before deleting anything. This is a
+    // regular save snapshot understood by existing readers. A crash
+    // leaves either the old complete history or the compacted history;
+    // no retained ancestor can become a spurious competing head.
+    let spinner = create_spinner(format!("{}: Compacting save history...", id.label()));
+    let mut tags: Vec<_> = head
+        .tags
+        .iter()
+        .filter(|tag| {
+            !tag.starts_with("instantgame-parent:")
+                && !tag.starts_with("instantgame-preserve:")
+                && !tag.starts_with("instantgame-save-time:")
+                && *tag != "rewrite"
+        })
+        .cloned()
+        .collect();
+    tags.extend(compaction_tags(snapshots, keep));
+    tags.push(format!(
+        "instantgame-save-time:{}",
+        save_runtime::snapshot_save_time(head)?.to_rfc3339()
+    ));
+    tags.sort_unstable();
+    tags.dedup();
+    let result = restic.copy_snapshot_with_tags(head, &tags);
+    spinner.finish_and_clear();
+    let compacted_id =
+        result.context("Compacting save history; original snapshots were not removed")?;
+    let observed = save_runtime::fresh_snapshots(config, id)?;
+    let observed_heads = save_runtime::history_heads(&observed)?;
+    ensure!(
+        observed_heads.len() == 1 && observed_heads[0].id == compacted_id,
+        "Save history changed during compaction; original snapshots were not removed. Sync saves before retrying pruning"
+    );
+
     Ok(())
 }
 

@@ -18,7 +18,9 @@ use crate::ui::prelude::{Level, emit};
 use super::cli::{ConfigCommands, ResolvethingCommands};
 use super::config::{ResolvedScanDir, ResolvethingConfig, ScanDir, format_path};
 use super::conflicts::{ConflictChoice, ConflictResolution, scan_conflicts};
-use super::duplicates::{DuplicateChoice, DuplicateGroup, GroupPlan, SkipReason, scan_duplicates};
+use super::duplicates::{
+    AutoResolution, DuplicateChoice, DuplicateGroup, GroupPlan, SkipReason, scan_duplicates,
+};
 use super::menu::resolvething_menu;
 use super::utils::{editor_command, plain_editor_command};
 
@@ -129,45 +131,19 @@ pub fn resolve_duplicates(
         return Ok(());
     }
 
-    let mut removed_files = 0usize;
-    let mut auto_resolved = 0usize;
-    let mut skipped = 0usize;
+    let mut stats = DuplicateStats::default();
     let mut ignored_groups: Vec<&DuplicateGroup> = Vec::new();
     let mut cursor = MenuCursor::new();
 
     for (index, group) in groups.iter().enumerate() {
         match group.plan(no_auto) {
             GroupPlan::Auto(action) => {
-                auto_resolved += 1;
-                for path in action.keep() {
-                    emit(
-                        Level::Info,
-                        "resolvething.duplicates.auto.keep",
-                        &format!(
-                            "{} Keeping {}",
-                            char::from(NerdFont::Check),
-                            format_path(path)
-                        ),
-                        None,
-                    );
-                }
-                for path in action.trash() {
-                    emit(
-                        Level::Info,
-                        "resolvething.duplicates.auto",
-                        &format!(
-                            "{} {} duplicate {}",
-                            char::from(NerdFont::Trash),
-                            if dry_run { "Would trash" } else { "Trashing" },
-                            format_path(path)
-                        ),
-                        None,
-                    );
-                }
+                stats.auto_resolved += 1;
+                emit_auto_resolution(&action, dry_run);
                 if !dry_run {
-                    removed_files += group.apply_resolution(&action)?;
+                    stats.removed_files += group.apply_resolution(&action)?;
                 } else {
-                    removed_files += action.trash_count();
+                    stats.removed_files += action.trash_count();
                 }
             }
             GroupPlan::Manual { auto_keep } => {
@@ -182,16 +158,16 @@ pub fn resolve_duplicates(
                         ),
                         None,
                     );
-                    skipped += 1;
+                    stats.skipped += 1;
                 } else {
                     let keep = select_duplicate_keep(group, index + 1, groups.len(), &mut cursor)?;
                     if let Some(keep_path) = keep {
                         let mut keep_list = vec![keep_path];
                         keep_list.extend(auto_keep);
                         let resolution = group.resolution_for_keep(keep_list)?;
-                        removed_files += group.apply_resolution(&resolution)?;
+                        stats.removed_files += group.apply_resolution(&resolution)?;
                     } else {
-                        skipped += 1;
+                        stats.skipped += 1;
                     }
                 }
             }
@@ -205,6 +181,61 @@ pub fn resolve_duplicates(
         }
     }
 
+    report_duplicates(
+        scan_dir,
+        &groups,
+        &ignored_groups,
+        stats,
+        show_ignored,
+        dry_run,
+    );
+
+    Ok(())
+}
+
+#[derive(Default)]
+struct DuplicateStats {
+    removed_files: usize,
+    auto_resolved: usize,
+    skipped: usize,
+}
+
+fn emit_auto_resolution(action: &AutoResolution, dry_run: bool) {
+    for path in action.keep() {
+        emit(
+            Level::Info,
+            "resolvething.duplicates.auto.keep",
+            &format!(
+                "{} Keeping {}",
+                char::from(NerdFont::Check),
+                format_path(path)
+            ),
+            None,
+        );
+    }
+    for path in action.trash() {
+        emit(
+            Level::Info,
+            "resolvething.duplicates.auto",
+            &format!(
+                "{} {} duplicate {}",
+                char::from(NerdFont::Trash),
+                if dry_run { "Would trash" } else { "Trashing" },
+                format_path(path)
+            ),
+            None,
+        );
+    }
+}
+
+fn report_duplicates(
+    scan_dir: &ResolvedScanDir,
+    groups: &[DuplicateGroup],
+    ignored_groups: &[&DuplicateGroup],
+    stats: DuplicateStats,
+    show_ignored: bool,
+    dry_run: bool,
+) {
     if show_ignored && !ignored_groups.is_empty() {
         emit(
             Level::Info,
@@ -251,11 +282,11 @@ pub fn resolve_duplicates(
             format_path(&scan_dir.path),
             dry_run_suffix,
             groups.len(),
-            auto_resolved,
-            skipped,
+            stats.auto_resolved,
+            stats.skipped,
             ignored_groups.len(),
             ignored_hint,
-            removed_files,
+            stats.removed_files,
             if dry_run {
                 "would be trashed"
             } else {
@@ -264,8 +295,6 @@ pub fn resolve_duplicates(
         ),
         None,
     );
-
-    Ok(())
 }
 
 pub fn resolve_conflicts(scan_dir: &ResolvedScanDir, dry_run: bool) -> Result<()> {

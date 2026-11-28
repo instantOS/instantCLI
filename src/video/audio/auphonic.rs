@@ -311,10 +311,10 @@ impl AudioEnhancer for AuphonicEnhancer {
 // Auphonic API functions (moved from original auphonic.rs)
 // ============================================================================
 
-async fn create_or_get_preset(client: &Client, api_key: &str) -> Result<String> {
-    let preset_name = "Auto Podcast Preset";
-
-    let expected_algorithms = json!({
+/// The preset settings every run expects, kept in one place so the
+/// find/verify path and the create path cannot drift apart.
+fn expected_preset_config() -> (serde_json::Value, serde_json::Value) {
+    let algorithms = json!({
         "filtering": true,
         "leveler": true,
         "normloudness": true,
@@ -325,12 +325,13 @@ async fn create_or_get_preset(client: &Client, api_key: &str) -> Result<String> 
         "filler_cutter": false,
         "cough_cutter": false
     });
-
-    let expected_output_files = json!([
+    let output_files = json!([
         {"format": "mp3", "bitrate": "128", "bitrate_mode": "cbr"}
     ]);
+    (algorithms, output_files)
+}
 
-    // List presets
+async fn find_preset(client: &Client, api_key: &str, preset_name: &str) -> Result<Option<String>> {
     let url = format!("{}/presets.json", BASE_URL);
     let resp = client
         .get(&url)
@@ -339,137 +340,147 @@ async fn create_or_get_preset(client: &Client, api_key: &str) -> Result<String> 
         .await
         .context("Failed to list presets")?;
 
-    if resp.status().is_success() {
-        let json: serde_json::Value = resp.json().await?;
-        if let Some(data) = json.get("data").and_then(|d| d.as_array()) {
-            for p in data {
-                if p.get("preset_name").and_then(|n| n.as_str()) == Some(preset_name)
-                    && let Some(uuid) = p.get("uuid").and_then(|u| u.as_str())
-                {
-                    emit(
-                        Level::Info,
-                        "video.auphonic.preset",
-                        &format!("Found existing preset: {} ({})", preset_name, uuid),
-                        None,
-                    );
+    if !resp.status().is_success() {
+        return Ok(None);
+    }
 
-                    // Verify configuration
-                    let preset_url = format!("{}/preset/{}.json", BASE_URL, uuid);
-                    let preset_resp = client
-                        .get(&preset_url)
-                        .header(AUTHORIZATION, format!("bearer {}", api_key))
-                        .send()
-                        .await
-                        .context("Failed to get preset details")?;
+    let json: serde_json::Value = resp.json().await?;
+    let Some(data) = json.get("data").and_then(|data| data.as_array()) else {
+        return Ok(None);
+    };
 
-                    if preset_resp.status().is_success() {
-                        let preset_json: serde_json::Value = preset_resp.json().await?;
-                        let current_algorithms = &preset_json["data"]["algorithms"];
-                        let current_output_files = &preset_json["data"]["output_files"];
-
-                        let mut needs_update = false;
-
-                        if let Some(current_obj) = current_algorithms.as_object() {
-                            if let Some(expected_obj) = expected_algorithms.as_object() {
-                                for (k, v) in expected_obj {
-                                    if current_obj.get(k) != Some(v) {
-                                        emit(
-                                            Level::Debug,
-                                            "video.auphonic.preset",
-                                            &format!(
-                                                "Config mismatch for {}: expected {}, got {:?}",
-                                                k,
-                                                v,
-                                                current_obj.get(k)
-                                            ),
-                                            None,
-                                        );
-                                        needs_update = true;
-                                        break;
-                                    }
-                                }
-                            } else {
-                                needs_update = true;
-                            }
-                        } else if expected_algorithms.is_object() {
-                            needs_update = true;
-                        }
-
-                        if *current_output_files != expected_output_files {
-                            emit(
-                                Level::Debug,
-                                "video.auphonic.preset",
-                                &format!(
-                                    "Output files mismatch: expected {}, got {}",
-                                    expected_output_files, current_output_files
-                                ),
-                                None,
-                            );
-                            needs_update = true;
-                        }
-
-                        if needs_update {
-                            emit(
-                                Level::Info,
-                                "video.auphonic.preset",
-                                "Preset configuration mismatch. Updating preset...",
-                                None,
-                            );
-
-                            let update_data = json!({
-                                "algorithms": expected_algorithms,
-                                "output_files": expected_output_files
-                            });
-
-                            let update_resp = client
-                                .post(&preset_url)
-                                .header(AUTHORIZATION, format!("bearer {}", api_key))
-                                .header(CONTENT_TYPE, "application/json")
-                                .json(&update_data)
-                                .send()
-                                .await
-                                .context("Failed to update preset")?;
-
-                            if !update_resp.status().is_success() {
-                                let text = update_resp.text().await.unwrap_or_default();
-                                emit(
-                                    Level::Warn,
-                                    "video.auphonic.preset",
-                                    &format!("Failed to update preset: {}", text),
-                                    None,
-                                );
-                            } else {
-                                emit(
-                                    Level::Success,
-                                    "video.auphonic.preset",
-                                    "Preset updated successfully.",
-                                    None,
-                                );
-                            }
-                        } else {
-                            emit(
-                                Level::Debug,
-                                "video.auphonic.preset",
-                                "Preset configuration matches.",
-                                None,
-                            );
-                        }
-                    }
-
-                    return Ok(uuid.to_string());
-                }
-            }
+    for preset in data {
+        if preset.get("preset_name").and_then(|name| name.as_str()) == Some(preset_name)
+            && let Some(uuid) = preset.get("uuid").and_then(|uuid| uuid.as_str())
+        {
+            return Ok(Some(uuid.to_string()));
         }
     }
 
-    emit(
-        Level::Info,
-        "video.auphonic.preset",
-        "Creating new Auphonic preset...",
-        None,
-    );
+    Ok(None)
+}
 
-    // Create new preset
+async fn fetch_preset_details(
+    client: &Client,
+    api_key: &str,
+    uuid: &str,
+) -> Result<Option<serde_json::Value>> {
+    let url = format!("{}/preset/{}.json", BASE_URL, uuid);
+    let resp = client
+        .get(&url)
+        .header(AUTHORIZATION, format!("bearer {}", api_key))
+        .send()
+        .await
+        .context("Failed to get preset details")?;
+
+    if !resp.status().is_success() {
+        return Ok(None);
+    }
+
+    Ok(Some(resp.json().await?))
+}
+
+fn preset_needs_update(
+    details: &serde_json::Value,
+    expected_algorithms: &serde_json::Value,
+    expected_output_files: &serde_json::Value,
+) -> bool {
+    let current_algorithms = &details["data"]["algorithms"];
+    let current_output_files = &details["data"]["output_files"];
+    let mut needs_update = false;
+
+    if let Some(current_obj) = current_algorithms.as_object() {
+        if let Some(expected_obj) = expected_algorithms.as_object() {
+            for (key, value) in expected_obj {
+                if current_obj.get(key) != Some(value) {
+                    emit(
+                        Level::Debug,
+                        "video.auphonic.preset",
+                        &format!(
+                            "Config mismatch for {}: expected {}, got {:?}",
+                            key,
+                            value,
+                            current_obj.get(key)
+                        ),
+                        None,
+                    );
+                    needs_update = true;
+                    break;
+                }
+            }
+        } else {
+            needs_update = true;
+        }
+    } else if expected_algorithms.is_object() {
+        needs_update = true;
+    }
+
+    if current_output_files != expected_output_files {
+        emit(
+            Level::Debug,
+            "video.auphonic.preset",
+            &format!(
+                "Output files mismatch: expected {}, got {}",
+                expected_output_files, current_output_files
+            ),
+            None,
+        );
+        needs_update = true;
+    }
+
+    needs_update
+}
+
+async fn update_preset(
+    client: &Client,
+    api_key: &str,
+    uuid: &str,
+    expected_algorithms: &serde_json::Value,
+    expected_output_files: &serde_json::Value,
+) -> Result<()> {
+    let url = format!("{}/preset/{}.json", BASE_URL, uuid);
+    let update_data = json!({
+        "algorithms": expected_algorithms,
+        "output_files": expected_output_files
+    });
+
+    let resp = client
+        .post(&url)
+        .header(AUTHORIZATION, format!("bearer {}", api_key))
+        .header(CONTENT_TYPE, "application/json")
+        .json(&update_data)
+        .send()
+        .await
+        .context("Failed to update preset")?;
+
+    if !resp.status().is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        emit(
+            Level::Warn,
+            "video.auphonic.preset",
+            &format!("Failed to update preset: {}", text),
+            None,
+        );
+    } else {
+        emit(
+            Level::Success,
+            "video.auphonic.preset",
+            "Preset updated successfully.",
+            None,
+        );
+    }
+
+    Ok(())
+}
+
+async fn create_preset(
+    client: &Client,
+    api_key: &str,
+    preset_name: &str,
+    expected_algorithms: &serde_json::Value,
+    expected_output_files: &serde_json::Value,
+) -> Result<String> {
+    let url = format!("{}/presets.json", BASE_URL);
     let preset_data = json!({
         "preset_name": preset_name,
         "algorithms": expected_algorithms,
@@ -505,6 +516,64 @@ async fn create_or_get_preset(client: &Client, api_key: &str) -> Result<String> 
     );
 
     Ok(uuid)
+}
+
+async fn create_or_get_preset(client: &Client, api_key: &str) -> Result<String> {
+    let preset_name = "Auto Podcast Preset";
+    let (expected_algorithms, expected_output_files) = expected_preset_config();
+
+    if let Some(uuid) = find_preset(client, api_key, preset_name).await? {
+        emit(
+            Level::Info,
+            "video.auphonic.preset",
+            &format!("Found existing preset: {} ({})", preset_name, uuid),
+            None,
+        );
+
+        if let Some(details) = fetch_preset_details(client, api_key, &uuid).await? {
+            if preset_needs_update(&details, &expected_algorithms, &expected_output_files) {
+                emit(
+                    Level::Info,
+                    "video.auphonic.preset",
+                    "Preset configuration mismatch. Updating preset...",
+                    None,
+                );
+                update_preset(
+                    client,
+                    api_key,
+                    &uuid,
+                    &expected_algorithms,
+                    &expected_output_files,
+                )
+                .await?;
+            } else {
+                emit(
+                    Level::Debug,
+                    "video.auphonic.preset",
+                    "Preset configuration matches.",
+                    None,
+                );
+            }
+        }
+
+        return Ok(uuid);
+    }
+
+    emit(
+        Level::Info,
+        "video.auphonic.preset",
+        "Creating new Auphonic preset...",
+        None,
+    );
+
+    create_preset(
+        client,
+        api_key,
+        preset_name,
+        &expected_algorithms,
+        &expected_output_files,
+    )
+    .await
 }
 
 async fn start_production(

@@ -226,6 +226,64 @@ pub enum DotCommands {
     },
 }
 
+impl DotCommands {
+    /// Root flags carried by this subcommand, if it accepts them.
+    ///
+    /// This lives next to the enum so adding or removing a root-aware
+    /// subcommand forces a decision here instead of silently ignoring
+    /// `--home` at runtime.
+    pub fn root_flags(&self) -> Option<&RootFlags> {
+        match self {
+            DotCommands::Reset { root_flags, .. }
+            | DotCommands::Apply { root_flags, .. }
+            | DotCommands::Encrypt { root_flags, .. }
+            | DotCommands::Decrypt { root_flags, .. }
+            | DotCommands::Update { root_flags, .. }
+            | DotCommands::Status { root_flags, .. }
+            | DotCommands::Diff { root_flags, .. } => Some(root_flags),
+            DotCommands::Keys { command } => match command {
+                EncryptCommands::Authorize { root_flags, .. }
+                | EncryptCommands::Deauthorize { root_flags, .. }
+                | EncryptCommands::Rotate { root_flags, .. }
+                | EncryptCommands::Status { root_flags, .. } => Some(root_flags),
+                EncryptCommands::Generate { .. }
+                | EncryptCommands::List
+                | EncryptCommands::Rename { .. }
+                | EncryptCommands::Remove { .. }
+                | EncryptCommands::Show => None,
+            },
+            DotCommands::Clone(args) => Some(&args.root_flags),
+            DotCommands::Repo { command } => match command {
+                RepoCommands::Clone(args) => Some(&args.root_flags),
+                RepoCommands::List
+                | RepoCommands::Remove { .. }
+                | RepoCommands::Info { .. }
+                | RepoCommands::Enable { .. }
+                | RepoCommands::Disable { .. }
+                | RepoCommands::Subdirs { .. }
+                | RepoCommands::SetReadOnly { .. }
+                | RepoCommands::Status { .. }
+                | RepoCommands::Lazygit { .. }
+                | RepoCommands::Shell { .. } => None,
+            },
+            DotCommands::Add { .. }
+            | DotCommands::Init { .. }
+            | DotCommands::Merge { .. }
+            | DotCommands::Skip { .. }
+            | DotCommands::Unit { .. }
+            | DotCommands::Commit { .. }
+            | DotCommands::Push { .. }
+            | DotCommands::Pull { .. }
+            | DotCommands::Git { .. }
+            | DotCommands::Alternative { .. }
+            | DotCommands::Priority { .. }
+            | DotCommands::Menu { .. }
+            | DotCommands::Lg { .. }
+            | DotCommands::Delete { .. } => None,
+        }
+    }
+}
+
 /// Actions for the alternative command.
 ///
 /// Each action is a separate subcommand so contradictory invocations
@@ -729,27 +787,9 @@ pub fn handle_dot_command(
     config_path: Option<&str>,
     debug: bool,
 ) -> Result<()> {
-    let home_override = match command {
-        DotCommands::Reset { root_flags, .. }
-        | DotCommands::Apply { root_flags, .. }
-        | DotCommands::Encrypt { root_flags, .. }
-        | DotCommands::Decrypt { root_flags, .. }
-        | DotCommands::Update { root_flags, .. }
-        | DotCommands::Status { root_flags, .. }
-        | DotCommands::Diff { root_flags, .. } => root_flags.home.as_deref(),
-        DotCommands::Keys {
-            command:
-                EncryptCommands::Authorize { root_flags, .. }
-                | EncryptCommands::Rotate { root_flags, .. }
-                | EncryptCommands::Status { root_flags, .. },
-        } => root_flags.home.as_deref(),
-        DotCommands::Keys { .. } => None,
-        DotCommands::Clone(args) => args.root_flags.home.as_deref(),
-        DotCommands::Repo {
-            command: RepoCommands::Clone(args),
-        } => args.root_flags.home.as_deref(),
-        _ => None,
-    };
+    let home_override = command
+        .root_flags()
+        .and_then(|root_flags| root_flags.home.as_deref());
 
     if let Some(home_path) = home_override {
         unsafe {
@@ -960,4 +1000,51 @@ pub fn handle_dot_command(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn root_flags_with_home(home: &str) -> RootFlags {
+        RootFlags {
+            home: Some(home.to_string()),
+            ..RootFlags::default()
+        }
+    }
+
+    #[test]
+    fn root_flags_are_found_for_direct_and_nested_subcommands() {
+        let apply = DotCommands::Apply {
+            root_flags: root_flags_with_home("/tmp/apply-home"),
+        };
+        assert_eq!(
+            apply.root_flags().and_then(|flags| flags.home.as_deref()),
+            Some("/tmp/apply-home")
+        );
+
+        let deauthorize = DotCommands::Keys {
+            command: EncryptCommands::Deauthorize {
+                recipient: "age1example".to_string(),
+                repo: None,
+                dry_run: false,
+                root_flags: root_flags_with_home("/tmp/keys-home"),
+            },
+        };
+        assert_eq!(
+            deauthorize
+                .root_flags()
+                .and_then(|flags| flags.home.as_deref()),
+            Some("/tmp/keys-home")
+        );
+    }
+
+    #[test]
+    fn subcommands_without_root_flags_report_none() {
+        let init = DotCommands::Init {
+            name: None,
+            non_interactive: false,
+        };
+        assert!(init.root_flags().is_none());
+    }
 }
