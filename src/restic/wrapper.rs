@@ -638,6 +638,8 @@ fn parse_summary<T: DeserializeOwned>(output: &str) -> Result<Option<T>, ResticE
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dot::test_util::EnvGuard;
+    use serial_test::serial;
     use std::fs;
 
     #[test]
@@ -681,8 +683,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires installed restic with restore --delete support"]
+    #[serial]
     fn exact_directory_restore_is_retryable_and_preserves_siblings() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
+        let _restic_cache = EnvGuard::set("RESTIC_CACHE_DIR", temp.path().join("restic-cache"));
         let source = temp.path().join("source");
         let target = temp.path().join("target");
         let sibling = temp.path().join("sibling");

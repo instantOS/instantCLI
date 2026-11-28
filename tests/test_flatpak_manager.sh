@@ -69,7 +69,8 @@ elif 'Uninstall ' in header:
         assert 'org.example.Two' in header, header
     if scenario == 'cancel_escape':
         sys.exit(130)
-    print('submit\n' + ('1' if scenario == 'cancel_no' else '0'))
+    # Destructive confirmations default to No, so the rows are [No, Yes].
+    print('submit\n' + ('0' if scenario == 'cancel_no' else '1'))
 elif 'could not complete the operation' in header:
     assert scenario in ('retry', 'quit'), header
     print('submit\n' + ('1' if scenario == 'quit' else '0'))

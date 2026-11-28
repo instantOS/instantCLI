@@ -287,6 +287,8 @@ mod tests {
     fn run_git(repo: &Path, args: &[&str]) {
         assert!(
             std::process::Command::new("git")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
                 .args(args)
                 .current_dir(repo)
                 .status()

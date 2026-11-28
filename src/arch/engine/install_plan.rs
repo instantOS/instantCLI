@@ -30,7 +30,7 @@ macro_rules! string_value {
 fn system_root() -> std::path::PathBuf {
     #[cfg(test)]
     {
-        system_fixture()
+        test_system_root()
     }
 
     #[cfg(not(test))]
@@ -40,20 +40,18 @@ fn system_root() -> std::path::PathBuf {
 }
 
 #[cfg(test)]
-fn system_fixture() -> std::path::PathBuf {
-    use std::sync::OnceLock;
-
-    static FIXTURE: OnceLock<std::path::PathBuf> = OnceLock::new();
-
-    FIXTURE
-        .get_or_init(|| {
-            let root = std::env::temp_dir().join("ins-install-plan-system");
+fn test_system_root() -> std::path::PathBuf {
+    // Each test thread owns its fixture. Thread-local destruction removes it on
+    // success or panic, instead of leaving a fixed path in the host's temp dir.
+    thread_local! {
+        static FIXTURE: tempfile::TempDir = {
+            let root = tempfile::tempdir().expect("create isolated installer system fixture");
             let write = |relative: &str, contents: &str| {
-                let path = root.join(relative);
+                let path = root.path().join(relative);
                 if let Some(parent) = path.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+                    std::fs::create_dir_all(parent).expect("create installer fixture directory");
                 }
-                let _ = std::fs::write(path, contents);
+                std::fs::write(path, contents).expect("write installer fixture file");
             };
 
             write(
@@ -65,8 +63,9 @@ fn system_fixture() -> std::path::PathBuf {
             }
 
             root
-        })
-        .clone()
+        };
+    }
+    FIXTURE.with(|root| root.path().to_path_buf())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1200,9 +1199,9 @@ mod tests {
 
     #[test]
     fn system_backed_checks_consult_the_test_fixture() {
-        // `Timezone::parse` and `LocaleName::parse` check the fixture root in
-        // test builds. If that seam stopped working, `Pacific/Auckland` (in
-        // the host's zoneinfo, absent from the fixture) would be accepted.
+        // `Timezone::parse` and `LocaleName::parse` check the thread-local
+        // fixture root in test builds. If that seam stopped working, a zone
+        // from the host's zoneinfo (e.g. Pacific/Auckland) would be accepted.
         assert!(Timezone::parse("UTC").is_ok());
         assert!(Timezone::parse("Pacific/Auckland").is_err());
         assert!(LocaleName::parse("de_DE.UTF-8").is_ok());

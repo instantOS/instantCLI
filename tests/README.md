@@ -8,8 +8,11 @@ before changing `HOME`. A failed build stops the tests.
 Rust filesystem tests must own a `tempfile::TempDir` and keep every write under
 it. Do not reuse fixed paths in the user's home or temporary directory. The
 installer configuration tests use a thread-local `TempDir`, destroyed when the
-test thread exits, including on panic. Mocking commands alone does not isolate
-ordinary filesystem operations.
+test thread exits, including on panic. External tools invoked by tests must also
+have their caches redirected into the owned `TempDir` (for example
+`RESTIC_CACHE_DIR`, `GNUPGHOME`, or `XDG_CACHE_HOME`); otherwise their caches
+escape into the developer's home. Mocking commands alone does not
+isolate ordinary filesystem operations.
 
 Tests that override environment variables use `dot::test_util::EnvGuard` to
 restore the previous value on success or panic and carry `#[serial_test::serial]`.

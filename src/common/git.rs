@@ -5,6 +5,27 @@ use std::{
     process::{Command, Stdio},
 };
 
+/// Build a git command.
+///
+/// Tests must not execute a developer's global hooks or signing configuration,
+/// so test builds point git at an empty global config.
+fn git_command() -> Command {
+    #[cfg(test)]
+    {
+        let mut command = Command::new("git");
+        command
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_TERMINAL_PROMPT", "0");
+        command
+    }
+
+    #[cfg(not(test))]
+    {
+        Command::new("git")
+    }
+}
+
 /// Detects whether we are attached to an interactive terminal that can answer
 /// SSH or git credential prompts. We require both stdin and stderr to be TTYs
 /// so the prompt is visible *and* the user can respond to it.
@@ -95,7 +116,7 @@ fn summarize_git_network_failure(args: &[&str], stderr: &str) -> String {
 /// `BatchMode` so the operation fails fast with a clear message instead of
 /// hanging forever waiting for input that nobody can provide.
 fn run_git_network_in(current_dir: Option<&Path>, args: &[&str]) -> Result<()> {
-    let mut cmd = Command::new("git");
+    let mut cmd = git_command();
     cmd.args(args);
     if let Some(dir) = current_dir {
         cmd.current_dir(dir);
@@ -210,7 +231,7 @@ fn kill_child_process_group(pid: u32, signal: nix::sys::signal::Signal) {
 
 /// Run a git command in the given repo directory, returning stdout on success.
 fn run_git(repo_path: &Path, args: &[&str]) -> Result<String> {
-    let output = Command::new("git")
+    let output = git_command()
         .args(args)
         .current_dir(repo_path)
         .output()
@@ -226,7 +247,7 @@ fn run_git(repo_path: &Path, args: &[&str]) -> Result<String> {
 
 /// Run a git command, returning (success, stdout) without failing on non-zero exit.
 fn run_git_status(repo_path: &Path, args: &[&str]) -> Result<(bool, String)> {
-    let output = Command::new("git")
+    let output = git_command()
         .args(args)
         .current_dir(repo_path)
         .output()
@@ -700,7 +721,7 @@ pub fn add_and_commit(repo_path: &Path, files: &[&str], message: &str) -> Result
     }
 
     let output = if has_git_identity(repo_path)? {
-        Command::new("git")
+        git_command()
             .args(["commit", "-m", message])
             .current_dir(repo_path)
             .output()
@@ -711,7 +732,7 @@ pub fn add_and_commit(repo_path: &Path, files: &[&str], message: &str) -> Result
         let user_email = git_config_value(repo_path, "user.email")?
             .unwrap_or_else(|| "instant@localhost".into());
 
-        Command::new("git")
+        git_command()
             .args([
                 "-c",
                 &format!("user.name={user_name}"),
@@ -736,7 +757,7 @@ pub fn add_and_commit(repo_path: &Path, files: &[&str], message: &str) -> Result
 
 pub fn is_git_repo(path: &Path) -> bool {
     path.join(".git").exists()
-        || Command::new("git")
+        || git_command()
             .args(["rev-parse", "--git-dir"])
             .current_dir(path)
             .stdout(std::process::Stdio::null())
@@ -782,7 +803,7 @@ mod tests {
         let clone = temp.path().join("clone");
 
         fs::create_dir_all(&remote)?;
-        let output = Command::new("git")
+        let output = git_command()
             .args(["init", "--bare"])
             .arg(&remote)
             .output()
@@ -864,7 +885,7 @@ mod tests {
 
         for remote in [&upstream, &origin] {
             fs::create_dir_all(remote)?;
-            let output = Command::new("git")
+            let output = git_command()
                 .args(["init", "--bare"])
                 .arg(remote)
                 .output()
@@ -932,7 +953,7 @@ mod tests {
 
         for remote in [&upstream, &origin] {
             fs::create_dir_all(remote)?;
-            let output = Command::new("git")
+            let output = git_command()
                 .args(["init", "--bare"])
                 .arg(remote)
                 .output()
@@ -1035,7 +1056,7 @@ mod tests {
         let clone = temp.path().join("clone");
 
         fs::create_dir_all(&remote)?;
-        let output = Command::new("git")
+        let output = git_command()
             .args(["init", "--bare"])
             .arg(&remote)
             .output()
@@ -1105,7 +1126,7 @@ mod tests {
         let work = temp.path().join("work");
 
         fs::create_dir_all(&remote)?;
-        let output = Command::new("git")
+        let output = git_command()
             .args(["init", "--bare"])
             .arg(&remote)
             .output()
@@ -1140,7 +1161,7 @@ mod tests {
         let work = temp.path().join("work");
 
         fs::create_dir_all(&remote)?;
-        let output = Command::new("git")
+        let output = git_command()
             .args(["init", "--bare"])
             .arg(&remote)
             .output()

@@ -113,6 +113,8 @@ fn count_snapshot_files(game_config: &InstantGameConfig, snapshot_id: &str) -> R
 mod tests {
     use super::*;
     use crate::common::TildePath;
+    use crate::dot::test_util::EnvGuard;
+    use serial_test::serial;
     use tempfile::TempDir;
 
     fn ensure_restic_available() -> bool {
@@ -153,6 +155,7 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn infer_snapshot_kind_detects_single_file_save() -> anyhow::Result<()> {
         if !ensure_restic_available() {
             eprintln!("restic binary not available; skipping test");
@@ -160,6 +163,7 @@ mod tests {
         }
 
         let temp_dir = tempfile::tempdir()?;
+        let _restic_cache = EnvGuard::set("RESTIC_CACHE_DIR", temp_dir.path().join("restic-cache"));
         let config = init_config(&temp_dir, "testpass-file");
         let restic = restic_wrapper_for_config(&config)?;
         restic.init_repository()?;
@@ -176,6 +180,7 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn infer_snapshot_kind_detects_directory_save() -> anyhow::Result<()> {
         if !ensure_restic_available() {
             eprintln!("restic binary not available; skipping test");
@@ -183,6 +188,7 @@ mod tests {
         }
 
         let temp_dir = tempfile::tempdir()?;
+        let _restic_cache = EnvGuard::set("RESTIC_CACHE_DIR", temp_dir.path().join("restic-cache"));
         let config = init_config(&temp_dir, "testpass-dir");
         let restic = restic_wrapper_for_config(&config)?;
         restic.init_repository()?;
