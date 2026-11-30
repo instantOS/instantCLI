@@ -4,6 +4,7 @@ use std::{fs, path::Path};
 use crate::game::checkpoint;
 use crate::game::config::{InstantGameConfig, PathContentKind};
 use crate::game::ownership::{OwnerId, SaveOwner};
+use crate::game::removable_storage;
 use crate::game::restic::{cache, single_file};
 use crate::restic::ResticWrapper;
 
@@ -171,13 +172,8 @@ impl GameBackup {
         snapshot_id: &str,
         target_path: &Path,
         source_path: Option<&str>,
+        before_write: impl FnOnce() -> Result<()>,
     ) -> Result<String> {
-        if !target_path.exists() {
-            fs::create_dir_all(target_path).with_context(|| {
-                format!("Failed to create restore target: {}", target_path.display())
-            })?;
-        }
-
         // The owner was checked when selecting this snapshot. Reuse its exact
         // source path rather than querying repository metadata again.
         let snapshot_path = source_path
@@ -190,6 +186,10 @@ impl GameBackup {
         )
         .context("Failed to initialize restic wrapper")?;
 
+        fs::create_dir_all(target_path).with_context(|| {
+            format!("Failed to create restore target: {}", target_path.display())
+        })?;
+        before_write()?;
         let progress = restic
             .restore(snapshot_id, Some(snapshot_path), target_path)
             .context("Failed to restore restic snapshot")?;
@@ -203,35 +203,56 @@ impl GameBackup {
 
     /// Restore a game backup (handles both files and directories)
     pub fn restore_backup(&self, request: RestoreRequest<'_>) -> Result<String> {
-        checkpoint::mark_owner_restore_pending(request.owner, request.snapshot_id)?;
-        let summary = self.restore_untracked(&request).with_context(|| {
-            format!(
-                "Restore incomplete. Do not play '{}'; retry the restore before syncing",
-                request.owner.label()
-            )
-        })?;
-        checkpoint::complete_owner_restore(
-            request.owner,
-            request.snapshot_id,
-            request.snapshot_time,
-            request.observed_head,
-            &self.config,
-        )
-        .context("Restore completed, but its state could not be saved; retry before syncing")?;
+        removable_storage::ensure_available(request.path)?;
+        let mut started = false;
+        // Preparation can fail while the existing saves are still intact.
+        // Persist the intent immediately before the restore can replace them.
+        let result = self.restore_with(&request, || {
+            removable_storage::ensure_available(request.path)?;
+            checkpoint::mark_owner_restore_pending(request.owner, request.snapshot_id)?;
+            started = true;
+            Ok(())
+        });
+        let summary = if started {
+            result.with_context(|| {
+                format!(
+                    "Restore incomplete. Do not play '{}'; retry the restore before syncing",
+                    request.owner.label()
+                )
+            })?
+        } else {
+            result?
+        };
+        removable_storage::ensure_available(request.path)
+            .and_then(|()| {
+                checkpoint::complete_owner_restore(
+                    request.owner,
+                    request.snapshot_id,
+                    request.snapshot_time,
+                    request.observed_head,
+                    &self.config,
+                )
+            })
+            .context("Restore completed, but its state could not be saved; retry before syncing")?;
         Ok(summary)
     }
 
     pub(crate) fn restore_untracked(&self, request: &RestoreRequest<'_>) -> Result<String> {
+        self.restore_with(request, || Ok(()))
+    }
+
+    fn restore_with(
+        &self,
+        request: &RestoreRequest<'_>,
+        before_write: impl FnOnce() -> Result<()>,
+    ) -> Result<String> {
         match request.save_path_type {
-            PathContentKind::Directory => {
-                // For directories, use the standard restore
-                let summary = self.restore_game_backup(
-                    request.snapshot_id,
-                    request.path,
-                    request.snapshot_source_path,
-                )?;
-                Ok(summary)
-            }
+            PathContentKind::Directory => self.restore_game_backup(
+                request.snapshot_id,
+                request.path,
+                request.snapshot_source_path,
+                before_write,
+            ),
             PathContentKind::File => {
                 let restic = ResticWrapper::new(
                     self.config.repo.as_path().to_string_lossy().to_string(),
@@ -277,6 +298,7 @@ impl GameBackup {
                     .context("Reading restored save modification time")?;
 
                 // Move the file to final location
+                before_write()?;
                 fs::copy(&restored_file, request.path).with_context(|| {
                     format!(
                         "Failed to copy restored file from {} to {}",

@@ -15,6 +15,7 @@ pub fn determine_action(
         !owner.needs_repository_reconciliation(&config.repo.as_path().to_string_lossy()),
         "Save repository changed; finish game setup before playing"
     );
+    crate::game::removable_storage::ensure_available(owner.save_path.as_path())?;
     let snapshots = view.for_owner(config, &owner.id)?;
     if let Some(pending) = &owner.pending_restore {
         let snapshot = snapshots.iter().find(|snapshot| snapshot.matches_id(pending)).context("The incomplete restore snapshot is unavailable; explicitly reconcile saves before playing")?;
