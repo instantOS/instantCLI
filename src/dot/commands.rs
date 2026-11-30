@@ -61,8 +61,14 @@ pub enum DotCommands {
         #[arg(long)]
         all: bool,
         /// Choose which repository/subdirectory to add the file to
-        #[arg(long)]
+        #[arg(long, conflicts_with = "repo")]
         choose: bool,
+        /// Add untracked files to this repository instead of prompting
+        #[arg(long, value_name = "REPO")]
+        repo: Option<String>,
+        /// Subdirectory within --repo (defaults to prompting if the repo has several)
+        #[arg(long, requires = "repo", value_name = "SUBDIR")]
+        subdir: Option<String>,
         /// Override .insignore rules when adding files
         #[arg(short, long)]
         force: bool,
@@ -842,6 +848,8 @@ pub fn handle_dot_command(
             path,
             all,
             choose,
+            repo,
+            subdir,
             force,
             encrypt,
         } => {
@@ -851,6 +859,8 @@ pub fn handle_dot_command(
             let options = AddOptions {
                 add_all: *all,
                 choose: *choose,
+                repo: repo.clone(),
+                subdir: subdir.clone(),
                 force: *force,
                 encrypt: *encrypt,
                 include_root: true, // include_root = true allows absolute paths outside home

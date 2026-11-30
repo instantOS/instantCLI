@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0](https://github.com/instantOS/instantCLI/compare/v0.17.0...v0.18.0) - 2026-11-28
+
+### Added
+
+- offer Git initialization during setup
+- add OTP entries from clipboard
+- add flat-list shortcuts and rename tree view
+- add explicit interactive menu command
+
+### Changed
+
+- call usage-based ranking "Smart"
+- split menu code and fix rename safety
+- rename primary entry action
+- split long orchestrators into named phases
+- share SessionAnswers across install layers
+
+### Fixed
+
+- keep diagnostics menu alive and clarify results
+- reject invalid OTP secrets before storing them
+- generate TOTP codes locally instead of using pass-otp
+- clarify remediation and harden check runs
+- build escalated batch fix command explicitly
+
+### Other
+
+- fix pass otp input
+- ins pass settings niceties
+- detect unchanged passwords
+- fix default-no confirmation and isolate host side effects
+- remove unneeded crap
+- fix cutting words
+
 ## [0.17.0](https://github.com/instantOS/instantCLI/compare/v0.16.0...v0.17.0) - 2026-11-27
 
 ### Added

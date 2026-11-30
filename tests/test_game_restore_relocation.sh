@@ -42,7 +42,8 @@ main() {
 	local new_save_path="${HOME}/.local/share/reloc-game/new-saves"
 	mkdir -p "${new_save_path}"
 
-	cat >"${XDG_CONFIG_HOME}/instant/games/installations.toml" <<EOF
+	local installations="${XDG_CONFIG_HOME}/instant/games/installations.toml"
+	cat >"${installations}" <<EOF
 [[installations]]
 game_name = "${game_name}"
 save_path = "${new_save_path}"
@@ -55,6 +56,27 @@ EOF
 	fi
 	rm -rf -- "${new_save_path}"/*
 
+	# A directory restore blocked before Restic starts must leave no retry state.
+	rmdir "${new_save_path}"
+	: >"${new_save_path}"
+	local output config_before
+	config_before="$(cat "${installations}")"
+	if output="$(ins game sync "${game_name}" 2>&1)"; then
+		echo "Expected directory restore to fail with a file at the destination" >&2
+		return 1
+	fi
+	assert_output_contains "${output}" "Failed to create restore target"
+	assert_file_equals "${installations}" "${config_before}"
+
+	# Once the saves are visible, the next sync should compare them again.
+	rm "${new_save_path}"
+	mkdir "${new_save_path}"
+	cp "${original_save_path}/save1.txt" "${new_save_path}/save1.txt"
+	output="$(ins game sync "${game_name}")"
+	assert_output_contains "${output}" "${game_name}: Already in sync"
+
+	printf '%s\n' "${config_before}" >"${installations}"
+	rm "${new_save_path}/save1.txt"
 	ins game restore --force "${game_name}" "${snapshot_id}"
 
 	local relocated_expected="${new_save_path}/save1.txt"

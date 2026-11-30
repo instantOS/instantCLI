@@ -139,6 +139,7 @@ fn restore_selected(
     view: &mut SnapshotView,
     report_completion: bool,
 ) -> Result<()> {
+    crate::game::removable_storage::ensure_available(owner.save_path.as_path())?;
     let mut snapshots = view.for_owner(config, &owner.id)?;
     let selected = snapshots
         .iter()
