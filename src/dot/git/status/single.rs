@@ -6,10 +6,10 @@ use colored::Colorize;
 
 use crate::dot::config::DotfileConfig;
 use crate::dot::git::{get_dotfile_dir_name, get_repo_name_for_dotfile};
-use crate::dot::units::UnitIndex;
+use crate::dot::units::{UnitIndex, build_unit_index, find_units_for_path};
 use crate::ui::prelude::*;
 
-use super::get_dotfile_status;
+use super::{RenderContext, collect_status, get_dotfile_status, json, show_status_summary};
 
 /// Show status for a single file
 pub fn show_single_file_status(
@@ -18,13 +18,16 @@ pub fn show_single_file_status(
     cfg: &DotfileConfig,
     db: &crate::dot::db::Database,
     unit_index: &UnitIndex,
+    units: &[PathBuf],
     include_root: bool,
+    show_all: bool,
+    show_sources: bool,
 ) -> Result<()> {
     let target_path = crate::dot::resolve_dotfile_path(path_str, include_root, true)?;
     let home = dirs::home_dir().context("Failed to get home directory")?;
 
     if target_path.is_dir() {
-        let mut matching: Vec<_> = all_dotfiles
+        let matching: Vec<_> = all_dotfiles
             .iter()
             .filter(|(path, _)| path.starts_with(&target_path))
             .collect();
@@ -51,63 +54,60 @@ pub fn show_single_file_status(
             return Ok(());
         }
 
-        matching.sort_by_key(|(a, _)| a.as_path());
+        // Directory status should present the unit as a unit and list only
+        // the files that actually changed. `show_status_summary` already does
+        // this for the global status; reuse it with a directory-scoped view.
+        let filtered: HashMap<PathBuf, crate::dot::Dotfile> = matching
+            .into_iter()
+            .map(|(path, dotfile)| (path.clone(), dotfile.clone()))
+            .collect();
+        let directory_units = find_units_for_path(&target_path, units);
+        let filtered_unit_index = build_unit_index(&filtered, &directory_units, db)?;
 
         match get_output_format() {
             OutputFormat::Json => {
-                let files: Vec<_> = matching
-                    .into_iter()
-                    .map(|(path, dotfile)| {
-                        let status = get_dotfile_status(dotfile, db, unit_index);
-                        let repo_name = get_repo_name_for_dotfile(dotfile, cfg);
-                        let dotfile_dir = get_dotfile_dir_name(dotfile, cfg);
-                        let path_display = crate::dot::display_path(path, dotfile.is_root);
-                        serde_json::json!({
-                            "path": path_display,
-                            "status": status,
-                            "source": dotfile.source_path.display().to_string(),
-                            "repo": repo_name.as_str(),
-                            "dotfile_dir": dotfile_dir
-                        })
-                    })
-                    .collect();
-
-                let status_data = serde_json::json!({
-                    "path": target_path.display().to_string(),
-                    "tracked": true,
-                    "type": "directory",
-                    "files": files
-                });
-
+                let report = collect_status(&filtered, cfg, db, &UnitIndex::default());
+                let home = dirs::home_dir().context("Failed to get home directory")?;
+                let context = RenderContext {
+                    home: &home,
+                    config: cfg,
+                };
+                let mut document = json::document(
+                    &report,
+                    show_all,
+                    show_sources,
+                    &context,
+                    &filtered_unit_index,
+                );
+                document["path"] = target_path.display().to_string().into();
+                document["tracked"] = true.into();
+                document["type"] = "directory".into();
                 emit(
                     Level::Info,
                     "dot.status.directory",
                     "Directory status",
-                    Some(status_data),
+                    Some(document),
                 );
             }
             OutputFormat::Text => {
                 let dir_display = crate::dot::display_path(&target_path, false);
-                println!("{}", dir_display.bold());
-                let overrides =
-                    crate::dot::override_config::OverrideConfig::load().unwrap_or_default();
-
-                for (path, dotfile) in matching {
-                    let status = get_dotfile_status(dotfile, db, unit_index);
-                    let repo_name = get_repo_name_for_dotfile(dotfile, cfg);
-                    let dotfile_dir = get_dotfile_dir_name(dotfile, cfg);
-                    let path_display = crate::dot::display_path(path, dotfile.is_root);
-
-                    let override_indicator = if overrides.get_override(path).is_some() {
-                        " [override]"
-                    } else {
-                        ""
-                    };
-
-                    println!("  {} -> {}", path_display, status);
-                    println!("    Source: {}", dotfile.source_path.display());
-                    println!("    Repo: {repo_name} ({dotfile_dir}){override_indicator}");
-                }
+                let unit_label = if directory_units
+                    .iter()
+                    .any(|unit| home.join(unit) == target_path)
+                {
+                    " (unit)"
+                } else {
+                    ""
+                };
+                println!("{}{}", dir_display.bold(), unit_label);
+                show_status_summary(
+                    &filtered,
+                    cfg,
+                    db,
+                    show_all,
+                    show_sources,
+                    &filtered_unit_index,
+                )?;
             }
         }
 
