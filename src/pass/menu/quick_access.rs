@@ -11,7 +11,7 @@ use super::super::dependencies::ensure_core_dependencies;
 use super::super::sort::{PassSort, sort_entries};
 use super::super::store::{ensure_password_store_dir, load_entries};
 use super::super::types::{BrowserItemKind, BrowserMenuItem};
-use super::tree_view::{add_prefix_for_selection, run_tree_view};
+use super::tree_view::run_tree_view;
 use super::{copy_entry, show_entry_actions};
 
 /// Actions bound to global keys on the quick access menu.
@@ -138,8 +138,10 @@ pub(crate) fn run() -> Result<i32> {
                         if let Some(item) = &item {
                             cursor.update(item, &quick_access_items);
                         }
-                        let prefix = add_prefix_for_selection(item.as_ref(), &[]);
-                        super::run_add_menu(prefix.as_deref())?;
+                        // The flat list is frecency-sorted, so the focused row
+                        // is not a predictable destination. Start at the store
+                        // root; the add menu can change the folder explicitly.
+                        super::run_add_menu(None)?;
                         continue;
                     }
                     QuickAccessIntent::Sort(item) => {

@@ -1,6 +1,8 @@
+use std::path::Path;
+
 use anyhow::{Result, bail};
 
-use crate::menu_utils::{FzfWrapper, HeaderBuilder};
+use crate::menu_utils::{FzfWrapper, HeaderBuilder, MenuItem};
 use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
 use crate::ui::preview::PreviewBuilder;
@@ -12,51 +14,76 @@ use super::super::operations::{
     insert_otp_entry_from_clipboard_with_prefix, insert_otp_entry_with_prefix,
     insert_password_entry_with_prefix,
 };
+use super::super::store::ensure_password_store_dir;
 use super::super::types::{AddMenuAction, AddMenuItem, DEFAULT_PASSWORD_LENGTH};
+use super::folder_picker::select_folder;
 
 pub(crate) fn run_add_menu(current_prefix: Option<&str>) -> Result<()> {
-    let clipboard_otp = clipboard_otp_uri();
-    let items = build_items(clipboard_otp.is_some());
+    let store_dir = ensure_password_store_dir()?;
+    let mut prefix = current_prefix
+        .filter(|prefix| !prefix.is_empty())
+        .map(str::to_string);
 
-    let header = HeaderBuilder::new(NerdFont::Plus, "Add Password Store Entry")
-        .subtitle("Create a new password, generated secret, OTP key, or file")
-        .field("Destination", destination(current_prefix))
-        .build();
+    loop {
+        let clipboard_otp = clipboard_otp_uri();
+        let items = build_items(clipboard_otp.is_some());
 
-    if let crate::menu_utils::DialogOutcome::Submitted(item) = FzfWrapper::builder()
-        .header(header)
-        .prompt("Create")
-        .responsive_layout()
-        .items(items)
-        .padded()
-        .select_one()?
-    {
+        let header = HeaderBuilder::new(NerdFont::Plus, "Add Password Store Entry")
+            .subtitle("Create a new password, generated secret, OTP key, or file")
+            .field("Destination", destination(prefix.as_deref()))
+            .build();
+
+        let item = match FzfWrapper::builder()
+            .header(header)
+            .prompt("Create")
+            .responsive_layout()
+            .items(items)
+            .padded()
+            .select_menu()?
+        {
+            crate::menu_utils::DialogOutcome::Submitted(item) => item,
+            crate::menu_utils::DialogOutcome::Cancelled => return Ok(()),
+        };
+
         match item.action {
+            AddMenuAction::SelectFolder => {
+                let start = Path::new(prefix.as_deref().unwrap_or(""));
+                if let Some(folder) = select_folder(&store_dir, start)? {
+                    prefix = prefix_from_folder(&folder);
+                }
+            }
             AddMenuAction::AddPassword => {
-                insert_password_entry_with_prefix(None, current_prefix)?;
+                insert_password_entry_with_prefix(None, prefix.as_deref())?;
+                return Ok(());
             }
             AddMenuAction::GeneratePassword => {
-                generate_password_entry_with_prefix(None, current_prefix, DEFAULT_PASSWORD_LENGTH)?;
+                generate_password_entry_with_prefix(
+                    None,
+                    prefix.as_deref(),
+                    DEFAULT_PASSWORD_LENGTH,
+                )?;
+                return Ok(());
             }
             AddMenuAction::AddOtp => {
                 ensure_otp_dependency()?;
-                insert_otp_entry_with_prefix(None, current_prefix)?;
+                insert_otp_entry_with_prefix(None, prefix.as_deref())?;
+                return Ok(());
             }
             AddMenuAction::AddOtpFromClipboard => {
                 let Some(otp_uri) = clipboard_otp.as_deref() else {
                     bail!("The clipboard no longer contains a valid OTP URI");
                 };
                 ensure_otp_dependency()?;
-                insert_otp_entry_from_clipboard_with_prefix(current_prefix, otp_uri)?;
+                insert_otp_entry_from_clipboard_with_prefix(prefix.as_deref(), otp_uri)?;
+                return Ok(());
             }
             AddMenuAction::AddFile => {
-                insert_file_entry_with_prefix(current_prefix)?;
+                insert_file_entry_with_prefix(prefix.as_deref())?;
+                return Ok(());
             }
-            AddMenuAction::Back => {}
+            AddMenuAction::Back => return Ok(()),
         }
     }
-
-    Ok(())
 }
 
 fn destination(current_prefix: Option<&str>) -> String {
@@ -65,9 +92,14 @@ fn destination(current_prefix: Option<&str>) -> String {
         .unwrap_or_else(|| "/".to_string())
 }
 
-fn build_items(clipboard_otp_available: bool) -> Vec<AddMenuItem> {
+fn prefix_from_folder(folder: &Path) -> Option<String> {
+    let path = folder.to_string_lossy();
+    (!path.is_empty()).then(|| path.into_owned())
+}
+
+fn build_items(clipboard_otp_available: bool) -> Vec<MenuItem<AddMenuItem>> {
     let mut items = vec![
-        AddMenuItem {
+        MenuItem::entry(AddMenuItem {
             key: "add-password",
             display: format!(
                 "{} Add Password",
@@ -81,8 +113,8 @@ fn build_items(clipboard_otp_available: bool) -> Vec<AddMenuItem> {
                 .bullet("Prompts for password + confirmation")
                 .build(),
             action: AddMenuAction::AddPassword,
-        },
-        AddMenuItem {
+        }),
+        MenuItem::entry(AddMenuItem {
             key: "generate-password",
             display: format!(
                 "{} Generate Password",
@@ -96,8 +128,8 @@ fn build_items(clipboard_otp_available: bool) -> Vec<AddMenuItem> {
                 .bullet("Uses `pass generate -f`")
                 .build(),
             action: AddMenuAction::GeneratePassword,
-        },
-        AddMenuItem {
+        }),
+        MenuItem::entry(AddMenuItem {
             key: "add-otp",
             display: format!(
                 "{} Add OTP",
@@ -111,11 +143,11 @@ fn build_items(clipboard_otp_available: bool) -> Vec<AddMenuItem> {
                 .bullet("Accepts only `otpauth://` URIs")
                 .build(),
             action: AddMenuAction::AddOtp,
-        },
+        }),
     ];
 
     if clipboard_otp_available {
-        items.push(AddMenuItem {
+        items.push(MenuItem::entry(AddMenuItem {
             key: "add-otp-from-clipboard",
             display: format!(
                 "{} Add OTP from Clipboard",
@@ -129,11 +161,11 @@ fn build_items(clipboard_otp_available: bool) -> Vec<AddMenuItem> {
                 .bullet("The clipboard URI is not shown in this preview")
                 .build(),
             action: AddMenuAction::AddOtpFromClipboard,
-        });
+        }));
     }
 
     items.extend([
-        AddMenuItem {
+        MenuItem::entry(AddMenuItem {
             key: "add-file",
             display: format!(
                 "{} Add File",
@@ -148,8 +180,24 @@ fn build_items(clipboard_otp_available: bool) -> Vec<AddMenuItem> {
                 .bullet("Adds a `.file` suffix so the entry exports instead of copying")
                 .build(),
             action: AddMenuAction::AddFile,
-        },
-        AddMenuItem {
+        }),
+        MenuItem::line(),
+        MenuItem::entry(AddMenuItem {
+            key: "select-folder",
+            display: format!(
+                "{} Select Folder",
+                format_icon_colored(NerdFont::Folder, colors::BLUE)
+            ),
+            preview: PreviewBuilder::new()
+                .header(NerdFont::Folder, "Select Folder")
+                .text("Choose where the new entry will be stored.")
+                .blank()
+                .bullet("Use This Folder keeps the folder currently shown")
+                .bullet("Parent Folder walks up to the store root")
+                .build(),
+            action: AddMenuAction::SelectFolder,
+        }),
+        MenuItem::entry(AddMenuItem {
             key: "back",
             display: format!("{} Back", format_back_icon()),
             preview: PreviewBuilder::new()
@@ -157,7 +205,7 @@ fn build_items(clipboard_otp_available: bool) -> Vec<AddMenuItem> {
                 .text("Return to the pass browser.")
                 .build(),
             action: AddMenuAction::Back,
-        },
+        }),
     ]);
 
     items
@@ -166,6 +214,13 @@ fn build_items(clipboard_otp_available: bool) -> Vec<AddMenuItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn actions(items: &[MenuItem<AddMenuItem>]) -> impl Iterator<Item = &AddMenuItem> {
+        items.iter().filter_map(|item| match item {
+            MenuItem::Entry(item) => Some(item),
+            MenuItem::Separator(_) => None,
+        })
+    }
 
     #[test]
     fn destination_defaults_to_the_store_root() {
@@ -178,30 +233,49 @@ mod tests {
     }
 
     #[test]
+    fn the_store_root_has_no_prefix() {
+        assert_eq!(prefix_from_folder(Path::new("")), None);
+        assert_eq!(
+            prefix_from_folder(Path::new("mail/work")),
+            Some("mail/work".to_string())
+        );
+    }
+
+    #[test]
     fn add_menu_offers_file_entries() {
         let items = build_items(false);
 
-        assert!(
-            items
-                .iter()
-                .any(|item| matches!(item.action, AddMenuAction::AddFile))
-        );
+        assert!(actions(&items).any(|item| matches!(item.action, AddMenuAction::AddFile)));
     }
 
     #[test]
     fn add_menu_only_offers_clipboard_otp_when_available() {
         let without_clipboard = build_items(false);
         assert!(
-            without_clipboard
-                .iter()
+            actions(&without_clipboard)
                 .all(|item| !matches!(item.action, AddMenuAction::AddOtpFromClipboard))
         );
 
         let with_clipboard = build_items(true);
         assert!(
-            with_clipboard
-                .iter()
+            actions(&with_clipboard)
                 .any(|item| matches!(item.action, AddMenuAction::AddOtpFromClipboard))
         );
+    }
+
+    #[test]
+    fn select_folder_sits_above_back_after_a_separator() {
+        let items = build_items(false);
+        let len = items.len();
+
+        assert!(matches!(&items[len - 3], MenuItem::Separator(_)));
+        assert!(matches!(
+            &items[len - 2],
+            MenuItem::Entry(item) if matches!(item.action, AddMenuAction::SelectFolder)
+        ));
+        assert!(matches!(
+            &items[len - 1],
+            MenuItem::Entry(item) if matches!(item.action, AddMenuAction::Back)
+        ));
     }
 }
