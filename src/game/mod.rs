@@ -11,6 +11,7 @@ pub mod operations;
 pub(crate) mod ownership;
 pub mod platforms;
 pub(crate) mod reconciliation;
+mod removable_storage;
 pub mod repository;
 pub mod restic;
 pub(crate) mod save_groups;

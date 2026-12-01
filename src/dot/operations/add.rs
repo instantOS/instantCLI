@@ -219,6 +219,10 @@ pub struct AddOptions {
     pub add_all: bool,
     /// Choose which repository/subdirectory to add the file to
     pub choose: bool,
+    /// Add untracked files to this repository instead of prompting
+    pub repo: Option<String>,
+    /// Subdirectory within `repo` (prompts if omitted and the repo has several)
+    pub subdir: Option<String>,
     /// Override .insignore rules when adding files
     pub force: bool,
     /// Encrypt the file while adding it to the repository (stores a `.age` file)
@@ -283,8 +287,7 @@ pub fn add_dotfile(
             config,
             db,
             &mut stats,
-            options.force,
-            options.encrypt,
+            options,
             config_path,
         )?;
     } else if target_path.is_file() && tracked_dotfiles.is_empty() {
@@ -299,14 +302,7 @@ pub fn add_dotfile(
         }
 
         // Single untracked file - prompt to add it
-        if let Some(repo_path) = add_new_file(
-            config,
-            db,
-            &target_path,
-            options.force,
-            options.encrypt,
-            config_path,
-        )? {
+        if let Some(repo_path) = add_new_file(config, db, &target_path, options, config_path)? {
             stats.added_count += 1;
             stats.modified_repos.insert(repo_path);
         }
@@ -350,8 +346,7 @@ fn add_new_file(
     config: &DotfileConfig,
     db: &Database,
     full_path: &Path,
-    force: bool,
-    encrypt: bool,
+    options: &AddOptions,
     config_path: Option<&str>,
 ) -> Result<Option<PathBuf>> {
     use super::alternative::add_to_destination;
@@ -359,16 +354,69 @@ fn add_new_file(
     use crate::dot::override_config::DotfileSource;
     use anyhow::Context;
 
-    let (repo_config, dotfile_repo, chosen_dir) = loop {
-        let repo_config = select_repo(config, db, full_path)?;
-        let dotfile_repo = DotfileRepo::new(config, repo_config.name.clone())?;
+    if options.subdir.is_some() && options.repo.is_none() {
+        anyhow::bail!("--subdir requires --repo");
+    }
 
-        if !force && is_path_ignored_by_repo(config, &repo_config.name, full_path)? {
+    let home = home_dir();
+
+    let (repo_config, dotfile_repo, chosen_dir) = if let Some(repo_name) = options.repo.as_deref() {
+        let repo_config = config
+            .repos
+            .iter()
+            .find(|repo| repo.name == repo_name)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("Repository '{}' not found", repo_name))?;
+
+        if !repo_config.enabled {
+            anyhow::bail!("Repository '{}' is disabled", repo_name);
+        }
+        if repo_config.read_only {
+            anyhow::bail!("Repository '{}' is read-only", repo_name);
+        }
+        if !options.force && is_path_ignored_by_repo(config, &repo_config.name, full_path)? {
             return Ok(None);
         }
 
-        if let Some(chosen_dir) = select_dots_dir(config, &dotfile_repo, full_path, config_path)? {
-            break (repo_config, dotfile_repo, chosen_dir);
+        let dotfile_repo = DotfileRepo::new(config, repo_config.name.clone())?;
+        let chosen_dir = match options.subdir.as_deref() {
+            Some(subdir) => {
+                let is_root_target = !full_path.starts_with(&home);
+                dotfile_repo
+                    .dotfile_dirs
+                    .iter()
+                    .find(|dir| {
+                        dir.path.file_name().and_then(|name| name.to_str()) == Some(subdir)
+                            && dir.is_root() == is_root_target
+                    })
+                    .cloned()
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "Repository '{}' has no {} subdirectory '{}'",
+                            repo_name,
+                            if is_root_target { "root" } else { "home" },
+                            subdir
+                        )
+                    })?
+            }
+            None => select_dots_dir(config, &dotfile_repo, full_path, config_path)?
+                .ok_or_else(|| anyhow::anyhow!("No dots directory selected"))?,
+        };
+        (repo_config, dotfile_repo, chosen_dir)
+    } else {
+        loop {
+            let repo_config = select_repo(config, db, full_path)?;
+            let dotfile_repo = DotfileRepo::new(config, repo_config.name.clone())?;
+
+            if !options.force && is_path_ignored_by_repo(config, &repo_config.name, full_path)? {
+                return Ok(None);
+            }
+
+            if let Some(chosen_dir) =
+                select_dots_dir(config, &dotfile_repo, full_path, config_path)?
+            {
+                break (repo_config, dotfile_repo, chosen_dir);
+            }
         }
     };
 
@@ -384,7 +432,7 @@ fn add_new_file(
         source_path: chosen_dir.path.clone(),
     };
 
-    let recipients = if encrypt {
+    let recipients = if options.encrypt {
         let parsed = crate::dot::encryption::parse_recipients(&dotfile_repo.meta.encryption_recipients)
             .with_context(|| {
                 format!(
@@ -399,7 +447,14 @@ fn add_new_file(
     };
 
     // Use shared add function
-    if add_to_destination(config, db, full_path, &dest, force, recipients.as_deref())? {
+    if add_to_destination(
+        config,
+        db,
+        full_path,
+        &dest,
+        options.force,
+        recipients.as_deref(),
+    )? {
         Ok(Some(repo_base))
     } else {
         Ok(None)
@@ -559,8 +614,7 @@ fn add_untracked_files(
     config: &DotfileConfig,
     db: &Database,
     stats: &mut DirectoryAddStats,
-    force: bool,
-    encrypt: bool,
+    options: &AddOptions,
     config_path: Option<&str>,
 ) -> Result<()> {
     if file_paths.is_empty() {
@@ -574,7 +628,7 @@ fn add_untracked_files(
     );
 
     for file_path in file_paths {
-        if let Some(repo_path) = add_new_file(config, db, file_path, force, encrypt, config_path)? {
+        if let Some(repo_path) = add_new_file(config, db, file_path, options, config_path)? {
             stats.added_count += 1;
             stats.modified_repos.insert(repo_path);
         }
