@@ -14,6 +14,9 @@ static LEGACY_PREVIEW_WRAP: AtomicBool = AtomicBool::new(false);
 pub(crate) fn base_fzf_command() -> Command {
     let mut cmd = Command::new("fzf");
     cmd.env_remove("FZF_DEFAULT_OPTS");
+    // fzf otherwise executes previews and bindings with `$SHELL -c`, which
+    // breaks our POSIX shell snippets when the user's shell is fish.
+    cmd.arg("--with-shell").arg("bash -c");
     cmd
 }
 
@@ -373,6 +376,20 @@ mod tests {
         assert!(is_old_fzf_error("invalid preview window option: wrap-word"));
         assert!(is_old_fzf_error("unknown option: --preview-window"));
         assert!(!is_old_fzf_error("some unrelated failure"));
+    }
+
+    #[test]
+    fn base_fzf_command_pins_bash_for_child_commands() {
+        let cmd = base_fzf_command();
+        let args = cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert!(
+            args.windows(2)
+                .any(|pair| pair[0] == "--with-shell" && pair[1] == "bash -c"),
+            "fzf must not execute POSIX snippets with the user's shell: {args:?}"
+        );
     }
 
     #[test]
