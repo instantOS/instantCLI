@@ -3,16 +3,26 @@ use std::sync::Arc;
 use std::thread;
 
 use anyhow::Result;
+use unicode_width::UnicodeWidthChar;
 
 use super::file_picker::{FilePickerBuilder, FilePickerScope};
-use super::fzf::{FzfSelectable, FzfWrapper, Header, HeaderBuilder};
+use super::fzf::{FzfSelectable, FzfWrapper, Header, HeaderBuilder, styled_separator_label};
 use crate::common::TildePath;
 use crate::preview::{PreviewId, preview_command};
+use crate::ui::catppuccin::{colors, format_bold, format_icon_colored, format_with_color};
 use crate::ui::nerd_font::NerdFont;
 use crate::ui::preview::{FzfPreview, PreviewBuilder};
+use crate::ui::text::display_width;
 
 /// Producer that discovers suggestion paths while the menu is open.
 pub type SuggestionProducer = Arc<dyn Fn(SuggestionSink) + Send + Sync>;
+
+/// Label shown above the manual and picker actions.
+const ACTIONS_SEPARATOR_LABEL: &str = "Other options";
+
+/// Maximum width of a suggestion path shown in the menu. Longer paths keep
+/// their trailing components so the executable name stays visible.
+const MAX_SUGGESTION_PATH_WIDTH: usize = 80;
 
 #[derive(Debug, Clone)]
 enum PathInputChoice {
@@ -20,6 +30,7 @@ enum PathInputChoice {
     Picker,
     WinePrefix,
     Suggestion(PathBuf),
+    Separator(String),
 }
 
 #[derive(Clone)]
@@ -45,17 +56,31 @@ impl PathInputOption {
             custom_preview: Some(preview),
         }
     }
+
+    fn separator(label: impl Into<String>) -> Self {
+        Self {
+            label: String::new(),
+            choice: PathInputChoice::Separator(label.into()),
+            custom_preview: None,
+        }
+    }
 }
 
 impl FzfSelectable for PathInputOption {
     fn fzf_display_text(&self) -> String {
-        self.label.clone()
+        match &self.choice {
+            PathInputChoice::Separator(label) => styled_separator_label(label),
+            _ => self.label.clone(),
+        }
     }
 
     fn fzf_key(&self) -> String {
         match &self.choice {
             PathInputChoice::Suggestion(path) => path.to_string_lossy().to_string(),
-            _ => self.label.clone(),
+            PathInputChoice::Manual => "__path_input_manual".to_string(),
+            PathInputChoice::Picker => "__path_input_picker".to_string(),
+            PathInputChoice::WinePrefix => "__path_input_wine_prefix".to_string(),
+            PathInputChoice::Separator(label) => format!("__path_input_separator__{label}"),
         }
     }
 
@@ -68,7 +93,12 @@ impl FzfSelectable for PathInputOption {
             PathInputChoice::Picker => preview_picker(),
             PathInputChoice::WinePrefix => preview_wine_prefix(),
             PathInputChoice::Suggestion(path) => preview_suggestion(path),
+            PathInputChoice::Separator(_) => FzfPreview::None,
         }
+    }
+
+    fn fzf_is_selectable(&self) -> bool {
+        !matches!(self.choice, PathInputChoice::Separator(_))
     }
 }
 
@@ -84,13 +114,14 @@ pub struct PathInputBuilder {
     picker_option_label: String,
     wine_prefix_option_label: Option<String>,
     suggested_paths: Vec<PathBuf>,
+    display_root: Option<PathBuf>,
+    suggestion_heading: String,
     streaming_suggestions: Option<SuggestionProducer>,
 }
 
 impl PathInputBuilder {
     pub fn new() -> Self {
         let manual_icon = char::from(NerdFont::Edit);
-        let picker_icon = char::from(NerdFont::FolderOpen);
         Self {
             header: HeaderBuilder::new(NerdFont::Folder, "Choose the path you want to use").build(),
             manual_prompt: format!("{manual_icon} Enter the path:"),
@@ -98,10 +129,18 @@ impl PathInputBuilder {
             start_dir: dirs::home_dir(),
             start_path: None,
             picker_hint: None,
-            manual_option_label: format!("{manual_icon} Enter a specific path"),
-            picker_option_label: format!("{picker_icon} Browse with the picker"),
+            manual_option_label: format!(
+                "{} Enter a specific path",
+                format_icon_colored(NerdFont::Edit, colors::BLUE)
+            ),
+            picker_option_label: format!(
+                "{} Browse with the picker",
+                format_icon_colored(NerdFont::FolderOpen, colors::TEAL)
+            ),
             wine_prefix_option_label: None,
             suggested_paths: Vec::new(),
+            display_root: None,
+            suggestion_heading: "Suggestions".to_string(),
             streaming_suggestions: None,
         }
     }
@@ -160,6 +199,20 @@ impl PathInputBuilder {
         self
     }
 
+    /// Display suggestions inside `root` relative to it instead of showing the
+    /// full absolute path. This keeps the meaningful file name visible in
+    /// narrow menus, e.g. for executables inside a Wine prefix.
+    pub fn display_root<P: Into<PathBuf>>(mut self, root: P) -> Self {
+        self.display_root = Some(root.into());
+        self
+    }
+
+    /// Heading shown above streamed suggestions while the menu is open.
+    pub fn suggestion_heading<S: Into<String>>(mut self, heading: S) -> Self {
+        self.suggestion_heading = heading.into();
+        self
+    }
+
     /// Register a producer that pushes additional suggestion paths while the
     /// menu is open.
     ///
@@ -175,9 +228,12 @@ impl PathInputBuilder {
     }
 
     fn wine_prefix_label(&self) -> String {
-        self.wine_prefix_option_label
-            .clone()
-            .unwrap_or_else(|| format!("{} Select a Wine prefix", char::from(NerdFont::Wine)))
+        self.wine_prefix_option_label.clone().unwrap_or_else(|| {
+            format!(
+                "{} Select a Wine prefix",
+                format_icon_colored(NerdFont::Wine, colors::MAUVE)
+            )
+        })
     }
 
     fn run_picker(&self) -> Result<Option<PathBuf>> {
@@ -232,7 +288,7 @@ impl PathInputBuilder {
         }
     }
 
-    fn build_options(&self) -> Vec<PathInputOption> {
+    fn suggestion_options(&self) -> Vec<PathInputOption> {
         let mut options = Vec::new();
         let mut seen = std::collections::HashSet::new();
 
@@ -242,17 +298,17 @@ impl PathInputBuilder {
                 continue;
             }
 
-            options.push(suggestion_option(path));
+            options.push(suggestion_option(path, self.display_root.as_deref()));
         }
 
-        options.push(PathInputOption::new(
-            self.manual_option_label.clone(),
-            PathInputChoice::Manual,
-        ));
-        options.push(PathInputOption::new(
-            self.picker_option_label.clone(),
-            PathInputChoice::Picker,
-        ));
+        options
+    }
+
+    fn action_options(&self) -> Vec<PathInputOption> {
+        let mut options = vec![
+            PathInputOption::new(self.manual_option_label.clone(), PathInputChoice::Manual),
+            PathInputOption::new(self.picker_option_label.clone(), PathInputChoice::Picker),
+        ];
 
         // Only add wine prefix option if explicitly configured
         if self.wine_prefix_enabled() {
@@ -262,6 +318,24 @@ impl PathInputBuilder {
             ));
         }
 
+        options
+    }
+
+    fn build_options(&self) -> Vec<PathInputOption> {
+        let mut options = self.suggestion_options();
+        if !options.is_empty() {
+            options.push(PathInputOption::separator(ACTIONS_SEPARATOR_LABEL));
+        }
+        options.extend(self.action_options());
+        options
+    }
+
+    fn build_streaming_options(&self) -> Vec<PathInputOption> {
+        // The heading makes fzf enable separator-aware navigation and gives
+        // the streamed results a stable section. Actions are appended after
+        // the producer finishes so suggestions stay grouped ahead of them.
+        let mut options = vec![PathInputOption::separator(&self.suggestion_heading)];
+        options.extend(self.suggestion_options());
         options
     }
 
@@ -292,7 +366,11 @@ impl PathInputBuilder {
     }
 
     pub fn choose(self) -> Result<PathInputSelection> {
-        let options = self.build_options();
+        let options = if self.streaming_suggestions.is_some() {
+            self.build_streaming_options()
+        } else {
+            self.build_options()
+        };
 
         loop {
             let selection = match &self.streaming_suggestions {
@@ -338,6 +416,7 @@ impl PathInputBuilder {
 
                         return Ok(PathInputSelection::Picker(path));
                     }
+                    PathInputChoice::Separator(_) => continue,
                 },
                 crate::menu_utils::DialogOutcome::Cancelled => {
                     return Ok(PathInputSelection::Cancelled);
@@ -354,10 +433,21 @@ impl PathInputBuilder {
         producer: SuggestionProducer,
     ) -> Result<crate::menu_utils::DialogOutcome<PathInputOption>> {
         let (tx, rx) = crossbeam_channel::unbounded();
-        thread::spawn(move || producer(SuggestionSink { tx }));
+        let sink = SuggestionSink {
+            tx: tx.clone(),
+            display_root: self.display_root.clone(),
+        };
+        let actions = self.action_options();
+        thread::spawn(move || {
+            producer(sink);
+            let _ = tx.send(PathInputOption::separator(ACTIONS_SEPARATOR_LABEL));
+            for option in actions {
+                let _ = tx.send(option);
+            }
+        });
 
         // Jump to the first streamed suggestion once fzf finished loading its
-        // input; before that the cursor rests on the first static option.
+        // input; before that the cursor rests at the top of the list.
         FzfWrapper::builder()
             .header(self.header.clone())
             .args([
@@ -396,11 +486,11 @@ fn normalize_suggested_path(path: &Path) -> (PathBuf, String) {
 }
 
 /// Build a selectable suggestion entry for `path`.
-fn suggestion_option(path: &Path) -> PathInputOption {
+fn suggestion_option(path: &Path, display_root: Option<&Path>) -> PathInputOption {
     let (path, _) = normalize_suggested_path(path);
     let preview = preview_suggestion(&path);
     PathInputOption::new_with_preview(
-        format_suggested_label(&path),
+        format_suggested_label(&path, display_root),
         PathInputChoice::Suggestion(path),
         preview,
     )
@@ -410,30 +500,148 @@ fn suggestion_option(path: &Path) -> PathInputOption {
 ///
 /// Pushes are best-effort: once the menu has closed, pushes are silently
 /// dropped so producers stop as soon as they notice.
+#[derive(Clone)]
 pub struct SuggestionSink {
     tx: crossbeam_channel::Sender<PathInputOption>,
+    display_root: Option<PathBuf>,
 }
 
 impl SuggestionSink {
     /// Suggest `path` as a selectable entry in the open menu.
     pub fn push(&self, path: PathBuf) {
-        let _ = self.tx.send(suggestion_option(&path));
+        let _ = self
+            .tx
+            .send(suggestion_option(&path, self.display_root.as_deref()));
+    }
+
+    /// Insert a visual section separator between groups of suggestions.
+    pub fn push_separator(&self, label: impl Into<String>) {
+        let _ = self.tx.send(PathInputOption::separator(label));
     }
 }
 
-fn format_suggested_label(path: &Path) -> String {
-    let icon = if path.is_dir() {
-        char::from(NerdFont::Folder)
-    } else {
-        char::from(NerdFont::File)
+fn format_suggested_label(path: &Path, display_root: Option<&Path>) -> String {
+    let (icon, icon_color) = suggestion_style(path);
+    let (display, inside_root) = display_path(path, display_root);
+    format!(
+        "{} {}",
+        format_icon_colored(icon, icon_color),
+        style_display_path(&display, inside_root)
+    )
+}
+
+fn suggestion_style(path: &Path) -> (NerdFont, &'static str) {
+    if path.is_dir() {
+        return (NerdFont::Folder, colors::MAUVE);
+    }
+    if is_windows_executable(path) {
+        return (NerdFont::Windows, colors::BLUE);
+    }
+    (NerdFont::File, colors::SUBTEXT0)
+}
+
+fn is_windows_executable(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "exe" | "msi" | "bat"
+            )
+        })
+}
+
+/// Render a suggestion path relative to the display root when possible.
+/// Paths outside the root fall back to a tilde-compressed absolute path.
+fn display_path(path: &Path, display_root: Option<&Path>) -> (String, bool) {
+    if let Some(root) = display_root
+        && let Some(relative) = strip_display_root(path, root)
+    {
+        return (
+            shorten_path(&relative.to_string_lossy(), MAX_SUGGESTION_PATH_WIDTH),
+            true,
+        );
+    }
+
+    let display = TildePath::new(path.to_path_buf()).display_string();
+    (shorten_path(&display, MAX_SUGGESTION_PATH_WIDTH), false)
+}
+
+fn strip_display_root(path: &Path, root: &Path) -> Option<PathBuf> {
+    let mut paths = vec![path.to_path_buf()];
+    if let Ok(canonical) = path.canonicalize() {
+        paths.push(canonical);
+    }
+
+    let mut roots = vec![root.to_path_buf()];
+    if let Ok(canonical) = root.canonicalize() {
+        roots.push(canonical);
+    }
+
+    paths.iter().find_map(|path| {
+        roots.iter().find_map(|root| {
+            let relative = path.strip_prefix(root).ok()?;
+            (!relative.as_os_str().is_empty()).then(|| relative.to_path_buf())
+        })
+    })
+}
+
+/// Shorten a path from the left so the file name remains visible. Path
+/// separators are preferred cut points; an over-long file name keeps its tail.
+fn shorten_path(path: &str, max_width: usize) -> String {
+    if display_width(path) <= max_width {
+        return path.to_string();
+    }
+
+    let ellipsis = '…';
+    for (index, _) in path.match_indices('/') {
+        let suffix = &path[index + 1..];
+        if suffix.is_empty() {
+            continue;
+        }
+
+        let candidate = format!("{ellipsis}/{suffix}");
+        if display_width(&candidate) <= max_width {
+            return candidate;
+        }
+    }
+
+    let basename = path.rsplit('/').next().unwrap_or(path);
+    let content_width = max_width.saturating_sub(1);
+    let mut tail: Vec<char> = Vec::new();
+    let mut width = 0;
+    for character in basename.chars().rev() {
+        let character_width = UnicodeWidthChar::width(character).unwrap_or(0);
+        if width + character_width > content_width {
+            break;
+        }
+        tail.push(character);
+        width += character_width;
+    }
+    tail.reverse();
+    format!("{ellipsis}{}", tail.into_iter().collect::<String>())
+}
+
+/// Put the file name first so it stays visible on narrow terminals, followed
+/// by its parent path in a dimmer accent color. Paths inside the display root
+/// use a distinct color instead of the neutral outside-root styling.
+fn style_display_path(display: &str, inside_root: bool) -> String {
+    let (parent, name) = match display.rsplit_once('/') {
+        Some((parent, name)) if !parent.is_empty() => (Some(parent), name),
+        _ => (None, display),
     };
-    let display = path.to_string_lossy();
-    let short = if display.len() > 80 {
-        format!("{}...", &display[..79])
+
+    let (parent_color, name_color) = if inside_root {
+        (colors::TEAL, colors::TEAL)
     } else {
-        display.to_string()
+        (colors::OVERLAY2, colors::TEXT)
     };
-    format!("{icon} {short}")
+
+    let name = format_bold(&format_with_color(name, name_color));
+    match parent {
+        Some(parent) => format!("{name}  {}", format_with_color(parent, parent_color)),
+        None => name,
+    }
 }
 
 fn preview_manual() -> FzfPreview {
@@ -523,12 +731,54 @@ mod tests {
         let file = temp.path().join("Game.exe");
         std::fs::write(&file, b"").unwrap();
 
-        let dir_label = suggestion_option(&dir).fzf_display_text();
-        let file_label = suggestion_option(&file).fzf_display_text();
+        let dir_label =
+            crate::ui::text::strip_ansi(&suggestion_option(&dir, None).fzf_display_text());
+        let file_label =
+            crate::ui::text::strip_ansi(&suggestion_option(&file, None).fzf_display_text());
 
-        assert!(dir_label.starts_with(char::from(NerdFont::Folder)));
-        assert!(file_label.starts_with(char::from(NerdFont::File)));
+        assert!(dir_label.contains(char::from(NerdFont::Folder)));
+        assert!(file_label.contains(char::from(NerdFont::Windows)));
         assert_ne!(dir_label, file_label);
+    }
+
+    #[test]
+    fn suggestion_labels_inside_display_root_are_relative() {
+        let temp = tempfile::tempdir().unwrap();
+        let prefix = temp.path().join("prefix");
+        let game = prefix.join("drive_c/Games/MyGame/Game.exe");
+        std::fs::create_dir_all(game.parent().unwrap()).unwrap();
+        std::fs::write(&game, b"").unwrap();
+
+        let label = crate::ui::text::strip_ansi(
+            &suggestion_option(&game, Some(&prefix)).fzf_display_text(),
+        );
+
+        assert!(label.contains("Game.exe"));
+        assert!(label.contains("drive_c/Games/MyGame"));
+        assert!(label.find("Game.exe") < label.find("drive_c/Games/MyGame"));
+        assert!(!label.contains(&prefix.display().to_string()));
+    }
+
+    #[test]
+    fn shortened_suggestion_paths_keep_the_file_name() {
+        let path = format!(
+            "{}/very/long/directory/tree/that/keeps/going/Game.exe",
+            "x".repeat(80)
+        );
+        let shortened = shorten_path(&path, 40);
+
+        assert!(display_width(&shortened) <= 40);
+        assert!(shortened.ends_with("Game.exe"));
+    }
+
+    #[test]
+    fn suggestion_separators_are_not_selectable() {
+        let separator = PathInputOption::separator("Other options");
+
+        assert!(!separator.fzf_is_selectable());
+        assert!(
+            crate::ui::text::strip_ansi(&separator.fzf_display_text()).contains("Other options")
+        );
     }
 
     #[test]

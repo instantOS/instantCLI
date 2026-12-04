@@ -25,6 +25,7 @@ mod wrapper;
 // Re-export public API
 pub use builder::ItemSelection;
 pub use header::HeaderBuilder;
+pub(crate) use types::styled_separator_label;
 pub use types::{
     ChecklistAction, ChecklistResult, ConfirmResult, DecodedStreamingMenuItem, DialogOutcome,
     FzfSelectable, Header, MenuItem, MenuKey, MenuKeybind, MenuSelection, StreamingCommand,

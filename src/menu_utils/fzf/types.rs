@@ -263,19 +263,22 @@ impl<T: Clone> MenuItem<T> {
     }
 }
 
+/// Render a menu section separator consistently across menu types.
+pub(crate) fn styled_separator_label(label: &str) -> String {
+    let dim = hex_to_ansi_fg(colors::OVERLAY0);
+    let reset = "\x1b[0m";
+    if label.is_empty() {
+        format!("{dim}╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌{reset}")
+    } else {
+        format!("{dim}╌╌ {label} ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌{reset}")
+    }
+}
+
 impl<T: FzfSelectable + Clone> FzfSelectable for MenuItem<T> {
     fn fzf_display_text(&self) -> String {
         match self {
             MenuItem::Entry(item) => item.fzf_display_text(),
-            MenuItem::Separator(label) => {
-                let dim = hex_to_ansi_fg(colors::OVERLAY0);
-                let reset = "\x1b[0m";
-                if label.is_empty() {
-                    format!("{dim}╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌{reset}")
-                } else {
-                    format!("{dim}╌╌ {label} ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌{reset}")
-                }
-            }
+            MenuItem::Separator(label) => styled_separator_label(label),
         }
     }
 

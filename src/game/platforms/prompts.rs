@@ -6,6 +6,7 @@ use crate::menu_utils::{
     ConfirmResult, FilePickerScope, FzfWrapper, PathInputBuilder, PathInputSelection,
     SuggestionProducer,
 };
+use crate::ui::catppuccin::{colors, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
 
 pub(super) struct FileSelectionPrompt {
@@ -16,6 +17,8 @@ pub(super) struct FileSelectionPrompt {
     pub start_dir: Option<PathBuf>,
     pub start_path: Option<PathBuf>,
     pub suggested_paths: Vec<PathBuf>,
+    pub display_root: Option<PathBuf>,
+    pub suggestion_heading: Option<String>,
     pub streaming_suggestions: Option<SuggestionProducer>,
 }
 
@@ -24,14 +27,19 @@ impl FileSelectionPrompt {
         Self {
             header,
             picker_hint,
-            manual_option_label: format!("{} Type game file path", char::from(NerdFont::Edit)),
+            manual_option_label: format!(
+                "{} Type game file path",
+                format_icon_colored(NerdFont::Edit, colors::BLUE)
+            ),
             picker_option_label: format!(
                 "{} Browse for game file",
-                char::from(NerdFont::FolderOpen)
+                format_icon_colored(NerdFont::FolderOpen, colors::TEAL)
             ),
             start_dir: None,
             start_path: None,
             suggested_paths: Vec::new(),
+            display_root: None,
+            suggestion_heading: None,
             streaming_suggestions: None,
         }
     }
@@ -50,6 +58,8 @@ impl FileSelectionPrompt {
             start_dir: None,
             start_path: None,
             suggested_paths: Vec::new(),
+            display_root: None,
+            suggestion_heading: None,
             streaming_suggestions: None,
         }
     }
@@ -70,6 +80,16 @@ impl FileSelectionPrompt {
         P: Into<PathBuf>,
     {
         self.suggested_paths = paths.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub(super) fn display_root<P: Into<PathBuf>>(mut self, root: P) -> Self {
+        self.display_root = Some(root.into());
+        self
+    }
+
+    pub(super) fn suggestion_heading<S: Into<String>>(mut self, heading: S) -> Self {
+        self.suggestion_heading = Some(heading.into());
         self
     }
 
@@ -108,6 +128,14 @@ where
 
         if let Some(start_path) = &prompt.start_path {
             builder = builder.start_path(start_path.clone());
+        }
+
+        if let Some(display_root) = &prompt.display_root {
+            builder = builder.display_root(display_root.clone());
+        }
+
+        if let Some(heading) = &prompt.suggestion_heading {
+            builder = builder.suggestion_heading(heading.clone());
         }
 
         if let Some(producer) = &prompt.streaming_suggestions {
@@ -170,8 +198,14 @@ pub(super) fn select_appimage_manually(product_name: &str) -> Result<Option<Path
         FileSelectionPrompt::new(
             format!("Select {product_name} AppImage"),
             format!("Select the {product_name} AppImage file"),
-            format!("{} Type AppImage path", char::from(NerdFont::Edit)),
-            format!("{} Browse for AppImage", char::from(NerdFont::FolderOpen)),
+            format!(
+                "{} Type AppImage path",
+                format_icon_colored(NerdFont::Edit, colors::BLUE)
+            ),
+            format!(
+                "{} Browse for AppImage",
+                format_icon_colored(NerdFont::FolderOpen, colors::TEAL)
+            ),
         ),
         |path| super::validation::validate_game_file(path, product_name, &["appimage"]),
     )
@@ -218,7 +252,8 @@ mod tests {
             .select_index(1)
             .file_picker(invalid.to_string_lossy())
             .message_ack()
-            .select_index(2)
+            // The retry suggestion adds a separator before the actions.
+            .select_index(3)
             .file_picker(valid.to_string_lossy())
             .guard();
 
@@ -249,7 +284,8 @@ mod tests {
             .select_index(0)
             .input_string(invalid.to_string_lossy())
             .message_ack()
-            .select_index(2)
+            // The retry suggestion adds a separator before the actions.
+            .select_index(3)
             .file_picker(valid.to_string_lossy())
             .guard();
 

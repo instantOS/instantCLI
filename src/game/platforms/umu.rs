@@ -2,6 +2,7 @@
 //!
 //! Builds commands for running Windows games via umu-run (Proton/Wine wrapper)
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -15,6 +16,7 @@ use crate::menu_utils::{
     ConfirmResult, FilePickerBuilder, FilePickerScope, FzfWrapper, PathInputBuilder,
     PathInputSelection,
 };
+use crate::ui::catppuccin::{colors, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
 
 use super::LaunchCommandBuilderContext;
@@ -97,9 +99,18 @@ impl UmuBuilder {
 
     fn select_runner() -> Result<Option<WineRunner>> {
         let options = vec![
-            format!("{} umu-run (recommended)", format_icon(NerdFont::Check)),
-            format!("{} wine", format_icon(NerdFont::Wine)),
-            format!("{} Cancel", format_icon(NerdFont::Cross)),
+            format!(
+                "{} umu-run (recommended)",
+                format_icon_colored(NerdFont::Check, colors::GREEN)
+            ),
+            format!(
+                "{} wine",
+                format_icon_colored(NerdFont::Wine, colors::MAUVE)
+            ),
+            format!(
+                "{} Cancel",
+                format_icon_colored(NerdFont::Cross, colors::RED)
+            ),
         ];
 
         match FzfWrapper::builder()
@@ -170,11 +181,11 @@ impl UmuBuilder {
             ))
             .manual_option_label(format!(
                 "{} Type prefix path manually",
-                char::from(NerdFont::Edit)
+                format_icon_colored(NerdFont::Edit, colors::BLUE)
             ))
             .picker_option_label(format!(
                 "{} Browse for prefix directory",
-                char::from(NerdFont::FolderOpen)
+                format_icon_colored(NerdFont::FolderOpen, colors::TEAL)
             ))
             .manual_prompt(
                 prefix_hint
@@ -191,7 +202,7 @@ impl UmuBuilder {
             )
             .wine_prefix_option_label(format!(
                 "{} Select from Wine prefixes",
-                char::from(NerdFont::Wine)
+                format_icon_colored(NerdFont::Wine, colors::MAUVE)
             ));
 
         if let Some(prefix_hint) = prefix_hint {
@@ -228,11 +239,20 @@ impl UmuBuilder {
         let options = vec![
             format!(
                 "{} UMU-Proton (default, recommended)",
-                format_icon(NerdFont::Check)
+                format_icon_colored(NerdFont::Check, colors::GREEN)
             ),
-            format!("{} GE-Proton (latest)", format_icon(NerdFont::Download)),
-            format!("{} Custom Proton path", format_icon(NerdFont::Folder)),
-            format!("{} Cancel", format_icon(NerdFont::Cross)),
+            format!(
+                "{} GE-Proton (latest)",
+                format_icon_colored(NerdFont::Download, colors::SKY)
+            ),
+            format!(
+                "{} Custom Proton path",
+                format_icon_colored(NerdFont::Folder, colors::TEAL)
+            ),
+            format!(
+                "{} Cancel",
+                format_icon_colored(NerdFont::Cross, colors::RED)
+            ),
         ];
 
         let result = FzfWrapper::builder()
@@ -282,8 +302,14 @@ impl UmuBuilder {
                 char::from(NerdFont::Info),
                 super::validation::format_valid_extensions(WINDOWS_EXTENSIONS)
             ),
-            format!("{} Type executable path", char::from(NerdFont::Edit)),
-            format!("{} Browse for executable", char::from(NerdFont::FolderOpen)),
+            format!(
+                "{} Type executable path",
+                format_icon_colored(NerdFont::Edit, colors::BLUE)
+            ),
+            format!(
+                "{} Browse for executable",
+                format_icon_colored(NerdFont::FolderOpen, colors::TEAL)
+            ),
         )
         // Only the instantly-known executable is static; discovered
         // executables stream in while the menu is already open.
@@ -294,15 +320,38 @@ impl UmuBuilder {
                 .unwrap_or_default(),
         );
 
+        if let Some(prefix_hint) = prefix_hint {
+            prompt = prompt.display_root(prefix_hint.to_path_buf());
+        }
+        prompt = prompt.suggestion_heading("Suggested executables");
+
         let scan_prefix = prefix_hint.map(Path::to_path_buf);
         let scan_hint = executable_hint.map(Path::to_path_buf);
         prompt = prompt.streaming_suggestions(Arc::new(move |sink| {
+            let mut seen = HashSet::new();
+            if let Some(hint) = scan_hint.as_deref().filter(|path| path.exists()) {
+                seen.insert(hint.to_path_buf());
+            }
+
             UmuBuilder::for_each_discovered_executable(
                 scan_prefix.as_deref(),
                 scan_hint.as_deref(),
-                &mut |path| sink.push(path),
+                &mut |path| {
+                    if seen.insert(path.clone()) {
+                        sink.push(path);
+                    }
+                },
             );
+
+            let mut folder_heading = false;
             for shortcut in UmuBuilder::directory_shortcuts(scan_prefix.as_deref()) {
+                if !seen.insert(shortcut.clone()) {
+                    continue;
+                }
+                if !folder_heading {
+                    sink.push_separator("Browse folders");
+                    folder_heading = true;
+                }
                 sink.push(shortcut);
             }
         }));
@@ -458,10 +507,6 @@ impl UmuBuilder {
             }),
         }
     }
-}
-
-fn format_icon(icon: NerdFont) -> String {
-    format!("{}", char::from(icon))
 }
 
 /// Collect Windows executable files under `dir`, descending at most
