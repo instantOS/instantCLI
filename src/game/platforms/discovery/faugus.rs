@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 
 use super::prefix::{PrefixDiscoveredGame, PrefixSource};
+use crate::common::parallel::map_ordered;
 use crate::game::platforms::ludusavi::collect_primary_wine_prefix_saves;
 
 /// Base directory for Faugus prefixes
@@ -30,7 +31,7 @@ pub fn discover_faugus_games() -> Result<Vec<PrefixDiscoveredGame>> {
         return Ok(Vec::new());
     }
 
-    let mut results = Vec::new();
+    let mut prefixes: Vec<(PathBuf, String)> = Vec::new();
 
     for entry in fs::read_dir(faugus_path)? {
         let entry = entry?;
@@ -46,15 +47,15 @@ pub fn discover_faugus_games() -> Result<Vec<PrefixDiscoveredGame>> {
         }
 
         let prefix_name = entry.file_name().to_string_lossy().to_string();
-        let prefix_games = scan_prefix(&prefix_path, &prefix_name);
-        results.extend(prefix_games);
+        prefixes.push((prefix_path, prefix_name));
     }
 
-    results.sort_by(|a, b| {
-        a.display_name
-            .to_lowercase()
-            .cmp(&b.display_name.to_lowercase())
+    let per_prefix = map_ordered(&prefixes, |(prefix, prefix_name)| {
+        scan_prefix(prefix, prefix_name)
     });
+
+    let mut results: Vec<PrefixDiscoveredGame> = per_prefix.into_iter().flatten().collect();
+    results.sort_by_cached_key(|game| game.display_name.to_lowercase());
 
     Ok(results)
 }

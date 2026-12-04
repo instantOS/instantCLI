@@ -291,10 +291,13 @@ where
         }
     }
 
-    let mut prefix_saves: HashMap<PathBuf, Vec<DiscoveredWineSave>> = HashMap::new();
-    for prefix in prefix_to_games.keys() {
-        prefix_saves.insert(prefix.clone(), collect_primary_wine_prefix_saves(prefix));
-    }
+    // Prefixes are independent; scan them in parallel and keep a stable order.
+    let mut prefixes: Vec<PathBuf> = prefix_to_games.keys().cloned().collect();
+    prefixes.sort();
+    let scanned = crate::common::parallel::map_ordered(&prefixes, |prefix| {
+        (prefix.clone(), collect_primary_wine_prefix_saves(prefix))
+    });
+    let prefix_saves: HashMap<PathBuf, Vec<DiscoveredWineSave>> = scanned.into_iter().collect();
 
     stream_discover_epic_games_into(prefix_to_games, prefix_saves, &mut on_game)
 }

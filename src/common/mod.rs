@@ -16,6 +16,7 @@ pub mod instantwmctl;
 pub mod locale_gen;
 pub mod network;
 pub mod package;
+pub mod parallel;
 
 pub mod pacman_mirrors;
 pub mod paths;

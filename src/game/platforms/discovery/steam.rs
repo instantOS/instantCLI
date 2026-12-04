@@ -13,9 +13,10 @@ use regex::Regex;
 
 use super::DiscoveredGame;
 use crate::common::TildePath;
+use crate::common::parallel::try_for_each_ordered;
 use crate::game::operations::steam::list_steam_shortcuts;
 use crate::game::platforms::ludusavi::{
-    DiscoveredWineSave, choose_primary_save, collect_primary_wine_prefix_saves,
+    WinePrefixScanOptions, choose_primary_save, collect_primary_wine_prefix_saves_with,
 };
 use crate::menu::protocol::FzfPreview;
 use crate::ui::nerd_font::NerdFont;
@@ -192,29 +193,35 @@ fn stream_discover_steam_games_into<F>(
 where
     F: FnMut(SteamDiscoveredGame) -> Result<()>,
 {
-    for candidate in candidates {
-        let saves = collect_primary_wine_prefix_saves(&candidate.prefix_path);
-        let matching_saves: Vec<DiscoveredWineSave> = saves
-            .into_iter()
-            .filter(|save| {
-                save.game_name.trim().is_empty()
-                    || names_match(&save.game_name, &candidate.steam_name)
-            })
-            .collect();
-
-        if let Some(save) = choose_primary_save(matching_saves) {
-            on_game(SteamDiscoveredGame::new(
-                candidate.steam_name.clone(),
-                candidate.steam_name.clone(),
-                candidate.app_id,
-                candidate.prefix_path.clone(),
-                PathBuf::from(save.save_path),
-                candidate.is_shortcut,
-            ))?;
+    // Each prefix only needs the manifest entries for its own title, so scan
+    // prefixes in parallel and emit results in candidate order.
+    try_for_each_ordered(&candidates, discover_steam_candidate, |game| {
+        if let Some(game) = game {
+            on_game(game)?;
         }
-    }
+        Ok(())
+    })
+}
 
-    Ok(())
+/// Resolve the save path for one Steam prefix.
+///
+/// The manifest is filtered by the Steam title *before* any path expansion, so
+/// only the handful of patterns that can belong to this title are probed.
+fn discover_steam_candidate(candidate: &SteamPrefixCandidate) -> Option<SteamDiscoveredGame> {
+    let matches_title = |name: &str| names_match(name, &candidate.steam_name);
+    let options =
+        WinePrefixScanOptions::new(&candidate.prefix_path).with_name_filter(&matches_title);
+
+    let save = choose_primary_save(collect_primary_wine_prefix_saves_with(options))?;
+
+    Some(SteamDiscoveredGame::new(
+        candidate.steam_name.clone(),
+        candidate.steam_name.clone(),
+        candidate.app_id,
+        candidate.prefix_path.clone(),
+        PathBuf::from(save.save_path),
+        candidate.is_shortcut,
+    ))
 }
 
 fn names_match(ludusavi_name: &str, steam_title: &str) -> bool {
