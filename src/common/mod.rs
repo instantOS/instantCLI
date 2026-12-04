@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod blockdev;
+pub(crate) mod clipboard;
 pub mod commands;
 pub mod compositor;
 pub mod config;

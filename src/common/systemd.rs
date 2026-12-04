@@ -1,6 +1,12 @@
-use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::path::Path;
 use std::process::Command;
+
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+
+use crate::common::display_server::DisplayServer;
 
 const GRAPHICAL_SESSION_ANCHOR: &str = "ins-graphical-session.service";
 
@@ -37,6 +43,141 @@ pub fn ensure_graphical_session_target() -> Result<()> {
         "graphical-session.target did not become active"
     );
     Ok(())
+}
+
+const DISPLAY_VARIABLES: &[&str] = &[
+    "WAYLAND_DISPLAY",
+    "WAYLAND_SOCKET",
+    "DISPLAY",
+    "XAUTHORITY",
+    "XDG_SESSION_TYPE",
+    "XDG_CURRENT_DESKTOP",
+];
+
+pub(crate) type DisplayEnvironment = HashMap<&'static str, OsString>;
+
+/// The environment to export from a local graphical session. SSH sessions
+/// with X11 forwarding must not replace the desktop's display in the manager.
+pub(crate) fn current_display_environment() -> Option<DisplayEnvironment> {
+    let backend = DisplayServer::detect_reachable();
+    if backend.is_unknown() || (backend.is_x11() && std::env::var_os("SSH_CONNECTION").is_some()) {
+        return None;
+    }
+
+    let mut vars = DisplayEnvironment::new();
+    for &name in DISPLAY_VARIABLES {
+        let value = match name {
+            // The file descriptor belongs to this process.
+            "WAYLAND_SOCKET" => None,
+            "WAYLAND_DISPLAY" if backend.is_x11() => None,
+            "XDG_SESSION_TYPE" => Some(
+                if backend.is_wayland() {
+                    "wayland"
+                } else {
+                    "x11"
+                }
+                .into(),
+            ),
+            _ => std::env::var_os(name).filter(|value| !value.is_empty()),
+        };
+        if let Some(value) = value {
+            vars.insert(name, value);
+        }
+    }
+    Some(vars)
+}
+
+pub(crate) fn manager_display_environment(systemctl: &Path) -> Result<DisplayEnvironment> {
+    let output = Command::new(systemctl)
+        .args(["--user", "show-environment"])
+        .output()
+        .context("Failed to read the systemd user environment")?;
+    ensure!(output.status.success(), "systemctl show-environment failed");
+    Ok(parse_display_environment(&String::from_utf8_lossy(
+        &output.stdout,
+    )))
+}
+
+fn parse_display_environment(output: &str) -> DisplayEnvironment {
+    DISPLAY_VARIABLES
+        .iter()
+        .filter_map(|&name| {
+            let value = output.lines().find_map(|line| {
+                let (key, value) = line.split_once('=')?;
+                (key == name).then_some(value)
+            })?;
+            let words = shell_words::split(value).ok()?;
+            Some((name, words.join(" ").into()))
+        })
+        .collect()
+}
+
+pub(crate) fn changed_display_variables(
+    manager: &DisplayEnvironment,
+    session: &DisplayEnvironment,
+) -> Vec<&'static str> {
+    DISPLAY_VARIABLES
+        .iter()
+        .copied()
+        .filter(|name| manager.get(name) != session.get(name))
+        .collect()
+}
+
+pub(crate) fn sync_display_environment(
+    systemctl: &Path,
+    manager: &DisplayEnvironment,
+    session: &DisplayEnvironment,
+) -> Result<bool> {
+    let mut set = Vec::new();
+    let mut unset = Vec::new();
+    for name in changed_display_variables(manager, session) {
+        if let Some(value) = session.get(name) {
+            let mut assignment = OsString::from(format!("{name}="));
+            assignment.push(value);
+            set.push(assignment);
+        } else {
+            unset.push(name);
+        }
+    }
+
+    if !set.is_empty() {
+        let status = Command::new(systemctl)
+            .args(["--user", "set-environment"])
+            .args(&set)
+            .status()
+            .context("Updating the systemd user environment")?;
+        ensure!(
+            status.success(),
+            "Could not set the graphical session variables in systemd"
+        );
+    }
+    if !unset.is_empty() {
+        let status = Command::new(systemctl)
+            .args(["--user", "unset-environment"])
+            .args(&unset)
+            .status()
+            .context("Clearing stale variables from the systemd user environment")?;
+        ensure!(
+            status.success(),
+            "Could not unset stale graphical session variables in systemd"
+        );
+    }
+    Ok(!set.is_empty() || !unset.is_empty())
+}
+
+pub(crate) fn import_display_environment() -> Result<bool> {
+    import_display_environment_with(Path::new("systemctl"))
+}
+
+pub(crate) fn import_display_environment_with(systemctl: &Path) -> Result<bool> {
+    let Some(session) = current_display_environment() else {
+        return Ok(false);
+    };
+    sync_display_environment(
+        systemctl,
+        &manager_display_environment(systemctl)?,
+        &session,
+    )
 }
 
 /// Represents the scope of a systemd service (system or user)
@@ -236,6 +377,38 @@ impl SystemdManager {
         Ok(())
     }
 
+    /// Clear a failed or start-limit state so a later start can succeed.
+    pub fn reset_failed(&self, service_name: &str) -> Result<()> {
+        let status = self
+            .run_systemctl(&["reset-failed", service_name])
+            .with_context(|| format!("Failed to reset failed state of '{}'", service_name))?;
+
+        if !status.success() {
+            anyhow::bail!("Failed to reset failed state of '{}'", service_name);
+        }
+        Ok(())
+    }
+
+    /// Remove a generated user unit file. Missing files are not an error.
+    pub fn remove_user_service_file(&self, service_name: &str) -> Result<()> {
+        if self.scope != ServiceScope::User {
+            anyhow::bail!("remove_user_service_file can only be used with user scope");
+        }
+
+        let path = self
+            .get_user_service_dir()?
+            .join(format!("{}.service", service_name));
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                self.daemon_reload()?;
+                Ok(())
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error)
+                .with_context(|| format!("Failed to remove service file {}", path.display())),
+        }
+    }
+
     /// Reload systemd daemon
     pub fn daemon_reload(&self) -> Result<()> {
         let status = self
@@ -373,5 +546,21 @@ mod tests {
         assert!(content.contains("Restart=always"));
         assert!(content.contains("RestartSec=5"));
         assert!(content.contains("WantedBy=default.target"));
+    }
+
+    #[test]
+    fn reads_quoted_values_and_detects_added_changed_and_removed_variables() {
+        let manager = parse_display_environment(
+            "DISPLAY=:0\nXAUTHORITY='/home/user with spaces/.Xauthority'\nWAYLAND_DISPLAY=wayland-0\nPATH=/bin\n",
+        );
+        let session = parse_display_environment(
+            "DISPLAY=:1\nXAUTHORITY='/home/user with spaces/.Xauthority'\nXDG_SESSION_TYPE=x11\n",
+        );
+        assert_eq!(manager["XAUTHORITY"], "/home/user with spaces/.Xauthority");
+        assert!(!manager.contains_key("PATH"));
+        assert_eq!(
+            changed_display_variables(&manager, &session),
+            ["WAYLAND_DISPLAY", "DISPLAY", "XDG_SESSION_TYPE"]
+        );
     }
 }

@@ -14,7 +14,9 @@ use x11rb::NONE;
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xfixes::{ConnectionExt as _, SelectionEventMask};
-use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass};
+use x11rb::protocol::xproto::{Atom, ConnectionExt as _, CreateWindowAux, WindowClass};
+
+use crate::common::clipboard::PASSWORD_MANAGER_HINT;
 
 /// Seconds the selection owner may take to hand over a target. Keep this
 /// generous: killing a reader in the middle of an INCR transfer leaves owners
@@ -23,9 +25,6 @@ use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass};
 const OWNER_TIMEOUT_SECS: &str = "10";
 /// Upper bound for a single clipboard entry; larger payloads are skipped.
 const MAX_ENTRY_BYTES: usize = 64 * 1024 * 1024;
-/// Target advertised by password managers (KeePassXC, KDE) for secrets.
-const PASSWORD_MANAGER_HINT: &str = "x-kde-passwordManagerHint";
-
 /// Preferred targets, best first. Text wins over images like in `wl-paste`,
 /// so e.g. office suites offering both a bitmap and text store the text.
 const TARGET_PREFERENCE: &[&str] = &[
@@ -63,44 +62,62 @@ pub fn run() -> Result<()> {
     conn.xfixes_query_version(5, 0)?
         .reply()
         .context("The X server does not support the XFixes extension")?;
-    conn.xfixes_select_selection_input(window, clipboard, SelectionEventMask::SET_SELECTION_OWNER)?;
-    conn.flush()?;
-    eprintln!("Watching the X11 CLIPBOARD selection for cliphist");
+    conn.xfixes_select_selection_input(
+        window,
+        clipboard,
+        SelectionEventMask::SET_SELECTION_OWNER
+            | SelectionEventMask::SELECTION_WINDOW_DESTROY
+            | SelectionEventMask::SELECTION_CLIENT_CLOSE,
+    )?
+    .check()?;
+    super::watch::announce_ready()?;
 
     // Like `wl-paste --watch`, record whatever is already on the clipboard.
-    if conn.get_selection_owner(clipboard)?.reply()?.owner != NONE {
-        capture_logged();
-    }
+    capture_logged(&conn, clipboard);
+    eprintln!("Watching the X11 CLIPBOARD selection for cliphist");
 
     loop {
-        let Event::XfixesSelectionNotify(mut latest) = conn.wait_for_event()? else {
-            continue;
-        };
-        // Collapse bursts of owner changes into the most recent one.
-        while let Some(event) = conn.poll_for_event()? {
-            if let Event::XfixesSelectionNotify(notify) = event {
-                latest = notify;
-            }
-        }
-        if latest.owner != NONE {
-            capture_logged();
+        if matches!(conn.wait_for_event()?, Event::XfixesSelectionNotify(_)) {
+            capture_logged(&conn, clipboard);
         }
     }
 }
 
-fn capture_logged() {
-    if let Err(error) = capture() {
+fn capture_logged(conn: &impl Connection, clipboard: Atom) {
+    if let Err(error) = capture_latest(conn, clipboard) {
         eprintln!("Skipping clipboard change: {error:#}");
     }
 }
 
-fn capture() -> Result<()> {
+fn capture_latest(conn: &impl Connection, clipboard: Atom) -> Result<()> {
+    // Collapse bursts of changes that happened before this capture.
+    while conn.poll_for_event()?.is_some() {}
+    loop {
+        let data = capture(conn, clipboard)?;
+        // The GetSelectionOwner round trip in capture queues every change that
+        // happened during the transfer, even if a window regained ownership.
+        // Retry with the new selection rather than storing the earlier read.
+        let mut changed = false;
+        while let Some(event) = conn.poll_for_event()? {
+            changed |= matches!(event, Event::XfixesSelectionNotify(_));
+        }
+        if !changed {
+            return data.map_or(Ok(()), |data| store_in_cliphist(&data));
+        }
+    }
+}
+
+fn capture(conn: &impl Connection, clipboard: Atom) -> Result<Option<Vec<u8>>> {
+    let owner = conn.get_selection_owner(clipboard)?.reply()?.owner;
+    if owner == NONE {
+        return Ok(None);
+    }
     // Owners that do not answer TARGETS still get a plain text attempt.
     let targets = read_target("TARGETS")
         .map(|data| parse_targets(&data))
         .unwrap_or_default();
     if targets.iter().any(|target| target == PASSWORD_MANAGER_HINT) {
-        return Ok(());
+        return Ok(None);
     }
 
     for target in choose_targets(&targets) {
@@ -112,10 +129,15 @@ fn capture() -> Result<()> {
             }
         };
         if let Some(data) = normalize(data, target) {
-            return store_in_cliphist(&data);
+            // TARGETS and data are separate requests. Never store data from a
+            // different selection owner than the one whose targets we checked.
+            if conn.get_selection_owner(clipboard)?.reply()?.owner != owner {
+                return Ok(None);
+            }
+            return Ok(Some(data));
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 fn parse_targets(data: &[u8]) -> Vec<String> {

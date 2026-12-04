@@ -48,6 +48,13 @@ impl FzfSelectable for SettingsItem {
                         "Running",
                         "Select to stop capture and disable it for future logins.",
                     )
+                } else if status.enabled {
+                    (
+                        NerdFont::Warning,
+                        colors::YELLOW,
+                        "Enabled but not running",
+                        "Select to start it now; this also retries after a skipped start or a start limit.",
+                    )
                 } else {
                     (
                         NerdFont::Warning,
@@ -56,7 +63,7 @@ impl FzfSelectable for SettingsItem {
                         "Select to start capture now and on future graphical logins.",
                     )
                 };
-                PreviewBuilder::new()
+                let mut builder = PreviewBuilder::new()
                     .header(NerdFont::Clipboard, "Clipboard Capture")
                     .line(color, Some(icon), state)
                     .field("Backend", status.backend.name())
@@ -65,8 +72,13 @@ impl FzfSelectable for SettingsItem {
                     .separator()
                     .text(action)
                     .blank()
-                    .text("Stopping capture does not erase existing history.")
-                    .build()
+                    .text("Stopping capture does not erase existing history.");
+                if status.legacy_active && !status.active {
+                    builder = builder.text(
+                        "An older capture service is still running; starting capture migrates it.",
+                    );
+                }
+                builder.build()
             }
             Self::ClearHistory { count } => PreviewBuilder::new()
                 .header(NerdFont::Trash, "Clear Clipboard History")

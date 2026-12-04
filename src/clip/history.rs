@@ -11,15 +11,15 @@ use crate::common::display_server::DisplayServer;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ClipBackend {
-    /// `wl-paste --watch cliphist store` via the packaged `cliphist.service`.
+    /// Capture via `wl-paste --watch`.
     Wayland,
-    /// `ins clip watch-x11` via the generated `ins-clip-x11.service`.
+    /// Capture X11 selection changes via XFixes.
     X11,
 }
 
 impl ClipBackend {
     pub fn detect() -> Result<Self> {
-        match DisplayServer::detect() {
+        match DisplayServer::detect_reachable() {
             DisplayServer::Wayland => Ok(Self::Wayland),
             DisplayServer::X11 => Ok(Self::X11),
             DisplayServer::Unknown => Err(anyhow!(
@@ -190,7 +190,7 @@ pub(super) fn store(data: &[u8]) -> Result<()> {
 /// X11, otherwise xclip would offer the raw bytes as text.
 pub fn restore(entry: &ClipEntry) -> Result<()> {
     let data = entry.decode()?;
-    let display_server = DisplayServer::detect();
+    let display_server = DisplayServer::detect_reachable();
     match image_mime_type(&data) {
         Some(mime) => copy_image_to_clipboard(&data, mime, &display_server),
         None => copy_to_clipboard(&data, &display_server),

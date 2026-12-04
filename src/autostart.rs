@@ -105,6 +105,27 @@ pub async fn run(debug: bool) -> Result<()> {
         return Ok(());
     };
 
+    // User services are started with the manager's environment, not this
+    // process's. Import the graphical session before anything below starts a
+    // service, and make sure the target those services are bound to is active.
+    if systemd::current_display_environment().is_some() {
+        let changed = match systemd::import_display_environment() {
+            Ok(changed) => changed,
+            Err(error) => {
+                eprintln!("Could not import the display environment into systemd: {error:#}");
+                false
+            }
+        };
+        match systemd::ensure_graphical_session_target() {
+            Ok(()) => {
+                if let Err(error) = crate::clip::resume_for_session(changed) {
+                    eprintln!("Could not resume clipboard capture: {error:#}");
+                }
+            }
+            Err(error) => eprintln!("Could not activate graphical-session.target: {error:#}"),
+        }
+    }
+
     if crate::common::distro::is_live_iso() {
         if debug {
             println!("Applying live-session setup");
@@ -412,30 +433,10 @@ fn polkit_agent_for(
 }
 
 fn start_polkit_service(systemctl: &std::path::Path) -> Result<()> {
-    // ConditionEnvironment=WAYLAND_DISPLAY is evaluated by the user manager,
+    // `ConditionEnvironment=WAYLAND_DISPLAY` is evaluated by the user manager,
     // not against ins's environment. A skipped condition still makes start
     // return success, so import the display and explicitly check active state.
-    let vars: Vec<_> = [
-        "WAYLAND_DISPLAY",
-        "DISPLAY",
-        "XAUTHORITY",
-        "XDG_SESSION_TYPE",
-        "XDG_CURRENT_DESKTOP",
-    ]
-    .into_iter()
-    .filter(|name| std::env::var_os(name).is_some())
-    .collect();
-    if !vars.is_empty() {
-        let status = std::process::Command::new(systemctl)
-            .args(["--user", "import-environment"])
-            .args(vars)
-            .status()
-            .context("Importing display environment into systemd")?;
-        anyhow::ensure!(
-            status.success(),
-            "Could not import display environment into systemd"
-        );
-    }
+    systemd::import_display_environment_with(systemctl)?;
     let status = std::process::Command::new(systemctl)
         .args(["--user", "start", "hyprpolkitagent.service"])
         .status()

@@ -74,6 +74,24 @@ impl DisplayServer {
         DisplayServer::Unknown
     }
 
+    /// Select a clipboard backend using the display endpoints in this process.
+    /// A reachable Wayland socket wins over stale session metadata and XWayland.
+    pub fn detect_reachable() -> Self {
+        let wayland = env::var("WAYLAND_DISPLAY")
+            .ok()
+            .filter(|display| !display.is_empty());
+        let x11 = env::var_os("DISPLAY").is_some_and(|display| !display.is_empty());
+        Self::clipboard_backend(wayland.as_deref().map(wayland_socket_reachable), x11)
+    }
+
+    fn clipboard_backend(wayland_reachable: Option<Option<bool>>, has_x11_display: bool) -> Self {
+        match wayland_reachable {
+            Some(Some(true) | None) => Self::Wayland,
+            _ if has_x11_display => Self::X11,
+            _ => Self::Unknown,
+        }
+    }
+
     fn is_wayland_process_running() -> bool {
         let wayland_processes = [
             "sway",
@@ -266,5 +284,31 @@ mod tests {
         assert!(DisplayServer::Wayland.is_desktop_session());
         assert!(DisplayServer::X11.is_desktop_session());
         assert!(!DisplayServer::Unknown.is_desktop_session());
+    }
+
+    #[test]
+    fn clipboard_backend_uses_display_endpoints() {
+        for available in [Some(true), None] {
+            assert_eq!(
+                DisplayServer::clipboard_backend(Some(available), true),
+                DisplayServer::Wayland
+            );
+        }
+        assert_eq!(
+            DisplayServer::clipboard_backend(Some(Some(false)), true),
+            DisplayServer::X11
+        );
+        assert_eq!(
+            DisplayServer::clipboard_backend(None, true),
+            DisplayServer::X11
+        );
+        assert_eq!(
+            DisplayServer::clipboard_backend(Some(Some(false)), false),
+            DisplayServer::Unknown
+        );
+        assert_eq!(
+            DisplayServer::clipboard_backend(None, false),
+            DisplayServer::Unknown
+        );
     }
 }

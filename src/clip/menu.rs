@@ -94,7 +94,11 @@ fn static_preview(builder: PreviewBuilder) -> FzfPreview {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ClipMainItem {
     Entry(ClipMenuItem),
-    EnableCapture(ClipBackend),
+    Capture {
+        backend: ClipBackend,
+        enabled: bool,
+        legacy_active: bool,
+    },
     Settings,
     Close,
 }
@@ -107,7 +111,10 @@ enum ClipKeybindAction {
     EnableCapture,
 }
 
-fn clip_keybinds(capture_active: bool) -> Result<Vec<MenuKeybind<ClipKeybindAction>>> {
+fn clip_keybinds(
+    capture_active: bool,
+    capture_enabled: bool,
+) -> Result<Vec<MenuKeybind<ClipKeybindAction>>> {
     let mut keybinds = vec![
         MenuKeybind::new(
             MenuKey::new("ctrl-e")?,
@@ -124,7 +131,11 @@ fn clip_keybinds(capture_active: bool) -> Result<Vec<MenuKeybind<ClipKeybindActi
     if !capture_active {
         keybinds.push(MenuKeybind::new(
             MenuKey::new("alt-e")?,
-            "enable capture",
+            if capture_enabled {
+                "start capture"
+            } else {
+                "enable capture"
+            },
             ClipKeybindAction::EnableCapture,
         ));
     }
@@ -135,9 +146,20 @@ impl FzfSelectable for ClipMainItem {
     fn fzf_display_text(&self) -> String {
         match self {
             Self::Entry(entry) => entry.fzf_display_text(),
-            Self::EnableCapture(_) => format!(
-                "{} Enable clipboard capture",
-                format_icon_colored(NerdFont::PlayCircle, colors::GREEN)
+            Self::Capture {
+                enabled,
+                legacy_active,
+                ..
+            } => format!(
+                "{} {}",
+                format_icon_colored(NerdFont::PlayCircle, colors::GREEN),
+                if *legacy_active {
+                    "Migrate clipboard capture"
+                } else if *enabled {
+                    "Start clipboard capture"
+                } else {
+                    "Enable clipboard capture"
+                }
             ),
             Self::Settings => format!(
                 "{} Settings",
@@ -150,15 +172,45 @@ impl FzfSelectable for ClipMainItem {
     fn fzf_preview(&self) -> FzfPreview {
         match self {
             Self::Entry(entry) => entry.fzf_preview(),
-            Self::EnableCapture(backend) => static_preview(
-                PreviewBuilder::new()
-                    .header(NerdFont::PlayCircle, "Enable Clipboard Capture")
-                    .field("Backend", backend.name())
-                    .text("Start clipboard capture now and automatically on future")
-                    .text("graphical logins.")
-                    .blank()
-                    .text("Existing clipboard history is preserved."),
-            ),
+            Self::Capture {
+                backend,
+                enabled,
+                legacy_active,
+            } => {
+                let mut builder = PreviewBuilder::new()
+                    .header(
+                        NerdFont::PlayCircle,
+                        if *legacy_active {
+                            "Migrate Clipboard Capture"
+                        } else if *enabled {
+                            "Start Clipboard Capture"
+                        } else {
+                            "Enable Clipboard Capture"
+                        },
+                    )
+                    .field("Backend", backend.name());
+                if *legacy_active {
+                    builder = builder
+                        .text("An older capture service is still running.")
+                        .blank()
+                        .text("Select to migrate it to the current service.");
+                } else if *enabled {
+                    builder = builder
+                        .text("Capture is enabled for future logins but is not running")
+                        .text("in this session.")
+                        .blank()
+                        .text("Starting it retries after a skipped start or a start limit.");
+                } else {
+                    builder = builder
+                        .text("Start clipboard capture now and automatically on future")
+                        .text("graphical logins.");
+                }
+                static_preview(
+                    builder
+                        .blank()
+                        .text("Existing clipboard history is preserved."),
+                )
+            }
             Self::Settings => static_preview(
                 PreviewBuilder::new()
                     .header(NerdFont::Gear, "Clipboard Settings")
@@ -176,7 +228,7 @@ impl FzfSelectable for ClipMainItem {
         match self {
             // The dynamic preview command receives this key as its entry ID.
             Self::Entry(entry) => entry.fzf_key(),
-            Self::EnableCapture(_) => "__enable_capture__".to_string(),
+            Self::Capture { .. } => "__capture__".to_string(),
             Self::Settings => "__settings__".to_string(),
             Self::Close => "__close__".to_string(),
         }
@@ -195,7 +247,11 @@ pub fn run(backend: ClipBackend) -> Result<()> {
         let entry_count = entries.len();
         let mut items = vec![ClipMainItem::Close, ClipMainItem::Settings];
         if !status.active {
-            items.push(ClipMainItem::EnableCapture(backend));
+            items.push(ClipMainItem::Capture {
+                backend,
+                enabled: status.enabled,
+                legacy_active: status.legacy_active,
+            });
         }
         items.extend(
             entries
@@ -210,7 +266,7 @@ pub fn run(backend: ClipBackend) -> Result<()> {
                 .or_else(|| {
                     items
                         .iter()
-                        .position(|item| matches!(item, ClipMainItem::EnableCapture(_)))
+                        .position(|item| matches!(item, ClipMainItem::Capture { .. }))
                 })
                 .or_else(|| {
                     items
@@ -237,7 +293,7 @@ pub fn run(backend: ClipBackend) -> Result<()> {
             .status(NerdFont::Circle, capture_label, capture_color)
             .build();
 
-        let keybinds = clip_keybinds(status.active)?;
+        let keybinds = clip_keybinds(status.active, status.enabled)?;
 
         let crate::menu_utils::DialogOutcome::Submitted(selection) = FzfWrapper::menu()
             .cursor(initial_index)
@@ -277,7 +333,7 @@ pub fn run(backend: ClipBackend) -> Result<()> {
                 ClipMainItem::Entry(entry) => {
                     return history::restore(&entry.0);
                 }
-                ClipMainItem::EnableCapture(backend) => {
+                ClipMainItem::Capture { backend, .. } => {
                     service::enable(backend)?;
                 }
                 ClipMainItem::Settings => super::settings::run(backend)?,
@@ -330,10 +386,12 @@ mod tests {
 
     #[test]
     fn capture_keybind_only_appears_while_capture_is_stopped() {
-        let stopped = clip_keybinds(false).unwrap();
-        let active = clip_keybinds(true).unwrap();
+        let stopped = clip_keybinds(false, false).unwrap();
+        let restart = clip_keybinds(false, true).unwrap();
+        let active = clip_keybinds(true, true).unwrap();
 
         assert!(stopped.iter().any(|bind| bind.key.as_str() == "alt-e"));
+        assert!(restart.iter().any(|bind| bind.key.as_str() == "alt-e"));
         assert!(!active.iter().any(|bind| bind.key.as_str() == "alt-e"));
         for binds in [&stopped, &active] {
             assert!(binds.iter().any(

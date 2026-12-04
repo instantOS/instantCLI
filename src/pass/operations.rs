@@ -174,10 +174,10 @@ pub(super) fn copy_password_entry(entry: &PassEntry) -> Result<()> {
         )
     })?;
 
-    copy_secret_to_clipboard(secret.as_bytes())?;
+    let cleared_after = copy_secret_to_clipboard(secret.as_bytes())?;
     maybe_notify(
         "Pass",
-        &format!("Copied password for {}", entry.display_name),
+        &copied_notification("password", &entry.display_name, cleared_after),
     );
     Ok(())
 }
@@ -191,12 +191,24 @@ pub(super) fn copy_otp_entry(entry: &PassEntry) -> Result<()> {
     }
 
     ensure_clipboard_dependencies()?;
-    copy_secret_to_clipboard(code.as_bytes())?;
+    let cleared_after = copy_secret_to_clipboard(code.as_bytes())?;
     maybe_notify(
         "Pass",
-        &format!("Copied OTP code for {}", entry.display_name),
+        &copied_notification("OTP code", &entry.display_name, cleared_after),
     );
     Ok(())
+}
+
+/// Notification text for a copied secret, mentioning when it is cleared.
+pub(super) fn copied_notification(
+    kind: &str,
+    entry_name: &str,
+    cleared_after: Option<u64>,
+) -> String {
+    match cleared_after {
+        Some(seconds) => format!("Copied {kind} for {entry_name} (clears in {seconds}s)"),
+        None => format!("Copied {kind} for {entry_name}"),
+    }
 }
 
 /// Generate an OTP code for the entry.
