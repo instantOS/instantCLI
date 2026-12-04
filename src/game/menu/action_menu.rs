@@ -1,3 +1,4 @@
+use crate::common::shell::{current_exe_command, shell_quote};
 use crate::game::operations::{desktop, steam};
 use crate::menu::protocol::FzfPreview;
 use crate::menu_utils::FzfSelectable;
@@ -15,6 +16,7 @@ pub(super) enum GameAction {
     OpenSaveDirectory,
     Setup,
     Move,
+    Sync,
     Checkpoint,
     AddToSteam,
     AddToDesktop,
@@ -29,6 +31,7 @@ impl std::fmt::Display for GameAction {
             GameAction::OpenSaveDirectory => write!(f, "open-save-directory"),
             GameAction::Setup => write!(f, "setup"),
             GameAction::Move => write!(f, "move"),
+            GameAction::Sync => write!(f, "sync"),
             GameAction::Checkpoint => write!(f, "checkpoint"),
             GameAction::AddToSteam => write!(f, "add-to-steam"),
             GameAction::AddToDesktop => write!(f, "add-to-desktop"),
@@ -79,6 +82,7 @@ pub(super) fn build_action_menu(game_name: &str, state: &GameState) -> Vec<GameA
             actions.push(action_open_save_item(game_name, path));
             actions.push(action_move_item(game_name, path));
         }
+        actions.push(action_sync_item(game_name));
         actions.push(action_checkpoint_item(game_name));
     }
 
@@ -230,6 +234,24 @@ fn action_move_item(game_name: &str, path: &str) -> GameActionItem {
     }
 }
 
+fn action_sync_item(game_name: &str) -> GameActionItem {
+    GameActionItem {
+        display: format!(
+            "{} Sync Now",
+            format_icon_colored(NerdFont::CloudSync, colors::BLUE)
+        ),
+        action: GameAction::Sync,
+        // fzf runs this asynchronously only while the item is highlighted.
+        // The preview streams local stats before querying the repository.
+        preview: FzfPreview::Command(format!(
+            "{} preview --id game-sync --key {}",
+            current_exe_command(),
+            shell_quote(game_name)
+        )),
+        keywords: vec!["sync", "backup", "restore", "upload", "download"],
+    }
+}
+
 fn action_checkpoint_item(game_name: &str) -> GameActionItem {
     GameActionItem {
         display: format!(
@@ -366,5 +388,45 @@ fn action_back_item() -> GameActionItem {
             .text("Return to game selection.")
             .build(),
         keywords: vec![],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::config::{InstallationsConfig, InstantGameConfig};
+
+    fn state(needs_setup: bool) -> GameState {
+        GameState {
+            game_config: InstantGameConfig::default(),
+            installations: InstallationsConfig::default(),
+            needs_setup,
+            launch_command: None,
+            description: None,
+            save_path: None,
+        }
+    }
+
+    #[test]
+    fn sync_action_is_available_once_saves_are_configured() {
+        let configured = build_action_menu("Test Game", &state(false));
+        let sync_item = configured
+            .iter()
+            .find(|item| item.action == GameAction::Sync)
+            .expect("configured saves offer a sync action");
+        match &sync_item.preview {
+            FzfPreview::Command(command) => {
+                assert!(command.contains("--id game-sync"));
+                assert!(command.contains("Test Game"));
+            }
+            other => panic!("sync preview should be asynchronous, got {other:?}"),
+        }
+
+        let not_configured = build_action_menu("Test Game", &state(true));
+        assert!(
+            !not_configured
+                .iter()
+                .any(|item| item.action == GameAction::Sync)
+        );
     }
 }

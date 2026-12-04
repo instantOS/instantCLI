@@ -76,26 +76,7 @@ pub fn game_menu(provided_game_name: Option<String>) -> Result<()> {
             GameMenuEntry::SyncAll => {
                 match sync_game_saves(None, false, &mut |_| {}) {
                     Ok(report) => {
-                        let summary = report.summary;
-                        // Show summary in a message dialog
-                        let message = if summary.total() == 0 {
-                            "No games configured for syncing.".to_string()
-                        } else {
-                            format!(
-                                "{} Sync Summary\n\n{} Backed up: {}\n{} Restored: {}\n{} Skipped: {}\n{} Errors: {}",
-                                char::from(NerdFont::Chart),
-                                char::from(NerdFont::Upload),
-                                summary.backed_up,
-                                char::from(NerdFont::Download),
-                                summary.restored,
-                                char::from(NerdFont::Flag),
-                                summary.skipped,
-                                char::from(NerdFont::CrossCircle),
-                                summary.errors
-                            )
-                        };
-
-                        FzfWrapper::message(&message)?;
+                        FzfWrapper::message(&report.dialog_summary())?;
                     }
                     Err(e) => {
                         FzfWrapper::message(&format!("Sync failed: {}", e))?;

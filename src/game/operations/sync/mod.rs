@@ -9,7 +9,8 @@ use crate::ui::Level;
 use crate::ui::nerd_font::NerdFont;
 use anyhow::{Context, Result};
 use serde_json::json;
-use types::{GameSyncOutcome, GameSyncStatus, SyncAction};
+pub(crate) use types::SyncAction;
+use types::{GameSyncOutcome, GameSyncStatus};
 
 /// Summary of sync operation results
 #[derive(Debug, Clone, Copy, Default)]
@@ -79,6 +80,43 @@ impl SyncReport {
             self.summary.skipped,
             self.summary.errors
         )
+    }
+
+    /// Multi-line summary for interactive menu dialogs.
+    pub fn dialog_summary(&self) -> String {
+        if self.summary.total() == 0 {
+            return "No games configured for syncing.".to_string();
+        }
+
+        let mut message = format!(
+            "{} Sync Summary\n\n{} Backed up: {}\n{} Restored: {}\n{} Skipped: {}\n{} Errors: {}",
+            char::from(NerdFont::Chart),
+            char::from(NerdFont::Upload),
+            self.summary.backed_up,
+            char::from(NerdFont::Download),
+            self.summary.restored,
+            char::from(NerdFont::Flag),
+            self.summary.skipped,
+            char::from(NerdFont::CrossCircle),
+            self.summary.errors
+        );
+
+        let mut failures: Vec<_> = self
+            .games
+            .iter()
+            .filter_map(|outcome| match &outcome.status {
+                GameSyncStatus::Failed(error) => Some(format!("{}: {}", outcome.game, error)),
+                _ => None,
+            })
+            .collect();
+        failures.sort();
+        failures.dedup();
+        if !failures.is_empty() {
+            message.push_str("\n\n");
+            message.push_str(&failures.join("\n"));
+        }
+
+        message
     }
 
     pub fn conflict_messages(&self) -> Vec<&str> {
@@ -175,6 +213,28 @@ pub(crate) fn sync_held_all(
         owners,
         true,
     )
+}
+
+/// Read-only description of the work a Sync Now action would perform.
+///
+/// This runs the same decision logic as a real sync, including hashing local
+/// save contents, so it can be slow and must only be called from asynchronous
+/// preview code. It never writes saves, configuration, or snapshots.
+pub(crate) struct SyncPreview {
+    pub action: SyncAction,
+    pub snapshots: Vec<crate::restic::wrapper::Snapshot>,
+}
+
+pub(crate) fn preview_sync_state(
+    owner: &crate::game::ownership::SaveOwner,
+    config: &InstantGameConfig,
+) -> Result<SyncPreview> {
+    let mut view = crate::game::restic::cache::SnapshotView::default();
+    let action = decision::determine_action(owner, config, false, &mut view)?;
+    // determine_action refreshes the snapshot cache, so this does not invoke
+    // restic a second time.
+    let snapshots = crate::game::restic::cache::get_snapshots_for_owner(&owner.id, config)?;
+    Ok(SyncPreview { action, snapshots })
 }
 
 fn sync_configured(
@@ -536,6 +596,42 @@ mod tests {
         assert_eq!(
             report.completion_message(),
             "Save sync results: 0 backed up, 0 restored, 1 skipped, 0 failed."
+        );
+    }
+
+    #[test]
+    fn dialog_summary_lists_failures_without_duplicates() {
+        let report = SyncReport {
+            summary: SyncSummary {
+                backed_up: 1,
+                errors: 1,
+                ..SyncSummary::default()
+            },
+            games: vec![
+                GameSyncOutcome {
+                    game: "Shared Game".to_string(),
+                    status: GameSyncStatus::Failed("Save path does not exist".to_string()),
+                },
+                GameSyncOutcome {
+                    game: "Shared Game".to_string(),
+                    status: GameSyncStatus::Failed("Save path does not exist".to_string()),
+                },
+                GameSyncOutcome {
+                    game: "Fine Game".to_string(),
+                    status: GameSyncStatus::BackedUp,
+                },
+            ],
+        };
+
+        let message = report.dialog_summary();
+        assert!(message.contains("Sync Summary"));
+        assert!(message.contains("Backed up: 1"));
+        assert!(message.contains("Errors: 1"));
+        assert_eq!(
+            message
+                .matches("Shared Game: Save path does not exist")
+                .count(),
+            1
         );
     }
 

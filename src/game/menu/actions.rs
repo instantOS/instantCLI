@@ -6,6 +6,7 @@ use instantos_terminal::Launcher;
 
 use crate::game::config::{InstallationsConfig, PathContentKind};
 use crate::game::games::GameManager;
+use crate::game::operations::sync::sync_game_saves;
 use crate::game::operations::{desktop, launch_game, steam};
 use crate::game::platforms::LaunchCommandBuilderContext;
 use crate::game::{restic, setup};
@@ -106,6 +107,14 @@ pub(super) fn handle_action(
         }
         GameAction::Move => {
             GameManager::relocate_game(Some(game_name.to_string()), None)?;
+            Ok(if exit_after {
+                ActionResult::Exit
+            } else {
+                ActionResult::Stay
+            })
+        }
+        GameAction::Sync => {
+            handle_sync_action(game_name)?;
             Ok(if exit_after {
                 ActionResult::Exit
             } else {
@@ -299,6 +308,19 @@ fn handle_desktop_action(game_name: &str, launch_cmd: &str) -> Result<()> {
                 FzfWrapper::message(&format!("'{}' is already on your Desktop.", game_name))?;
             }
             Err(e) => FzfWrapper::message(&format!("Failed to add to Desktop: {}", e))?,
+        }
+    }
+    Ok(())
+}
+
+/// Handle sync action - synchronize this game's saves without launching it
+fn handle_sync_action(game_name: &str) -> Result<()> {
+    match sync_game_saves(Some(game_name.to_string()), false, &mut |_| {}) {
+        Ok(report) => {
+            FzfWrapper::message(&report.dialog_summary())?;
+        }
+        Err(error) => {
+            FzfWrapper::message(&format!("Sync failed: {}", error))?;
         }
     }
     Ok(())

@@ -24,6 +24,7 @@ mod disks;
 mod dot_repository;
 mod file;
 mod game_save;
+mod game_sync;
 mod helpers;
 mod keyboard;
 mod keyhelp;
@@ -116,6 +117,8 @@ pub enum PreviewId {
     GameSave,
     #[value(name = "game-info")]
     GameInfo,
+    #[value(name = "game-sync")]
+    GameSync,
     /// Per-keybind rich preview for `ins keyhelp`.
     #[value(name = "keyhelp")]
     Keyhelp,
@@ -260,6 +263,7 @@ fn should_use_collect_preview_cache(id: PreviewId, ctx: &PreviewContext) -> bool
                 | PreviewId::DefaultPdfViewer
                 | PreviewId::GameSave
                 | PreviewId::GameInfo
+                | PreviewId::GameSync
         )
 }
 
@@ -383,6 +387,7 @@ fn try_render_streaming(id: PreviewId, ctx: &PreviewContext) -> Option<Result<()
             ))
         }
         PreviewId::GameSave => Some(game_save::render_game_save_preview_streaming(ctx)),
+        PreviewId::GameSync => Some(game_sync::render_game_sync_preview_streaming(ctx)),
 
         _ => None,
     }
