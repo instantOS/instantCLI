@@ -155,7 +155,6 @@ def update_changelog(
             ):
                 continue
         kept.append(section)
-    text = "".join(kept)
 
     today = dt.date.today().isoformat()
     compare_base = previous_tag or "HEAD"
@@ -190,12 +189,12 @@ def update_changelog(
             sections.append(f"### {group}\n\n" + "\n".join(lines))
     release_notes = "\n\n".join(sections)
 
-    marker = "## [Unreleased]"
-    if marker not in text:
-        raise SystemExit("failed to find Unreleased section in CHANGELOG.md")
-    prefix, _, history = text.partition(marker)
-    text = f"{prefix}{marker}\n\n{release_notes}\n\n{history.lstrip()}"
-    write("CHANGELOG.md", text)
+    for index, section in enumerate(kept):
+        if section.startswith("## [Unreleased]"):
+            kept[index] = f"{section.rstrip()}\n\n{release_notes}\n\n"
+            write("CHANGELOG.md", "".join(kept))
+            return
+    raise SystemExit("failed to find Unreleased section in CHANGELOG.md")
 
 
 def main() -> int:

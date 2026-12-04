@@ -4,6 +4,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
+use nix::libc;
 use nix::poll::{PollFd, PollFlags, poll};
 
 use crate::assist::utils::get_clipboard_content;
@@ -143,7 +144,17 @@ fn own_wayland(data: &[u8], timeout: Option<Duration>) -> Result<()> {
     unsafe {
         command.pre_exec(move || {
             // An interrupted helper must not leave the selection owner behind.
-            nix::sys::prctl::set_pdeathsig(nix::sys::signal::Signal::SIGKILL)?;
+            // Use libc because nix's prctl wrapper is only available on Linux.
+            if libc::prctl(
+                libc::PR_SET_PDEATHSIG,
+                libc::SIGKILL as libc::c_ulong,
+                0 as libc::c_ulong,
+                0 as libc::c_ulong,
+                0 as libc::c_ulong,
+            ) == -1
+            {
+                return Err(std::io::Error::last_os_error());
+            }
             if nix::unistd::getppid() != owner_pid {
                 return Err(std::io::Error::other("clipboard supervisor exited"));
             }
