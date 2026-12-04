@@ -5,8 +5,8 @@ use super::names::{
     suggested_export_filename, suggested_file_entry_name, suggested_otp_entry_name,
 };
 use super::operations::{
-    otp_command_args, pass_edit_editor, pass_edit_was_unchanged, read_pass_edit_stderr,
-    rename_entry, rename_target, resolve_entry_by_name,
+    copied_notification, otp_command_args, pass_edit_editor, pass_edit_was_unchanged,
+    read_pass_edit_stderr, rename_entry, rename_target, resolve_entry_by_name,
 };
 use super::pass_cli::run_status_with_input;
 use super::prompts::prompt_otp_uri;
@@ -21,6 +21,18 @@ use std::fs;
 
 fn pass_entry(name: &str, kind: EntryKind) -> PassEntry {
     PassEntry::test_entry(name, kind)
+}
+
+#[test]
+fn copied_notification_mentions_the_clear_timeout() {
+    assert_eq!(
+        copied_notification("password", "mail/foo", Some(30)),
+        "Copied password for mail/foo (clears in 30s)"
+    );
+    assert_eq!(
+        copied_notification("OTP code", "mail/foo", None),
+        "Copied OTP code for mail/foo"
+    );
 }
 
 #[test]

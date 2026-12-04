@@ -1,70 +1,63 @@
-//! Session environment check - detects Wayland variables left behind in the
-//! systemd user manager by an earlier session.
-//!
-//! The user manager outlives graphical sessions. When a Wayland session
-//! exports `WAYLAND_DISPLAY`/`XDG_SESSION_TYPE=wayland` and a later X11 session
-//! does not replace them, every user service and D-Bus activated application
-//! (terminals, portals, clipboard capture) believes it runs under Wayland.
+//! Reconcile the systemd user environment with the local graphical session.
 
-use std::collections::HashMap;
+use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use async_trait::async_trait;
-use tokio::process::Command as TokioCommand;
 
 use super::{CheckStatus, DoctorCheck, PrivilegeLevel};
 use crate::common::display_server::wayland_socket_reachable;
+use crate::common::systemd::{
+    DisplayEnvironment, changed_display_variables, current_display_environment,
+    manager_display_environment, sync_display_environment,
+};
+
+const SYSTEMCTL: &str = "systemctl";
 
 #[derive(Default)]
 pub struct SessionEnvironmentCheck;
 
-#[derive(Debug, PartialEq, Eq)]
-enum Diagnosis {
-    Healthy,
-    /// The manager points at a Wayland display nobody listens on.
-    StaleWayland {
-        display: String,
-    },
-}
-
-fn diagnose(
-    manager_env: &HashMap<String, String>,
+/// Without a local session to copy from, retain manager variables unless the
+/// Wayland endpoint is demonstrably stale.
+fn desired_environment(
+    manager: &DisplayEnvironment,
+    session: Option<DisplayEnvironment>,
     reachable: impl Fn(&str) -> Option<bool>,
-) -> Diagnosis {
-    match manager_env.get("WAYLAND_DISPLAY") {
-        Some(display) if reachable(display) == Some(false) => Diagnosis::StaleWayland {
-            display: display.clone(),
-        },
-        _ => Diagnosis::Healthy,
+) -> DisplayEnvironment {
+    if let Some(session) = session {
+        return session;
     }
+    let mut desired = manager.clone();
+    if manager
+        .get("WAYLAND_DISPLAY")
+        .and_then(|value| value.to_str())
+        .and_then(reachable)
+        == Some(false)
+    {
+        desired.remove("WAYLAND_DISPLAY");
+        desired.remove("WAYLAND_SOCKET");
+        if manager
+            .get("XDG_SESSION_TYPE")
+            .is_some_and(|kind| kind == "wayland")
+        {
+            if manager.contains_key("DISPLAY") {
+                desired.insert("XDG_SESSION_TYPE", "x11".into());
+            } else {
+                desired.remove("XDG_SESSION_TYPE");
+            }
+        }
+    }
+    desired
 }
 
-fn parse_environment(output: &str) -> HashMap<String, String> {
-    output
-        .lines()
-        .filter_map(|line| line.split_once('='))
-        .map(|(key, value)| (key.to_string(), value.to_string()))
-        .collect()
-}
-
-async fn manager_environment() -> Result<HashMap<String, String>> {
-    let output = TokioCommand::new("systemctl")
-        .args(["--user", "show-environment"])
-        .output()
-        .await
-        .context("Failed to run systemctl")?;
-    anyhow::ensure!(output.status.success(), "systemctl show-environment failed");
-    Ok(parse_environment(&String::from_utf8_lossy(&output.stdout)))
-}
-
-async fn run_command(program: &str, args: &[&str]) -> Result<()> {
-    let status = TokioCommand::new(program)
-        .args(args)
-        .status()
-        .await
-        .with_context(|| format!("Failed to run {program}"))?;
-    anyhow::ensure!(status.success(), "{program} failed with {status}");
-    Ok(())
+fn read_environments() -> Result<(DisplayEnvironment, DisplayEnvironment)> {
+    let manager = manager_display_environment(Path::new(SYSTEMCTL))?;
+    let desired = desired_environment(
+        &manager,
+        current_display_environment(),
+        wayland_socket_reachable,
+    );
+    Ok((manager, desired))
 }
 
 #[async_trait]
@@ -86,65 +79,39 @@ impl DoctorCheck for SessionEnvironmentCheck {
     }
 
     async fn execute(&self) -> CheckStatus {
-        let manager_env = match manager_environment().await {
-            Ok(env) => env,
-            Err(_) => {
-                return CheckStatus::Skipped("systemd user manager not available".to_string());
-            }
+        let Ok(Ok((manager, desired))) = tokio::task::spawn_blocking(read_environments).await
+        else {
+            return CheckStatus::Skipped("systemd user manager not available".to_string());
         };
-
-        match diagnose(&manager_env, wayland_socket_reachable) {
-            Diagnosis::Healthy => {
-                CheckStatus::Pass("systemd user environment matches the session".to_string())
-            }
-            Diagnosis::StaleWayland { display } => CheckStatus::Fail {
+        let changed = changed_display_variables(&manager, &desired);
+        if changed.is_empty() {
+            CheckStatus::Pass("systemd user display environment is consistent".to_string())
+        } else {
+            CheckStatus::Fail {
                 message: format!(
-                    "systemd user environment has WAYLAND_DISPLAY={display}, but no compositor \
-                     is listening there; services and D-Bus activated apps will wrongly assume Wayland"
+                    "systemd user environment has missing, stale, or mismatched display variables ({})",
+                    changed.join(", ")
                 ),
                 fixable: true,
-            },
+            }
         }
     }
 
     fn remediation_message(&self) -> Option<String> {
         Some(
-            "Remove the stale Wayland variables from the systemd user environment. \
+            "Re-sync the systemd user environment with the graphical session. \
              Already running apps keep their environment until restarted."
                 .to_string(),
         )
     }
 
     async fn fix(&self) -> Result<()> {
-        let manager_env = manager_environment().await?;
-        run_command(
-            "systemctl",
-            &[
-                "--user",
-                "unset-environment",
-                "WAYLAND_DISPLAY",
-                "WAYLAND_SOCKET",
-            ],
-        )
-        .await?;
-
-        // Without a Wayland display, an X11 session is the only one left.
-        let has_display = manager_env.contains_key("DISPLAY");
-        if has_display && manager_env.get("XDG_SESSION_TYPE").map(String::as_str) == Some("wayland")
-        {
-            run_command(
-                "dbus-update-activation-environment",
-                &["--systemd", "XDG_SESSION_TYPE=x11"],
-            )
-            .await?;
-        } else if !has_display {
-            run_command(
-                "systemctl",
-                &["--user", "unset-environment", "XDG_SESSION_TYPE"],
-            )
-            .await?;
-        }
-        Ok(())
+        tokio::task::spawn_blocking(|| {
+            let (manager, desired) = read_environments()?;
+            sync_display_environment(Path::new(SYSTEMCTL), &manager, &desired)?;
+            Ok(())
+        })
+        .await?
     }
 }
 
@@ -152,44 +119,39 @@ impl DoctorCheck for SessionEnvironmentCheck {
 mod tests {
     use super::*;
 
-    fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs
-            .iter()
-            .map(|(key, value)| (key.to_string(), value.to_string()))
-            .collect()
-    }
-
     #[test]
-    fn parses_show_environment_output() {
-        let parsed = parse_environment("DISPLAY=:0\nWAYLAND_DISPLAY=wayland-1\nweird line\n");
-        assert_eq!(parsed.get("DISPLAY").map(String::as_str), Some(":0"));
+    fn local_session_replaces_wrong_values_and_removes_old_variables() {
+        let manager = [
+            ("DISPLAY", ":0".into()),
+            ("WAYLAND_DISPLAY", "wayland-1".into()),
+            ("XDG_SESSION_TYPE", "wayland".into()),
+        ]
+        .into();
+        let session = [("DISPLAY", ":1".into()), ("XDG_SESSION_TYPE", "x11".into())].into();
+        let desired = desired_environment(&manager, Some(session), |_| Some(true));
+        assert_eq!(desired["DISPLAY"], ":1");
         assert_eq!(
-            parsed.get("WAYLAND_DISPLAY").map(String::as_str),
-            Some("wayland-1")
-        );
-        assert_eq!(parsed.len(), 2);
-    }
-
-    #[test]
-    fn dead_wayland_display_is_stale() {
-        let manager = env(&[("WAYLAND_DISPLAY", "wayland-1"), ("DISPLAY", ":0")]);
-        assert_eq!(
-            diagnose(&manager, |_| Some(false)),
-            Diagnosis::StaleWayland {
-                display: "wayland-1".into()
-            }
+            changed_display_variables(&manager, &desired),
+            ["WAYLAND_DISPLAY", "DISPLAY", "XDG_SESSION_TYPE",]
         );
     }
 
     #[test]
-    fn live_or_absent_wayland_display_is_healthy() {
-        let manager = env(&[("WAYLAND_DISPLAY", "wayland-1")]);
-        assert_eq!(diagnose(&manager, |_| Some(true)), Diagnosis::Healthy);
-        // Unresolvable (e.g. no XDG_RUNTIME_DIR) is not proof of staleness.
-        assert_eq!(diagnose(&manager, |_| None), Diagnosis::Healthy);
-        assert_eq!(
-            diagnose(&env(&[("DISPLAY", ":0")]), |_| Some(false)),
-            Diagnosis::Healthy
-        );
+    fn headless_check_only_repairs_proven_stale_wayland_settings() {
+        let manager = [
+            ("DISPLAY", ":0".into()),
+            ("WAYLAND_DISPLAY", "wayland-1".into()),
+            ("WAYLAND_SOCKET", "7".into()),
+            ("XDG_SESSION_TYPE", "wayland".into()),
+        ]
+        .into();
+        for reachable in [Some(true), None] {
+            assert_eq!(desired_environment(&manager, None, |_| reachable), manager);
+        }
+        let desired = desired_environment(&manager, None, |_| Some(false));
+        assert_eq!(desired["DISPLAY"], ":0");
+        assert_eq!(desired["XDG_SESSION_TYPE"], "x11");
+        assert!(!desired.contains_key("WAYLAND_DISPLAY"));
+        assert!(!desired.contains_key("WAYLAND_SOCKET"));
     }
 }

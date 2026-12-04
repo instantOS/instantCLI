@@ -33,7 +33,13 @@ pub enum ClipCommands {
     /// Render an entry for the interactive preview pane
     #[command(hide = true)]
     Preview { id: String },
-    /// Capture X11 clipboard changes into cliphist (run by ins-clip-x11.service)
+    /// Capture clipboard changes (run by ins-clip.service)
+    #[command(hide = true)]
+    Watch,
+    /// Store one clipboard change (run by wl-paste --watch)
+    #[command(hide = true)]
+    Store,
+    /// Capture X11 clipboard changes (run by units from older versions)
     #[command(hide = true)]
     WatchX11,
 }
@@ -59,6 +65,8 @@ pub fn handle_clip_command(command: &Option<ClipCommands>, gui: bool, debug: boo
         Some(ClipCommands::Status) => show_status(),
         Some(ClipCommands::Settings) => settings(),
         Some(ClipCommands::Preview { id }) => preview(id),
+        Some(ClipCommands::Watch) => super::watch::run(),
+        Some(ClipCommands::Store) => super::watch::store(),
         Some(ClipCommands::WatchX11) => super::x11_watch::run(),
     }
 }
@@ -199,6 +207,7 @@ fn show_status() -> Result<()> {
         "installed": status.installed,
         "enabled": status.enabled,
         "active": status.active,
+        "legacy_active": status.legacy_active,
         "entries": entries,
         "conflicts": status.conflicts,
     });
@@ -219,6 +228,15 @@ fn show_status() -> Result<()> {
             if status.installed { "yes" } else { "no" }
         );
         println!("History entries: {entries}");
+        if status.legacy_active && !status.active {
+            println!(
+                "An older capture service is still running; run `ins clip enable` to migrate it."
+            );
+        } else if status.enabled && !status.active {
+            println!("Capture is enabled but not running in this session.");
+            println!("Run `ins clip enable` to start it; if it keeps failing, run");
+            println!("`ins doctor run session-environment`.");
+        }
         warn_about_conflicts(&status.conflicts);
     }
     Ok(())

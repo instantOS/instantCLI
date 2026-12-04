@@ -3,6 +3,8 @@ use clap::Subcommand;
 
 pub mod browser;
 mod clipboard;
+mod clipboard_x11;
+mod config;
 mod content;
 mod dependencies;
 pub mod menu;
@@ -76,6 +78,15 @@ pub enum PassCommands {
         name: Option<String>,
         /// Output path (optional, prompts if omitted)
         path: Option<String>,
+    },
+    /// Serve one sensitive clipboard selection
+    #[command(hide = true)]
+    OwnClipboard {
+        /// Seconds to serve the selection, or zero to serve until replaced
+        #[arg(long)]
+        after: u64,
+        #[arg(long)]
+        wayland: bool,
     },
 }
 use dependencies::{ensure_core_dependencies, ensure_otp_dependency};
@@ -161,6 +172,10 @@ pub fn handle_pass_command(
         Some(PassCommands::Export { name, path }) => {
             ensure_core_dependencies()?;
             export_entry_flow(name, path)?;
+            Ok(0)
+        }
+        Some(PassCommands::OwnClipboard { after, wayland }) => {
+            clipboard::run_clipboard_owner(after, wayland)?;
             Ok(0)
         }
         None if instantmenu => {

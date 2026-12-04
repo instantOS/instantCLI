@@ -1,7 +1,7 @@
 use anyhow::{Result, anyhow};
 
 use super::types::PASS_OTP_DEP;
-use crate::assist::deps::{GPG, LIBNOTIFY, PASS, WL_CLIPBOARD, XCLIP};
+use crate::assist::deps::{GPG, LIBNOTIFY, PASS, WL_CLIPBOARD};
 use crate::assist::utils::show_notification;
 use crate::common::display_server::DisplayServer;
 use crate::common::package::{Dependency, InstallResult, ensure_all};
@@ -12,10 +12,8 @@ pub(super) fn ensure_core_dependencies() -> Result<()> {
 
 pub(super) fn ensure_clipboard_dependencies() -> Result<()> {
     let mut deps: Vec<&'static Dependency> = vec![&PASS, &GPG];
-    match DisplayServer::detect() {
-        DisplayServer::Wayland => deps.push(&WL_CLIPBOARD),
-        DisplayServer::X11 => deps.push(&XCLIP),
-        DisplayServer::Unknown => {}
+    if DisplayServer::detect_reachable().is_wayland() {
+        deps.push(&WL_CLIPBOARD);
     }
 
     ensure_dependencies(&deps, "clipboard integration for pass")

@@ -35,7 +35,7 @@ impl Setting for ClipboardManager {
 
         let enabled = ClipBackend::detect()
             .map(capture_status)
-            .is_ok_and(|status| status.enabled || status.active);
+            .is_ok_and(|status| status.enabled || status.active || status.legacy_active);
         SettingState::Toggle { enabled }
     }
 
@@ -43,7 +43,7 @@ impl Setting for ClipboardManager {
         let backend = ClipBackend::detect()?;
         let status = capture_status(backend);
 
-        if status.enabled || status.active {
+        if status.enabled || status.active || status.legacy_active {
             disable_capture()?;
             ctx.notify("Clipboard manager", "Clipboard history disabled");
         } else if enable_capture(backend)? {

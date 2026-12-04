@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- clear copied pass secrets from the clipboard after a configurable timeout
+- mark copied pass secrets as sensitive on X11 and Wayland (Wayland secret copying requires wl-clipboard 2.3+)
+- start clipboard capture reliably after login and across X11/Wayland switches
+- migrate clipboard capture to a single service
+
 ## [0.18.0](https://github.com/instantOS/instantCLI/compare/v0.17.0...v0.18.0) - 2026-11-28
 
 ### Added
