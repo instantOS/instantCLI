@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
 use instantos_terminal::Launcher;
@@ -348,6 +348,17 @@ fn handle_checkpoint_action(game_name: &str) -> Result<()> {
 }
 
 fn handle_open_save_directory_action(game_name: &str, state: &GameState) -> Result<()> {
+    if let Err(error) = run_open_save_directory_action(game_name, state) {
+        FzfWrapper::message(&format!(
+            "{} Could not open the save directory.\n\n{error:#}",
+            char::from(NerdFont::CrossCircle)
+        ))?;
+    }
+
+    Ok(())
+}
+
+fn run_open_save_directory_action(game_name: &str, state: &GameState) -> Result<()> {
     let owner = state
         .game_config
         .resolve_owner(&state.installations, &state.game_config.owner_id(game_name))?;
@@ -364,6 +375,7 @@ fn handle_open_save_directory_action(game_name: &str, state: &GameState) -> Resu
             preview: PreviewBuilder::new()
                 .header(NerdFont::FolderOpen, "Open in yazi")
                 .text("Open the save directory in the yazi file manager.")
+                .subtext("Runs in the current terminal when possible, otherwise in a new terminal window.")
                 .blank()
                 .field("Directory", &target_display)
                 .build(),
@@ -421,11 +433,34 @@ fn handle_open_save_directory_action(game_name: &str, state: &GameState) -> Resu
         crate::menu_utils::DialogOutcome::Cancelled => SaveDirectoryOpenMethod::Back,
     };
 
+    open_save_directory(method, &target_dir)
+}
+
+fn open_save_directory(method: SaveDirectoryOpenMethod, path: &Path) -> Result<()> {
+    if method == SaveDirectoryOpenMethod::Back {
+        return Ok(());
+    }
+    validate_save_directory(path)?;
     match method {
-        SaveDirectoryOpenMethod::Yazi => open_directory_in_yazi(&target_dir),
-        SaveDirectoryOpenMethod::Terminal => open_directory_in_terminal(&target_dir),
-        SaveDirectoryOpenMethod::XdgOpen => open_directory_with_xdg_open(&target_dir),
-        SaveDirectoryOpenMethod::Back => Ok(()),
+        SaveDirectoryOpenMethod::Yazi => open_directory_in_yazi(path),
+        SaveDirectoryOpenMethod::Terminal => open_directory_in_terminal(path),
+        SaveDirectoryOpenMethod::XdgOpen => open_directory_with_xdg_open(path),
+        SaveDirectoryOpenMethod::Back => unreachable!(),
+    }
+}
+
+fn validate_save_directory(path: &Path) -> Result<()> {
+    crate::game::removable_storage::ensure_available(path)?;
+    match std::fs::metadata(path) {
+        Ok(metadata) if metadata.is_dir() => Ok(()),
+        Ok(_) => anyhow::bail!("Save path is not a directory: {}", path.display()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => anyhow::bail!(
+            "Save directory does not exist: {}\n\nIf it is on a removable drive, mount the drive and try again.",
+            path.display()
+        ),
+        Err(error) => {
+            Err(error).with_context(|| format!("Cannot access save directory {}", path.display()))
+        }
     }
 }
 
@@ -440,13 +475,96 @@ fn save_directory_target(saves: &crate::game::config::OwnedSaves) -> PathBuf {
     }
 }
 
+fn resolve_yazi_path() -> Result<PathBuf> {
+    which::which("yazi").context(
+        "`yazi` command was not found in PATH. Install it or ensure it is on PATH to open the save directory in yazi.",
+    )
+}
+
+/// Prefer the terminal hosting the menu. Spawning a new terminal window is
+/// surprising over SSH and silently fails when no graphical display exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum YaziLaunchMode {
+    CurrentTerminal,
+    ExternalTerminal,
+    Unavailable,
+}
+
+fn yazi_launch_mode(has_terminal: bool, has_display: bool) -> YaziLaunchMode {
+    if has_terminal {
+        YaziLaunchMode::CurrentTerminal
+    } else if has_display {
+        YaziLaunchMode::ExternalTerminal
+    } else {
+        YaziLaunchMode::Unavailable
+    }
+}
+
+fn has_interactive_terminal() -> bool {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty")
+        .is_ok()
+}
+
+fn has_graphical_display() -> bool {
+    ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+        .iter()
+        .any(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()))
+}
+
 fn open_directory_in_yazi(path: &Path) -> Result<()> {
-    Launcher::new("yazi")
-        .arg(path.as_os_str())
-        .title("Save Directory")
-        .spawn_detached()
-        .map(|_| ())
-        .map_err(Into::into)
+    let yazi_path = resolve_yazi_path()?;
+    match yazi_launch_mode(has_interactive_terminal(), has_graphical_display()) {
+        YaziLaunchMode::CurrentTerminal => run_yazi_in_current_terminal(&yazi_path, path),
+        YaziLaunchMode::ExternalTerminal => Launcher::new(yazi_path)
+            .arg(path.as_os_str())
+            .title("Save Directory")
+            .spawn_detached()
+            .map(|_| ())
+            .with_context(|| {
+                format!(
+                    "Failed to launch a terminal running yazi for {}",
+                    path.display()
+                )
+            }),
+        YaziLaunchMode::Unavailable => anyhow::bail!(
+            "No interactive terminal or graphical display is available to open yazi.\n\nRun `yazi {}` from a terminal instead.",
+            path.display()
+        ),
+    }
+}
+
+fn run_yazi_in_current_terminal(yazi_path: &Path, path: &Path) -> Result<()> {
+    let tty = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty")
+        .context("No interactive terminal is available to run yazi")?;
+    let stdin = tty
+        .try_clone()
+        .context("Failed to duplicate terminal input for yazi")?;
+    let stdout = tty
+        .try_clone()
+        .context("Failed to duplicate terminal output for yazi")?;
+    let stderr = tty
+        .try_clone()
+        .context("Failed to duplicate terminal error output for yazi")?;
+
+    let status = Command::new(yazi_path)
+        .arg(path)
+        .stdin(Stdio::from(stdin))
+        .stdout(Stdio::from(stdout))
+        .stderr(Stdio::from(stderr))
+        .status()
+        .with_context(|| format!("Failed to run yazi for {}", path.display()))?;
+    anyhow::ensure!(
+        status.success(),
+        "yazi exited with status {status} for {}",
+        path.display()
+    );
+    Ok(())
 }
 
 fn open_directory_in_terminal(path: &Path) -> Result<()> {
@@ -455,14 +573,19 @@ fn open_directory_in_terminal(path: &Path) -> Result<()> {
         .title("Save Directory")
         .spawn_detached()
         .map(|_| ())
-        .map_err(Into::into)
+        .with_context(|| format!("Failed to open a terminal in {}", path.display()))
 }
 
 fn open_directory_with_xdg_open(path: &Path) -> Result<()> {
-    Command::new("xdg-open")
-        .arg(path)
-        .spawn()
-        .context("Failed to open save directory with xdg-open")?;
+    let xdg_open = which::which("xdg-open").context(
+        "`xdg-open` command was not found in PATH. Install xdg-utils or ensure it is on PATH to open the save directory with the desktop default application.",
+    )?;
+    Command::new(xdg_open).arg(path).spawn().with_context(|| {
+        format!(
+            "Failed to open save directory with xdg-open: {}",
+            path.display()
+        )
+    })?;
     Ok(())
 }
 
@@ -470,7 +593,28 @@ fn open_directory_with_xdg_open(path: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use crate::common::TildePath;
-    use crate::game::config::GameInstallation;
+    use crate::game::config::{Game, GameInstallation, InstallationsConfig, InstantGameConfig};
+
+    fn game_state_with_path(name: &str, path: PathBuf, kind: PathContentKind) -> GameState {
+        let mut game_config = InstantGameConfig::default();
+        game_config.games.push(Game::new(name));
+        let installations = InstallationsConfig {
+            installations: vec![GameInstallation::with_kind(
+                name,
+                TildePath::new(path),
+                kind,
+            )],
+            ..Default::default()
+        };
+        GameState {
+            game_config,
+            installations,
+            needs_setup: false,
+            launch_command: None,
+            description: None,
+            save_path: Some("configured save path".to_string()),
+        }
+    }
 
     #[test]
     fn save_directory_target_uses_parent_for_file_paths() {
@@ -498,5 +642,91 @@ mod tests {
             save_directory_target(installation.owned().unwrap()),
             PathBuf::from("/tmp/game/saves")
         );
+    }
+
+    #[test]
+    fn save_directory_validation_rejects_missing_and_non_directory_paths() {
+        let temp = tempfile::tempdir().unwrap();
+
+        let error = validate_save_directory(&temp.path().join("missing")).unwrap_err();
+        assert!(format!("{error:#}").contains("does not exist"), "{error:#}");
+
+        let file = temp.path().join("save.dat");
+        std::fs::write(&file, "save").unwrap();
+        let error = validate_save_directory(&file).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("not a directory"),
+            "{error:#}"
+        );
+
+        validate_save_directory(temp.path()).unwrap();
+    }
+
+    #[test]
+    fn yazi_prefers_the_current_terminal_and_requires_a_display_for_a_new_one() {
+        assert_eq!(
+            yazi_launch_mode(true, false),
+            YaziLaunchMode::CurrentTerminal
+        );
+        assert_eq!(
+            yazi_launch_mode(true, true),
+            YaziLaunchMode::CurrentTerminal
+        );
+        assert_eq!(
+            yazi_launch_mode(false, true),
+            YaziLaunchMode::ExternalTerminal
+        );
+        assert_eq!(yazi_launch_mode(false, false), YaziLaunchMode::Unavailable);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn missing_yazi_is_reported() {
+        let temp = tempfile::tempdir().unwrap();
+        let _path = crate::dot::test_util::EnvGuard::set("PATH", temp.path());
+
+        let error = resolve_yazi_path().unwrap_err();
+        assert!(
+            format!("{error:#}").contains("`yazi` command was not found"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn open_save_directory_errors_are_shown_in_the_menu() {
+        let temp = tempfile::tempdir().unwrap();
+        let game_name = "Test Game";
+        let state = game_state_with_path(
+            game_name,
+            temp.path().join("missing-saves"),
+            PathContentKind::Directory,
+        );
+        let _mock = crate::menu_utils::MockQueue::new()
+            .select_index(0)
+            .message_ack()
+            .guard();
+
+        handle_open_save_directory_action(game_name, &state).unwrap();
+        assert_eq!(crate::menu_utils::scripted_responses_remaining(), 0);
+    }
+
+    #[test]
+    fn save_path_resolution_errors_are_shown_in_the_menu() {
+        let temp = tempfile::tempdir().unwrap();
+        let link = temp.path().join("save-link");
+        std::os::unix::fs::symlink(temp.path().join("missing"), &link).unwrap();
+        let state = game_state_with_path("Test Game", link, PathContentKind::Directory);
+        let _mock = crate::menu_utils::MockQueue::new().message_ack().guard();
+
+        handle_open_save_directory_action("Test Game", &state).unwrap();
+        assert_eq!(crate::menu_utils::scripted_responses_remaining(), 0);
+    }
+
+    #[test]
+    fn back_does_not_require_an_existing_save_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let missing = temp.path().join("missing");
+
+        open_save_directory(SaveDirectoryOpenMethod::Back, &missing).unwrap();
     }
 }
