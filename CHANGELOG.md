@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0](https://github.com/instantOS/instantCLI/compare/v0.18.0...v0.19.0) - 2026-12-04
+
+### Added
+
+- allow non-interactive --repo/--subdir for add
+- add per-game Sync Now action with live preview
+- improve Windows executable selection menu
+
+### Changed
+
+- cache and streamline Ludusavi manifest scans
+- parallelize launcher save discovery
+
+### Fixed
+
+- prevent restores to unmounted save drives
+- protect sensitive selections and migrate capture safely
+- run previews and bindings with Bash
+- make open save directory fail loudly and use the current terminal
+
+### Other
+
+- select menu rows by label
+- Show directory status through unit-aware summary
+- better password add UX
+
 ### Changed
 
 - clear copied pass secrets from the clipboard after a configurable timeout
