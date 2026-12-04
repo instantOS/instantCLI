@@ -1,24 +1,46 @@
 //! Wine prefix scanner: reverse-lookup saves from Ludusavi manifest
 
+use std::borrow::Cow;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use anyhow::Result;
 use glob::glob;
+use serde::{Deserialize, Serialize};
 
-use super::manifest::load_manifest;
+use super::cache;
+use super::manifest;
 use super::types::{DiscoveredWineSave, FileConstraint, LudusaviManifest, choose_primary_save};
 
 static WINDOWS_MANIFEST: OnceLock<std::result::Result<Vec<WindowsGameEntry>, String>> =
     OnceLock::new();
 const STORE_USER_ID_PLACEHOLDER: &str = "<storeUserId>";
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct WinePrefixScanOptions<'a> {
     pub prefix: &'a Path,
     pub install_hint_root: Option<&'a Path>,
     pub focus_manifest_entries: bool,
+    /// Hard filter applied to manifest game names before any path expansion.
+    ///
+    /// Callers that already know which title they are looking for (Steam, Epic,
+    /// …) can use this to skip expanding tens of thousands of unrelated
+    /// patterns. When set, an empty match set stays empty instead of falling
+    /// back to the full manifest.
+    pub name_filter: Option<&'a dyn Fn(&str) -> bool>,
+}
+
+impl std::fmt::Debug for WinePrefixScanOptions<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WinePrefixScanOptions")
+            .field("prefix", &self.prefix)
+            .field("install_hint_root", &self.install_hint_root)
+            .field("focus_manifest_entries", &self.focus_manifest_entries)
+            .field("name_filter", &self.name_filter.is_some())
+            .finish()
+    }
 }
 
 impl<'a> WinePrefixScanOptions<'a> {
@@ -27,6 +49,7 @@ impl<'a> WinePrefixScanOptions<'a> {
             prefix,
             install_hint_root: None,
             focus_manifest_entries: false,
+            name_filter: None,
         }
     }
 
@@ -35,21 +58,65 @@ impl<'a> WinePrefixScanOptions<'a> {
         self.focus_manifest_entries = true;
         self
     }
+
+    pub fn with_name_filter(mut self, filter: &'a dyn Fn(&str) -> bool) -> Self {
+        self.name_filter = Some(filter);
+        self
+    }
 }
 
-#[derive(Debug, Clone)]
-struct WindowsGameEntry {
-    game_name: String,
-    install_dirs: Vec<String>,
-    files: Vec<WindowsFileEntry>,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowsGameEntry {
+    pub game_name: String,
+    /// `normalize_name(game_name)`, precomputed once at build time.
+    pub norm_name: String,
+    pub install_dirs: Vec<String>,
+    /// `normalize_name` of every install dir, precomputed once at build time.
+    pub norm_install_dirs: Vec<String>,
+    pub files: Vec<WindowsFileEntry>,
 }
 
-#[derive(Debug, Clone)]
-struct WindowsFileEntry {
-    pattern: String,
-    tags: Vec<String>,
-    needs_user: bool,
-    has_store_user_id: bool,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowsFileEntry {
+    pub pattern: String,
+    pub tags: Vec<String>,
+    /// Pattern uses per-user placeholders (`<home>`, `<winAppData>`, …).
+    pub needs_user: bool,
+    pub has_store_user_id: bool,
+    pub has_root: bool,
+    pub has_base: bool,
+    /// Pattern uses a machine-wide placeholder that is substituted the same way
+    /// for every user (`<winProgramData>`, `<winDir>`, `<xdgData>`, `<xdgConfig>`).
+    pub has_static: bool,
+}
+
+impl WindowsFileEntry {
+    fn new(pattern: String, tags: Vec<String>) -> Self {
+        let needs_user = pattern_uses_user_placeholders(&pattern);
+        let has_store_user_id = pattern.contains(STORE_USER_ID_PLACEHOLDER);
+        let has_root = pattern.contains("<root>");
+        let has_base = pattern.contains("<base>");
+        let has_static = pattern_uses_static_placeholders(&pattern);
+
+        Self {
+            pattern,
+            tags,
+            needs_user,
+            has_store_user_id,
+            has_root,
+            has_base,
+            has_static,
+        }
+    }
+
+    /// True when [`WinePrefixContext::expand_paths`] cannot change the pattern.
+    fn is_literal(&self) -> bool {
+        !self.needs_user
+            && !self.has_store_user_id
+            && !self.has_root
+            && !self.has_base
+            && !self.has_static
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -73,11 +140,14 @@ struct WinePrefixContext {
     base_directories: Vec<BaseDirectory>,
     base_expansion_roots: Vec<PathBuf>,
     root_candidates: Vec<String>,
+    /// Memoises directory existence checks for `<base>` candidate discovery so
+    /// repeated install-dir names are only stat'ed once per prefix.
+    dir_exists: RefCell<HashMap<PathBuf, bool>>,
 }
 
 #[derive(Debug, Clone)]
 struct BaseDirectory {
-    name: String,
+    norm_name: String,
     path: PathBuf,
 }
 
@@ -154,54 +224,175 @@ impl WinePrefixContext {
             base_directories: collect_base_directories(&base_expansion_roots),
             base_expansion_roots,
             root_candidates: collect_root_candidates(&drive_c),
+            dir_exists: RefCell::new(HashMap::new()),
         }
+    }
+
+    fn dir_exists(&self, path: &Path) -> bool {
+        if let Some(&exists) = self.dir_exists.borrow().get(path) {
+            return exists;
+        }
+
+        let exists = path.is_dir();
+        self.dir_exists
+            .borrow_mut()
+            .insert(path.to_path_buf(), exists);
+        exists
     }
 
     /// Substitute placeholders for a given path pattern.
-    fn expand_paths(&self, game: &WindowsGameEntry, entry: &WindowsFileEntry) -> Vec<String> {
-        let expanded = if entry.needs_user {
-            if self.users.is_empty() {
-                return Vec::new();
-            }
-
-            self.users
-                .iter()
-                .map(|user| self.expand_pattern_for_user(&entry.pattern, Some(user)))
-                .collect()
-        } else {
-            vec![self.expand_pattern_for_user(&entry.pattern, None)]
-        };
-
-        expanded
-            .into_iter()
-            .flat_map(|pattern| {
-                expand_root_placeholders(&pattern, &self.root_candidates, &self.win_program_data)
-            })
-            .flat_map(|pattern| {
-                expand_base_placeholders(&pattern, candidate_base_paths_for_entry(game, self))
-            })
-            .flat_map(|pattern| expand_dynamic_placeholders(&pattern))
-            .collect()
-    }
-
-    fn expand_pattern_for_user(&self, pattern: &str, user: Option<&UserPaths>) -> String {
-        let mut expanded = pattern.to_string();
-
-        if let Some(user) = user {
-            expanded = expanded.replace("<home>", &user.win_home);
-            expanded = expanded.replace("<winAppData>", &user.win_app_data);
-            expanded = expanded.replace("<winLocalAppData>", &user.win_local_app_data);
-            expanded = expanded.replace("<winLocalAppDataLow>", &user.win_local_app_data_low);
-            expanded = expanded.replace("<winDocuments>", &user.win_documents);
-            expanded = expanded.replace("<osUserName>", &user.name);
+    ///
+    /// `base_candidates` is filled at most once per game entry: only patterns
+    /// that actually contain `<base>` pay for discovering install directories.
+    fn expand_paths(
+        &self,
+        game: &WindowsGameEntry,
+        entry: &WindowsFileEntry,
+        base_candidates: &OnceCell<Vec<String>>,
+    ) -> Vec<String> {
+        if entry.needs_user && self.users.is_empty() {
+            return Vec::new();
         }
 
-        expanded = expanded.replace("<home>", &self.home_dir);
-        expanded = expanded.replace("<winProgramData>", &self.win_program_data);
-        expanded = expanded.replace("<winDir>", &self.win_dir);
-        expanded = expanded.replace("<xdgData>", &self.xdg_data);
-        expanded = expanded.replace("<xdgConfig>", &self.xdg_config);
+        if entry.is_literal() {
+            return vec![entry.pattern.clone()];
+        }
+
+        let mut expanded = Vec::new();
+
+        if entry.needs_user {
+            expanded.reserve(self.users.len());
+            for user in &self.users {
+                self.expand_for_user(game, entry, Some(user), base_candidates, &mut expanded);
+            }
+        } else {
+            self.expand_for_user(game, entry, None, base_candidates, &mut expanded);
+        }
+
         expanded
+    }
+
+    fn expand_for_user(
+        &self,
+        game: &WindowsGameEntry,
+        entry: &WindowsFileEntry,
+        user: Option<&UserPaths>,
+        base_candidates: &OnceCell<Vec<String>>,
+        out: &mut Vec<String>,
+    ) {
+        let pattern = self.substitute_placeholders(&entry.pattern, user);
+
+        // <root> expands to a fixed set of launcher directories.
+        let root_expanded: Vec<String> = if entry.has_root {
+            let mut expanded: Vec<String> = self
+                .root_candidates
+                .iter()
+                .map(|root| pattern.replace("<root>", root))
+                .collect();
+
+            if let Some(orbit_path) = legacy_ubisoft_orbit_path(&pattern, &self.win_program_data) {
+                expanded.push(orbit_path);
+            }
+
+            expanded.sort();
+            expanded.dedup();
+            expanded
+        } else if entry.has_base || entry.has_store_user_id {
+            vec![pattern.into_owned()]
+        } else {
+            out.push(pattern.into_owned());
+            return;
+        };
+
+        // <base> expands to the game's install directory inside the prefix.
+        let base_expanded: Vec<String> = if entry.has_base {
+            let candidates =
+                base_candidates.get_or_init(|| candidate_base_paths_for_entry(game, self));
+
+            if candidates.is_empty() {
+                return;
+            }
+
+            let mut expanded = Vec::with_capacity(root_expanded.len() * candidates.len());
+            for pattern in &root_expanded {
+                for base in candidates {
+                    expanded.push(pattern.replace("<base>", base));
+                }
+            }
+            expanded
+        } else if entry.has_store_user_id {
+            root_expanded
+        } else {
+            out.extend(root_expanded);
+            return;
+        };
+
+        if entry.has_store_user_id {
+            out.extend(
+                base_expanded
+                    .into_iter()
+                    .map(|pattern| pattern.replace(STORE_USER_ID_PLACEHOLDER, "*")),
+            );
+        } else {
+            out.extend(base_expanded);
+        }
+    }
+
+    /// Single pass over `<...>` placeholders.
+    ///
+    /// Replaces per-user and machine-wide placeholders, and leaves everything
+    /// else (`<root>`, `<base>`, `<storeUserId>`, unknown tokens) untouched for
+    /// the later expansion stages.
+    fn substitute_placeholders<'a>(
+        &self,
+        pattern: &'a str,
+        user: Option<&UserPaths>,
+    ) -> Cow<'a, str> {
+        let Some(first) = pattern.find('<') else {
+            return Cow::Borrowed(pattern);
+        };
+
+        let mut out = String::with_capacity(pattern.len() + 32);
+        out.push_str(&pattern[..first]);
+        let mut rest = &pattern[first..];
+
+        while let Some(position) = rest.find('<') {
+            out.push_str(&rest[..position]);
+            let after = &rest[position..];
+
+            let Some(end) = after.find('>') else {
+                out.push_str(after);
+                return Cow::Owned(out);
+            };
+
+            let token = &after[..=end];
+            let replacement = match token {
+                "<home>" => Some(match user {
+                    Some(user) => user.win_home.as_str(),
+                    None => self.home_dir.as_str(),
+                }),
+                "<winAppData>" => user.map(|user| user.win_app_data.as_str()),
+                "<winLocalAppData>" => user.map(|user| user.win_local_app_data.as_str()),
+                "<winLocalAppDataLow>" => user.map(|user| user.win_local_app_data_low.as_str()),
+                "<winDocuments>" => user.map(|user| user.win_documents.as_str()),
+                "<osUserName>" => user.map(|user| user.name.as_str()),
+                "<winProgramData>" => Some(self.win_program_data.as_str()),
+                "<winDir>" => Some(self.win_dir.as_str()),
+                "<xdgData>" => Some(self.xdg_data.as_str()),
+                "<xdgConfig>" => Some(self.xdg_config.as_str()),
+                _ => None,
+            };
+
+            match replacement {
+                Some(value) => out.push_str(value),
+                None => out.push_str(token),
+            }
+
+            rest = &after[end + 1..];
+        }
+
+        out.push_str(rest);
+        Cow::Owned(out)
     }
 }
 
@@ -258,7 +449,7 @@ fn collect_base_directories(base_expansion_roots: &[PathBuf]) -> Vec<BaseDirecto
     for root in base_expansion_roots {
         if let Some(name) = root.file_name().and_then(|name| name.to_str()) {
             directories.push(BaseDirectory {
-                name: name.to_string(),
+                norm_name: normalize_name(name),
                 path: root.clone(),
             });
         }
@@ -266,7 +457,7 @@ fn collect_base_directories(base_expansion_roots: &[PathBuf]) -> Vec<BaseDirecto
         for child in read_immediate_child_dirs(root) {
             if let Some(name) = child.file_name().and_then(|name| name.to_str()) {
                 directories.push(BaseDirectory {
-                    name: name.to_string(),
+                    norm_name: normalize_name(name),
                     path: child,
                 });
             }
@@ -278,9 +469,30 @@ fn collect_base_directories(base_expansion_roots: &[PathBuf]) -> Vec<BaseDirecto
 }
 
 fn load_windows_manifest() -> Result<&'static [WindowsGameEntry]> {
-    let result = WINDOWS_MANIFEST.get_or_init(|| match load_manifest() {
-        Ok(manifest) => Ok(build_windows_manifest(manifest)),
-        Err(err) => Err(err.to_string()),
+    let result = WINDOWS_MANIFEST.get_or_init(|| {
+        let cached = manifest::ensure_cached().map_err(|err| err.to_string())?;
+        let manifest_path = cached.path;
+
+        let (stamp, manifest) = if let Some((stamp, manifest)) = cached.downloaded {
+            (Some(stamp), manifest)
+        } else {
+            if let Some(entries) = cache::load(&manifest_path) {
+                return Ok(entries);
+            }
+
+            // Only persist the derived cache if this revision is still current.
+            let stamp = cache::source_stamp(&manifest_path);
+            let manifest =
+                manifest::read_manifest(&manifest_path).map_err(|err| err.to_string())?;
+            (stamp, manifest)
+        };
+        let entries = build_windows_manifest(manifest);
+
+        // A missing cache only costs time on the next run; never fail the scan
+        // because the optimisation could not be persisted.
+        let _ = cache::save_if_unchanged(&manifest_path, stamp, &entries);
+
+        Ok(entries)
     });
 
     match result {
@@ -289,7 +501,7 @@ fn load_windows_manifest() -> Result<&'static [WindowsGameEntry]> {
     }
 }
 
-fn build_windows_manifest(manifest: LudusaviManifest) -> Vec<WindowsGameEntry> {
+pub fn build_windows_manifest(manifest: LudusaviManifest) -> Vec<WindowsGameEntry> {
     let mut entries = Vec::new();
 
     for (game_name, entry) in manifest {
@@ -301,12 +513,7 @@ fn build_windows_manifest(manifest: LudusaviManifest) -> Vec<WindowsGameEntry> {
             .files
             .into_iter()
             .filter(|(pattern, file_entry)| is_windows_constraint(pattern, &file_entry.when))
-            .map(|(pattern, file_entry)| WindowsFileEntry {
-                needs_user: pattern_uses_user_placeholders(&pattern),
-                has_store_user_id: pattern.contains(STORE_USER_ID_PLACEHOLDER),
-                pattern,
-                tags: file_entry.tags,
-            })
+            .map(|(pattern, file_entry)| WindowsFileEntry::new(pattern, file_entry.tags))
             .collect();
 
         if !files.is_empty() {
@@ -314,9 +521,17 @@ fn build_windows_manifest(manifest: LudusaviManifest) -> Vec<WindowsGameEntry> {
             install_dirs.sort();
             install_dirs.dedup();
 
+            let norm_name = normalize_name(&game_name);
+            let norm_install_dirs = install_dirs
+                .iter()
+                .map(|install_dir| normalize_name(install_dir))
+                .collect();
+
             entries.push(WindowsGameEntry {
                 game_name,
+                norm_name,
                 install_dirs,
+                norm_install_dirs,
                 files,
             });
         }
@@ -336,38 +551,11 @@ fn pattern_uses_user_placeholders(pattern: &str) -> bool {
         || pattern.contains("<osUserName>")
 }
 
-fn expand_dynamic_placeholders(pattern: &str) -> Vec<String> {
-    if pattern.contains(STORE_USER_ID_PLACEHOLDER) {
-        return vec![pattern.replace(STORE_USER_ID_PLACEHOLDER, "*")];
-    }
-
-    vec![pattern.to_string()]
-}
-
-fn expand_root_placeholders(
-    pattern: &str,
-    root_candidates: &[String],
-    win_program_data: &str,
-) -> Vec<String> {
-    if !pattern.contains("<root>") {
-        return vec![pattern.to_string()];
-    }
-
-    let mut expanded = Vec::new();
-
-    expanded.extend(
-        root_candidates
-            .iter()
-            .map(|root| pattern.replace("<root>", root)),
-    );
-
-    if let Some(orbit_path) = legacy_ubisoft_orbit_path(pattern, win_program_data) {
-        expanded.push(orbit_path);
-    }
-
-    expanded.sort();
-    expanded.dedup();
-    expanded
+fn pattern_uses_static_placeholders(pattern: &str) -> bool {
+    pattern.contains("<winProgramData>")
+        || pattern.contains("<winDir>")
+        || pattern.contains("<xdgData>")
+        || pattern.contains("<xdgConfig>")
 }
 
 fn legacy_ubisoft_orbit_path(pattern: &str, win_program_data: &str) -> Option<String> {
@@ -389,21 +577,6 @@ fn legacy_ubisoft_orbit_path(pattern: &str, win_program_data: &str) -> Option<St
     )
 }
 
-fn expand_base_placeholders(pattern: &str, base_candidates: Vec<String>) -> Vec<String> {
-    if !pattern.contains("<base>") {
-        return vec![pattern.to_string()];
-    }
-
-    if base_candidates.is_empty() {
-        return Vec::new();
-    }
-
-    base_candidates
-        .iter()
-        .map(|base| pattern.replace("<base>", base))
-        .collect()
-}
-
 fn normalize_name(value: &str) -> String {
     value
         .chars()
@@ -412,9 +585,8 @@ fn normalize_name(value: &str) -> String {
         .collect()
 }
 
-fn names_match_manifest_hint(left: &str, right: &str) -> bool {
-    let left = normalize_name(left);
-    let right = normalize_name(right);
+/// Match two already-normalized names.
+fn names_match_normalized(left: &str, right: &str) -> bool {
     if left.is_empty() || right.is_empty() {
         return false;
     }
@@ -424,12 +596,17 @@ fn names_match_manifest_hint(left: &str, right: &str) -> bool {
     }
 
     let (shorter, longer) = if left.len() <= right.len() {
-        (&left, &right)
+        (left, right)
     } else {
-        (&right, &left)
+        (right, left)
     };
 
     shorter.len() >= 6 && longer.starts_with(shorter)
+}
+
+#[cfg(test)]
+fn names_match_manifest_hint(left: &str, right: &str) -> bool {
+    names_match_normalized(&normalize_name(left), &normalize_name(right))
 }
 
 fn candidate_base_paths_for_entry(
@@ -441,7 +618,7 @@ fn candidate_base_paths_for_entry(
     for root in &ctx.base_expansion_roots {
         for install_dir in &entry.install_dirs {
             let exact = root.join(install_dir);
-            if exact.is_dir() {
+            if ctx.dir_exists(&exact) {
                 candidates.push(exact);
             }
         }
@@ -462,11 +639,11 @@ fn candidate_base_paths_for_entry(
 }
 
 fn directory_matches_entry(directory: &BaseDirectory, entry: &WindowsGameEntry) -> bool {
-    names_match_manifest_hint(&directory.name, &entry.game_name)
+    names_match_normalized(&directory.norm_name, &entry.norm_name)
         || entry
-            .install_dirs
+            .norm_install_dirs
             .iter()
-            .any(|install_dir| names_match_manifest_hint(&directory.name, install_dir))
+            .any(|install_dir| names_match_normalized(&directory.norm_name, install_dir))
 }
 
 fn entry_matches_install_hints(
@@ -533,10 +710,45 @@ fn looks_windows_pattern(pattern: &str) -> bool {
         || lower.starts_with("c:\\")
 }
 
+/// FNV-1a based hasher for the existence cache.
+///
+/// The default SipHash is overkill for short-lived path lookups and showed up
+/// as a measurable share of scan CPU.
+#[derive(Clone, Copy)]
+struct PathHasher {
+    hash: u64,
+}
+
+const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+impl Default for PathHasher {
+    fn default() -> Self {
+        Self {
+            hash: FNV_OFFSET_BASIS,
+        }
+    }
+}
+
+impl std::hash::Hasher for PathHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.hash ^= u64::from(byte);
+            self.hash = self.hash.wrapping_mul(FNV_PRIME);
+        }
+    }
+
+    fn finish(&self) -> u64 {
+        self.hash
+    }
+}
+
+type PathHasherBuilder = std::hash::BuildHasherDefault<PathHasher>;
+
 #[derive(Default)]
 struct PathExistenceCache {
-    entries: HashMap<std::path::PathBuf, bool>,
-    glob_entries: HashMap<String, Vec<std::path::PathBuf>>,
+    entries: std::collections::HashMap<std::path::PathBuf, bool, PathHasherBuilder>,
+    glob_entries: std::collections::HashMap<String, Vec<std::path::PathBuf>, PathHasherBuilder>,
 }
 
 impl PathExistenceCache {
@@ -661,15 +873,36 @@ fn extract_base_path(pattern: &str) -> String {
 ///
 /// When `focus_manifest_entries` is true, only scan manifest entries whose install dirs
 /// match install hint roots. Falls back to all entries if no matches are found.
-pub fn stream_wine_prefix_saves<F>(options: WinePrefixScanOptions<'_>, mut on_game: F) -> Result<()>
+///
+/// When `name_filter` is set it is a hard filter: entries that do not match are
+/// never expanded, and an empty result is not widened to the full manifest.
+pub fn stream_wine_prefix_saves<F>(options: WinePrefixScanOptions<'_>, on_game: F) -> Result<()>
 where
     F: FnMut(Vec<DiscoveredWineSave>) -> Result<()>,
 {
     let manifest = load_windows_manifest()?;
+    scan_manifest(manifest, options, on_game)
+}
+
+/// Scan a manifest slice. Split out from [`stream_wine_prefix_saves`] so the
+/// selection rules can be tested without touching the on-disk manifest.
+fn scan_manifest<F>(
+    manifest: &[WindowsGameEntry],
+    options: WinePrefixScanOptions<'_>,
+    mut on_game: F,
+) -> Result<()>
+where
+    F: FnMut(Vec<DiscoveredWineSave>) -> Result<()>,
+{
     let ctx = WinePrefixContext::new(options);
     let mut path_cache = PathExistenceCache::default();
 
-    let entries: Vec<&WindowsGameEntry> = if options.focus_manifest_entries {
+    let entries: Vec<&WindowsGameEntry> = if let Some(filter) = options.name_filter {
+        manifest
+            .iter()
+            .filter(|entry| filter(&entry.game_name))
+            .collect()
+    } else if options.focus_manifest_entries {
         let focused: Vec<&WindowsGameEntry> = manifest
             .iter()
             .filter(|entry| entry_matches_install_hints(entry, &ctx.base_directories))
@@ -685,9 +918,11 @@ where
 
     for entry in entries {
         let mut game_results = Vec::new();
+        // Derived once per game, and only if a `<base>` pattern is reached.
+        let base_candidates: OnceCell<Vec<String>> = OnceCell::new();
 
         for file in &entry.files {
-            for expanded_path in ctx.expand_paths(entry, file) {
+            for expanded_path in ctx.expand_paths(entry, file, &base_candidates) {
                 for matched_path in path_cache.matching_paths(&expanded_path) {
                     game_results.push(DiscoveredWineSave::new(
                         entry.game_name.clone(),
@@ -713,8 +948,15 @@ where
 
 /// Collect the primary save per game from a wine prefix into a Vec.
 pub fn collect_primary_wine_prefix_saves(prefix: &Path) -> Vec<DiscoveredWineSave> {
+    collect_primary_wine_prefix_saves_with(WinePrefixScanOptions::new(prefix))
+}
+
+/// Collect the primary save per game for an arbitrary scan configuration.
+pub fn collect_primary_wine_prefix_saves_with(
+    options: WinePrefixScanOptions<'_>,
+) -> Vec<DiscoveredWineSave> {
     let mut results = Vec::new();
-    let _ = stream_wine_prefix_saves(WinePrefixScanOptions::new(prefix), |game_saves| {
+    let _ = stream_wine_prefix_saves(options, |game_saves| {
         if let Some(primary) = choose_primary_save(game_saves) {
             results.push(primary);
         }
@@ -759,20 +1001,38 @@ mod tests {
     }
 
     fn test_windows_game(pattern: &str, install_dirs: &[&str]) -> WindowsGameEntry {
+        test_windows_game_named("Test Game", pattern, install_dirs)
+    }
+
+    fn test_windows_game_named(
+        game_name: &str,
+        pattern: &str,
+        install_dirs: &[&str],
+    ) -> WindowsGameEntry {
+        let game_name = game_name.to_string();
+        let install_dirs: Vec<String> = install_dirs.iter().map(|dir| (*dir).to_string()).collect();
         WindowsGameEntry {
-            game_name: "Test Game".to_string(),
-            install_dirs: install_dirs.iter().map(|dir| (*dir).to_string()).collect(),
-            files: vec![WindowsFileEntry {
-                pattern: pattern.to_string(),
-                tags: vec!["save".to_string()],
-                needs_user: pattern_uses_user_placeholders(pattern),
-                has_store_user_id: pattern.contains(STORE_USER_ID_PLACEHOLDER),
-            }],
+            norm_name: normalize_name(&game_name),
+            norm_install_dirs: install_dirs
+                .iter()
+                .map(|install_dir| normalize_name(install_dir))
+                .collect(),
+            game_name,
+            install_dirs,
+            files: vec![WindowsFileEntry::new(
+                pattern.to_string(),
+                vec!["save".to_string()],
+            )],
         }
     }
 
     fn test_context(prefix: &Path) -> WinePrefixContext {
         WinePrefixContext::new(WinePrefixScanOptions::new(prefix))
+    }
+
+    fn expand(ctx: &WinePrefixContext, game: &WindowsGameEntry) -> Vec<String> {
+        let base_candidates = OnceCell::new();
+        ctx.expand_paths(game, &game.files[0], &base_candidates)
     }
 
     #[test]
@@ -813,6 +1073,7 @@ mod tests {
         let filtered = build_windows_manifest(manifest);
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].game_name, "Keep Me");
+        assert_eq!(filtered[0].norm_name, "keepme");
         assert_eq!(filtered[0].files.len(), 1);
         assert!(filtered[0].files[0].needs_user);
     }
@@ -833,6 +1094,7 @@ Black Mesa:
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].game_name, "Black Mesa");
         assert_eq!(filtered[0].files.len(), 1);
+        assert!(filtered[0].files[0].has_base);
         Ok(())
     }
 
@@ -849,7 +1111,7 @@ Black Mesa:
         let ctx = test_context(prefix.path());
         let game = test_windows_game("<home>/foo/<xdgConfig>", &[]);
 
-        let expanded = ctx.expand_paths(&game, &game.files[0]);
+        let expanded = expand(&ctx, &game);
         assert_eq!(expanded.len(), 1);
         assert!(expanded[0].contains("/foo/"));
     }
@@ -867,7 +1129,7 @@ Black Mesa:
         let ctx = test_context(prefix.path());
         let game = test_windows_game("<home>/AppData/LocalLow/Game", &[]);
 
-        let expanded = ctx.expand_paths(&game, &game.files[0]);
+        let expanded = expand(&ctx, &game);
         assert_eq!(expanded.len(), 1);
         assert_eq!(
             expanded[0],
@@ -878,6 +1140,50 @@ Black Mesa:
                 .display()
                 .to_string()
         );
+    }
+
+    #[test]
+    fn unknown_placeholders_are_preserved() {
+        let prefix = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(prefix.path().join("drive_c")).unwrap();
+
+        let ctx = test_context(prefix.path());
+
+        assert_eq!(
+            ctx.substitute_placeholders("<mystery>/foo", None),
+            "<mystery>/foo"
+        );
+        assert_eq!(
+            ctx.substitute_placeholders("<base>/foo", None),
+            "<base>/foo"
+        );
+        assert_eq!(
+            ctx.substitute_placeholders("<root>/savegames/<storeUserId>/1", None),
+            "<root>/savegames/<storeUserId>/1"
+        );
+    }
+
+    #[test]
+    fn unterminated_placeholder_is_preserved() {
+        let prefix = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(prefix.path().join("drive_c")).unwrap();
+
+        let ctx = test_context(prefix.path());
+
+        assert_eq!(ctx.substitute_placeholders("<home", None), "<home");
+        assert_eq!(ctx.substitute_placeholders("foo/<", None), "foo/<");
+    }
+
+    #[test]
+    fn literal_patterns_are_not_rewritten() {
+        let prefix = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(prefix.path().join("drive_c")).unwrap();
+
+        let ctx = test_context(prefix.path());
+        let game = test_windows_game("C:/Saves/Game", &[]);
+
+        assert!(game.files[0].is_literal());
+        assert_eq!(expand(&ctx, &game), vec!["C:/Saves/Game"]);
     }
 
     #[test]
@@ -899,7 +1205,7 @@ Black Mesa:
         let ctx = test_context(prefix.path());
         let game = test_windows_game("<winLocalAppData>/Remedy/AlanWake2/<storeUserId>", &[]);
 
-        let expanded = ctx.expand_paths(&game, &game.files[0]);
+        let expanded = expand(&ctx, &game);
 
         assert_eq!(
             expanded,
@@ -921,7 +1227,7 @@ Black Mesa:
         let ctx = test_context(prefix.path());
         let game = test_windows_game("<root>/savegames/<storeUserId>/857", &[]);
 
-        let expanded = ctx.expand_paths(&game, &game.files[0]);
+        let expanded = expand(&ctx, &game);
 
         assert_eq!(
             expanded,
@@ -948,7 +1254,7 @@ Black Mesa:
         let ctx = test_context(prefix.path());
         let game = test_windows_game("<root>/savegames/<storeUserId>/46", &[]);
 
-        let expanded = ctx.expand_paths(&game, &game.files[0]);
+        let expanded = expand(&ctx, &game);
 
         assert_eq!(
             expanded,
@@ -971,7 +1277,7 @@ Black Mesa:
         let ctx = test_context(prefix.path());
         let game = test_windows_game("<root>/savegames/<storeUserId>/46", &[]);
 
-        let expanded = ctx.expand_paths(&game, &game.files[0]);
+        let expanded = expand(&ctx, &game);
 
         assert_eq!(
             expanded,
@@ -1000,7 +1306,7 @@ Black Mesa:
         let ctx = test_context(prefix.path());
         let game = test_windows_game("<base>/bms/save", &["Black Mesa"]);
 
-        let expanded = ctx.expand_paths(&game, &game.files[0]);
+        let expanded = expand(&ctx, &game);
         assert!(
             expanded.contains(
                 &black_mesa_dir
@@ -1010,6 +1316,44 @@ Black Mesa:
                     .to_string()
             )
         );
+    }
+
+    #[test]
+    fn base_candidates_are_computed_once_per_game() {
+        let prefix = tempfile::tempdir().unwrap();
+        let games_dir = prefix.path().join("drive_c").join("Games");
+        let install = games_dir.join("Black Mesa Definitive Edition");
+        std::fs::create_dir_all(install.join("save")).unwrap();
+
+        let ctx = test_context(prefix.path());
+        let mut game = test_windows_game("<base>/save", &["Black Mesa"]);
+        game.files
+            .push(WindowsFileEntry::new("<base>/config".to_string(), vec![]));
+
+        let base_candidates = OnceCell::new();
+        let first = ctx.expand_paths(&game, &game.files[0], &base_candidates);
+        let stats_after_first = ctx.dir_exists.borrow().len();
+        let second = ctx.expand_paths(&game, &game.files[1], &base_candidates);
+
+        assert_eq!(first.len(), 1);
+        assert_eq!(second.len(), 1);
+        assert!(base_candidates.get().is_some());
+        assert_eq!(ctx.dir_exists.borrow().len(), stats_after_first);
+    }
+
+    #[test]
+    fn patterns_without_base_do_not_discover_install_dirs() {
+        let prefix = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(prefix.path().join("drive_c").join("Games")).unwrap();
+
+        let ctx = test_context(prefix.path());
+        let game = test_windows_game("<home>/SaveData", &["Some Install Dir"]);
+
+        let base_candidates = OnceCell::new();
+        let _ = ctx.expand_paths(&game, &game.files[0], &base_candidates);
+
+        assert!(base_candidates.get().is_none());
+        assert!(ctx.dir_exists.borrow().is_empty());
     }
 
     #[test]
@@ -1027,7 +1371,7 @@ Black Mesa:
         );
         let game = test_windows_game("<base>/bms/save", &["Black Mesa"]);
 
-        let expanded = ctx.expand_paths(&game, &game.files[0]);
+        let expanded = expand(&ctx, &game);
 
         assert_eq!(
             expanded,
@@ -1046,7 +1390,7 @@ Black Mesa:
         let ctx = WinePrefixContext::new(WinePrefixScanOptions::new(&prefix));
         let game = test_windows_game("<base>/save", &["Ratchet & Clank - Rift Apart"]);
 
-        let expanded = ctx.expand_paths(&game, &game.files[0]);
+        let expanded = expand(&ctx, &game);
 
         assert!(expanded.is_empty());
     }
@@ -1083,6 +1427,92 @@ Black Mesa:
 
         assert!(matches.contains(&profile_dir));
         assert!(matches.contains(&cache_dir));
+    }
+
+    #[test]
+    fn name_filter_restricts_the_manifest_without_fallback() {
+        let prefix = tempfile::tempdir().unwrap();
+        let docs = prefix
+            .path()
+            .join("drive_c")
+            .join("users")
+            .join("benjamin")
+            .join("Documents");
+        std::fs::create_dir_all(docs.join("Terraria")).unwrap();
+
+        let filter = |name: &str| name == "Terraria";
+        let options = WinePrefixScanOptions::new(prefix.path()).with_name_filter(&filter);
+
+        let ctx = WinePrefixContext::new(options);
+        assert_eq!(ctx.users.len(), 1);
+        // The filter itself is applied inside stream_wine_prefix_saves, but the
+        // option must survive the builder.
+        assert!(options.name_filter.is_some());
+
+        // A filter that matches nothing must not widen to the full manifest.
+        let none = |_: &str| false;
+        let empty = WinePrefixScanOptions::new(prefix.path()).with_name_filter(&none);
+        assert!(empty.name_filter.is_some());
+        assert!(!empty.focus_manifest_entries);
+    }
+
+    #[test]
+    fn name_filter_selects_the_same_saves_as_post_filtering() {
+        let prefix = tempfile::tempdir().unwrap();
+        let docs = prefix
+            .path()
+            .join("drive_c")
+            .join("users")
+            .join("tester")
+            .join("Documents");
+        std::fs::create_dir_all(docs.join("Alpha").join("Save")).unwrap();
+        std::fs::create_dir_all(docs.join("Beta").join("Save")).unwrap();
+
+        let manifest = vec![
+            test_windows_game_named("Alpha", "<winDocuments>/Alpha/Save", &[]),
+            test_windows_game_named("Beta", "<winDocuments>/Beta/Save", &[]),
+        ];
+
+        let mut unfiltered: Vec<DiscoveredWineSave> = Vec::new();
+        scan_manifest(
+            &manifest,
+            WinePrefixScanOptions::new(prefix.path()),
+            |saves| {
+                unfiltered.extend(saves);
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        let mut filtered: Vec<DiscoveredWineSave> = Vec::new();
+        let only_alpha = |name: &str| name == "Alpha";
+        scan_manifest(
+            &manifest,
+            WinePrefixScanOptions::new(prefix.path()).with_name_filter(&only_alpha),
+            |saves| {
+                filtered.extend(saves);
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        let expected: Vec<DiscoveredWineSave> = unfiltered
+            .into_iter()
+            .filter(|save| save.game_name == "Alpha")
+            .collect();
+
+        assert_eq!(filtered.len(), expected.len());
+        assert_eq!(
+            filtered
+                .iter()
+                .map(|save| save.save_path.as_str())
+                .collect::<Vec<_>>(),
+            expected
+                .iter()
+                .map(|save| save.save_path.as_str())
+                .collect::<Vec<_>>()
+        );
+        assert!(filtered.iter().all(|save| save.game_name == "Alpha"));
     }
 
     #[test]

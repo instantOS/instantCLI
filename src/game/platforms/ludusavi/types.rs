@@ -1,11 +1,12 @@
 //! Data structures for Ludusavi manifest parsing
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
 use serde::Deserialize;
-use serde_yaml::Value;
+use serde::de::IgnoredAny;
 
 /// Root manifest structure: game_name -> GameEntry
 pub type LudusaviManifest = HashMap<String, GameEntry>;
@@ -17,8 +18,11 @@ pub struct GameEntry {
     pub files: HashMap<String, FileEntry>,
     #[serde(default)]
     pub alias: Option<String>,
+    /// Only the install directory *names* are used. The values are arbitrary
+    /// YAML mappings that the scanner never reads, so skip building a full
+    /// [`serde_yaml::Value`] tree for each of the tens of thousands of entries.
     #[serde(default, rename = "installDir")]
-    pub install_dir: HashMap<String, Value>,
+    pub install_dir: HashMap<String, IgnoredAny>,
 }
 
 /// A file/directory entry with constraints and tags
@@ -111,7 +115,13 @@ impl DiscoveredWineSave {
     }
 }
 
-fn semantic_rank(save: &DiscoveredWineSave) -> (bool, bool, bool, u8, usize, usize) {
+/// Sort key for picking the most useful save path of a game.
+///
+/// Lower is better. The first three fields are behavioural preferences, the
+/// next is store-user-id quality, then depth and finally path length.
+type SaveRank = (bool, bool, bool, u8, usize, usize);
+
+fn semantic_rank(save: &DiscoveredWineSave) -> SaveRank {
     let path = Path::new(&save.save_path);
     let is_dir = path.is_dir();
     let depth = path.components().count();
@@ -126,6 +136,10 @@ fn semantic_rank(save: &DiscoveredWineSave) -> (bool, bool, bool, u8, usize, usi
     )
 }
 
+/// Total size of a file or directory tree, in bytes.
+///
+/// Iterative and cycle-safe: directory symlinks are counted as links, never
+/// descended into, so a self-referential link can not hang the scan.
 fn entry_size(path: &Path) -> u64 {
     let Ok(metadata) = fs::metadata(path) else {
         return 0;
@@ -139,40 +153,82 @@ fn entry_size(path: &Path) -> u64 {
         return 0;
     }
 
-    let Ok(entries) = fs::read_dir(path) else {
-        return 0;
-    };
+    let mut total = 0u64;
+    let mut stack = vec![path.to_path_buf()];
 
-    entries
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry_size(&entry.path()))
-        .sum()
+    while let Some(directory) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
+
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+
+            if file_type.is_dir() {
+                stack.push(entry.path());
+            } else if let Ok(metadata) = entry.metadata() {
+                total = total.saturating_add(metadata.len());
+            }
+        }
+    }
+
+    total
 }
 
-pub fn choose_primary_save(mut saves: Vec<DiscoveredWineSave>) -> Option<DiscoveredWineSave> {
-    saves.retain(DiscoveredWineSave::is_save);
-    if saves.is_empty() {
+/// A save grouped with the rank computed for it.
+///
+/// Directory sizes are only needed to break exact rank ties, so they are
+/// computed on first use and memoised in the `Cell` instead of being resolved
+/// for every save up front.
+struct RankedSave {
+    rank: SaveRank,
+    size: Cell<Option<u64>>,
+    save: DiscoveredWineSave,
+}
+
+impl RankedSave {
+    fn new(save: DiscoveredWineSave) -> Self {
+        let rank = semantic_rank(&save);
+        Self {
+            rank,
+            size: Cell::new(None),
+            save,
+        }
+    }
+
+    fn size(&self) -> u64 {
+        if let Some(size) = self.size.get() {
+            return size;
+        }
+
+        let size = entry_size(Path::new(&self.save.save_path));
+        self.size.set(Some(size));
+        size
+    }
+}
+
+pub fn choose_primary_save(saves: Vec<DiscoveredWineSave>) -> Option<DiscoveredWineSave> {
+    let mut ranked: Vec<RankedSave> = saves
+        .into_iter()
+        .filter(DiscoveredWineSave::is_save)
+        .map(RankedSave::new)
+        .collect();
+
+    if ranked.is_empty() {
         return None;
     }
 
-    let mut size_cache = HashMap::new();
-    saves.sort_by(|left, right| {
-        let left_rank = semantic_rank(left);
-        let right_rank = semantic_rank(right);
-
-        left_rank.cmp(&right_rank).then_with(|| {
-            let left_size = *size_cache
-                .entry(left.save_path.clone())
-                .or_insert_with(|| entry_size(Path::new(&left.save_path)));
-            let right_size = *size_cache
-                .entry(right.save_path.clone())
-                .or_insert_with(|| entry_size(Path::new(&right.save_path)));
-
-            right_size.cmp(&left_size)
-        })
+    // Ranks are precomputed so the comparator never touches the filesystem for
+    // anything but the rare exact tie, which keeps the ordering deterministic.
+    ranked.sort_by(|left, right| {
+        left.rank
+            .cmp(&right.rank)
+            .then_with(|| right.size().cmp(&left.size()))
     });
 
-    saves.into_iter().next()
+    ranked.into_iter().next().map(|ranked| ranked.save)
 }
 
 #[cfg(test)]
@@ -250,5 +306,76 @@ mod tests {
         )]);
 
         assert!(selected.is_none());
+    }
+
+    #[test]
+    fn choose_primary_save_prefers_shorter_path_before_size() {
+        // Path length is part of the rank, so the larger file loses even
+        // though it would win on the size tiebreaker.
+        let temp = tempfile::tempdir().unwrap();
+        let short = temp.path().join("a.dat");
+        let long = temp.path().join("b-longer-name.dat");
+        std::fs::write(&short, [0_u8; 1]).unwrap();
+        std::fs::write(&long, [0_u8; 4096]).unwrap();
+
+        let selected = choose_primary_save(vec![
+            DiscoveredWineSave::new(
+                "Game".to_string(),
+                long.display().to_string(),
+                vec!["save".to_string()],
+                false,
+            ),
+            DiscoveredWineSave::new(
+                "Game".to_string(),
+                short.display().to_string(),
+                vec!["save".to_string()],
+                false,
+            ),
+        ])
+        .unwrap();
+
+        assert_eq!(selected.save_path, short.display().to_string());
+    }
+
+    #[test]
+    fn entry_size_does_not_recurse_through_directory_symlinks() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("save");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("data.bin"), [0_u8; 32]).unwrap();
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&root, root.join("loop")).unwrap();
+        }
+
+        // Must terminate without walking the self-referential link.
+        let size = entry_size(&root);
+        assert!(
+            size >= 32,
+            "expected the real file to be counted, got {size}"
+        );
+        assert!(
+            size < 4096,
+            "expected no recursion into the symlink, got {size}"
+        );
+    }
+
+    #[test]
+    fn install_dir_values_are_ignored() {
+        let entry: GameEntry = serde_yaml::from_str(
+            r#"
+files: {}
+installDir:
+  SomeGame: {}
+  NestedGame:
+    key: [1, 2, 3]
+"#,
+        )
+        .unwrap();
+
+        let mut names: Vec<_> = entry.install_dir.into_keys().collect();
+        names.sort();
+        assert_eq!(names, vec!["NestedGame", "SomeGame"]);
     }
 }

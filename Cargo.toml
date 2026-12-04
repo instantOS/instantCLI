@@ -59,6 +59,7 @@ ratatui = "0.30.1"
 crossterm = "0.29.0"
 unicode-width = "0.2"
 base64 = "0.22.1"
+bincode = { version = "2.0.1", features = ["serde"] }
 dialoguer = "0.12.0"
 pulldown-cmark = { version = "0.13.3", features = ["simd"] }
 serde_yaml = "0.9.34"
