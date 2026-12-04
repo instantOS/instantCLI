@@ -362,13 +362,13 @@ fn handle_init(
         use crate::menu_utils::{DialogOutcome, FzfWrapper};
         match FzfWrapper::builder()
             .header("Backup storage is ready. What next?")
-            .items(vec!["Finish", "Add a game", "Set up games from backups"])
+            .items(vec!["Finish", "Add a game", "Set up games from repository"])
             .select_one()?
         {
             DialogOutcome::Submitted("Add a game") => {
                 GameManager::add_game(AddGameOptions::default())?
             }
-            DialogOutcome::Submitted("Set up games from backups") => {
+            DialogOutcome::Submitted("Set up games from repository") => {
                 setup::setup_uninstalled_games()?
             }
             _ => {}
