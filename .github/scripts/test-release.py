@@ -98,6 +98,13 @@ class ReleaseTests(unittest.TestCase):
         return dict(line.split("=", 1) for line in output.read_text().splitlines())
 
     def test_feature_preparation_updates_all_metadata_and_is_repeatable(self):
+        changelog_path = self.root / "CHANGELOG.md"
+        unreleased_note = "- Handwritten release note"
+        changelog_path.write_text(
+            changelog_path.read_text().replace(
+                "## [Unreleased]", f"## [Unreleased]\n\n{unreleased_note}", 1
+            )
+        )
         self.commit(
             "feat(menu): Add picker\n\nBREAKING CHANGE: Use --shell-command for scripts."
         )
@@ -124,6 +131,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("Use --shell-command for scripts.", changelog)
         self.prepare()
         self.assertEqual(self.git("diff"), snapshot)
+        self.assertIn(unreleased_note, changelog.split("## [0.15.0]", 1)[0])
         # Preparing a version must not change shared Git dependency revisions.
         with patch.object(prepare, "ROOT", self.root):
             original = subprocess.check_output(

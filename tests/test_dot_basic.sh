@@ -127,8 +127,15 @@ EOF
 	dir_status_json="$(ins --output json dot status .config/instanttest 2>/dev/null)"
 	assert_json_field "${dir_status_json}" ".data.tracked" "true"
 	assert_json_field "${dir_status_json}" ".data.type" "directory"
-	assert_json_field "${dir_status_json}" ".data.files | length" "2"
-	assert_json_field_contains "${dir_status_json}" ".data.files[0].path" "~/.config/instanttest"
+	assert_json_field "${dir_status_json}" ".data.total_files" "2"
+	assert_json_field "${dir_status_json}" ".data.clean_count" "2"
+	assert_json_field "${dir_status_json}" ".data.clean_files" "[]"
+
+	local all_dir_status_json
+	all_dir_status_json="$(ins --output json dot status .config/instanttest --all 2>/dev/null)"
+	assert_json_field "${all_dir_status_json}" ".data.clean_files | length" "2"
+	assert_json_field_contains "${all_dir_status_json}" ".data.clean_files[].path" "~/.config/instanttest/config.txt"
+	assert_json_field_contains "${all_dir_status_json}" ".data.clean_files[].path" "~/.config/instanttest/settings.conf"
 
 	# Test merge hint for a dotfile that exists only in an inactive subdir
 	echo "Testing inactive subdir hint for dot merge..."
