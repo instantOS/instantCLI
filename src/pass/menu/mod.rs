@@ -1,5 +1,6 @@
 mod add;
 mod entry_actions;
+mod folder_picker;
 mod instantmenu;
 mod move_entry;
 mod quick_access;

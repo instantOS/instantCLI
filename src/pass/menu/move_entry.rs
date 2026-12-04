@@ -1,7 +1,5 @@
-use std::fs;
 use std::io::ErrorKind;
-use std::os::unix::fs::DirBuilderExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
@@ -13,6 +11,7 @@ use super::super::dependencies::maybe_notify;
 use super::super::pass_cli::run_status;
 use super::super::prompts::prompt_text_value;
 use super::super::types::PassEntry;
+use super::folder_picker::{checked_folder, child_folders, create_folder};
 
 #[derive(Clone)]
 enum Destination {
@@ -118,62 +117,6 @@ pub(super) fn run(store: &Path, entry: &PassEntry) -> Result<Option<String>> {
     }
 }
 
-fn valid_folder_name(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with('.')
-        && !name.contains(['/', '\\'])
-        && !name.chars().any(char::is_control)
-}
-
-fn checked_folder(store: &Path, relative: &Path) -> Result<PathBuf> {
-    let mut directory = store.to_path_buf();
-    for component in relative.components() {
-        let std::path::Component::Normal(name) = component else {
-            bail!("Select a folder inside the password store");
-        };
-        directory.push(name);
-        let metadata = directory
-            .symlink_metadata()
-            .with_context(|| format!("Could not open folder /{}", relative.display()))?;
-        if !metadata.is_dir() {
-            bail!(
-                "/{} must be a folder inside the password store",
-                relative.display()
-            );
-        }
-    }
-    Ok(directory)
-}
-
-fn child_folders(directory: &Path) -> Result<Vec<String>> {
-    let mut folders = Vec::new();
-    for entry in directory
-        .read_dir()
-        .with_context(|| format!("Could not read {}", directory.display()))?
-    {
-        let entry = entry?;
-        if let Ok(name) = entry.file_name().into_string()
-            && valid_folder_name(&name)
-            && entry.file_type()?.is_dir()
-        {
-            folders.push(name);
-        }
-    }
-    folders.sort_unstable();
-    Ok(folders)
-}
-
-fn create_folder(store: &Path, folder: &Path, name: &str) -> Result<()> {
-    if !valid_folder_name(name) {
-        bail!("Enter a single folder name without a leading dot, slashes, or control characters");
-    }
-    let path = checked_folder(store, folder)?.join(name);
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&path)
-        .with_context(|| format!("Could not create folder '{}'", path.display()))
-}
-
 fn move_to_folder(store: &Path, entry: &PassEntry, folder: &Path, name: &str) -> Result<String> {
     let key = entry.primary_key();
     let source = Path::new(key).parent().context("Invalid entry path")?;
@@ -209,6 +152,8 @@ fn move_to_folder(store: &Path, entry: &PassEntry, folder: &Path, name: &str) ->
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use crate::menu_utils::{MockQueue, scripted_responses_remaining};
     use crate::pass::store::load_entries;

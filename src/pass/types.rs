@@ -225,6 +225,7 @@ pub(super) enum AddMenuAction {
     AddOtp,
     AddOtpFromClipboard,
     AddFile,
+    SelectFolder,
     Back,
 }
 
