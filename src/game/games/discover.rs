@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ use crate::game::platforms::discovery::{
 use crate::game::platforms::ludusavi::choose_primary_save;
 use crate::menu_utils::StreamingMenuItem;
 use crate::preview::GameSavePreviewPayload;
-use crate::ui::catppuccin::{colors, format_icon_colored};
+use crate::ui::catppuccin::{colors, format_icon_colored, format_with_color};
 use crate::ui::nerd_font::NerdFont;
 use crate::ui::prelude::{Level, OutputFormat, emit, get_output_format};
 use crate::ui::preview::FzfPreview;
@@ -78,6 +78,7 @@ pub fn print_streaming_menu_rows(
     sources: &[DiscoverySource],
     scan_path: Option<&str>,
     use_cache: bool,
+    hide_existing: bool,
 ) -> Result<()> {
     let mut out = io::BufWriter::new(io::stdout());
 
@@ -87,38 +88,43 @@ pub fn print_streaming_menu_rows(
         use_cache,
         |_, _, _| Ok(()),
         |game| {
-            writeln!(
-                out,
-                "{}",
-                StreamingMenuItem::new(
-                    "discovered",
-                    game.record.unique_key.clone(),
-                    discovered_menu_display(
-                        game.record
-                            .tracked_name
-                            .as_deref()
-                            .unwrap_or(game.record.name.as_str()),
-                        &game.record.platform_short,
-                        game.record.existing,
-                    ),
-                    MenuSelectionPayload {
-                        existing: game.record.existing,
-                        display_name: Some(game.record.name.clone()),
-                        tracked_name: game.record.tracked_name.clone(),
-                        save_path: game.record.save_path.clone(),
-                        game_path: game.record.game_path.clone(),
-                        launch_hint: game.record.launch_hint.clone(),
-                        platform_short: Some(game.record.platform_short.clone()),
-                    },
-                )
-                .preview(discovered_menu_preview(&game.record))
-                .encode()?
-            )?;
-            out.flush()?;
-            Ok(())
+            if hide_existing && game.record.existing {
+                return Ok(());
+            }
+            write_discovered_menu_row(&mut out, &game)
         },
-    )?;
+    )
+}
 
+fn write_discovered_menu_row(out: &mut impl Write, game: &DiscoveredGameWithPreview) -> Result<()> {
+    writeln!(
+        out,
+        "{}",
+        StreamingMenuItem::new(
+            "discovered",
+            game.record.unique_key.clone(),
+            discovered_menu_display(
+                game.record
+                    .tracked_name
+                    .as_deref()
+                    .unwrap_or(game.record.name.as_str()),
+                &game.record.platform_short,
+                game.record.existing,
+            ),
+            MenuSelectionPayload {
+                existing: game.record.existing,
+                display_name: Some(game.record.name.clone()),
+                tracked_name: game.record.tracked_name.clone(),
+                save_path: game.record.save_path.clone(),
+                game_path: game.record.game_path.clone(),
+                launch_hint: game.record.launch_hint.clone(),
+                platform_short: Some(game.record.platform_short.clone()),
+            },
+        )
+        .preview(discovered_menu_preview(&game.record))
+        .encode()?
+    )?;
+    out.flush()?;
     Ok(())
 }
 
@@ -293,18 +299,16 @@ where
         .map(expand_scan_path)
         .transpose()?
         .map(PathBuf::from);
+    // Keep cache entries in file order: `HashMap` iteration used to randomize
+    // the first rows of the menu between runs.
     let mut cache_entries = if use_cache {
         load_valid_cached_entries()?
-            .into_iter()
-            .map(|entry| (entry.record.unique_key.clone(), entry))
-            .collect()
     } else {
-        HashMap::new()
+        Vec::new()
     };
 
     if use_cache {
-        let cached_snapshot: Vec<_> = cache_entries.values().cloned().collect();
-        for cached in cached_snapshot {
+        for cached in cache_entries.clone() {
             let runtime_game = cached_into_runtime_game(cached, context.as_ref());
             if cached_record_matches_request(&runtime_game.record, sources, result_root.as_deref())
                 && seen_game_keys.insert(runtime_game.record.unique_key.clone())
@@ -316,13 +320,10 @@ where
 
     let mut emit_game = |game: DiscoveredGameWithPreview| {
         if seen_game_keys.insert(game.record.unique_key.clone()) {
-            cache_entries.insert(
-                game.record.unique_key.clone(),
-                CachedDiscoveredGame {
-                    record: game.record.clone(),
-                    preview_text: game.preview_text.clone(),
-                },
-            );
+            cache_entries.push(CachedDiscoveredGame {
+                record: game.record.clone(),
+                preview_text: game.preview_text.clone(),
+            });
             on_game(game)?;
         }
         Ok(())
@@ -348,7 +349,7 @@ where
                 emit_game,
             );
             if use_cache {
-                save_discovery_cache(cache_entries.into_values().collect())?;
+                save_discovery_cache(cache_entries)?;
             }
             return result;
         }
@@ -373,7 +374,7 @@ where
             }
 
             if use_cache {
-                save_discovery_cache(cache_entries.into_values().collect())?;
+                save_discovery_cache(cache_entries)?;
             }
             return Ok(());
         }
@@ -411,7 +412,7 @@ where
         }
 
         if use_cache {
-            save_discovery_cache(cache_entries.into_values().collect())?;
+            save_discovery_cache(cache_entries)?;
         }
         return Ok(());
     }
@@ -430,7 +431,7 @@ where
 
     result?;
     if use_cache {
-        save_discovery_cache(cache_entries.into_values().collect())?;
+        save_discovery_cache(cache_entries)?;
     }
     Ok(())
 }
@@ -650,8 +651,15 @@ fn save_discovery_cache(entries: Vec<CachedDiscoveredGame>) -> Result<()> {
     // paths every time rather than resurrecting removed roots or exclusions.
     let entries = entries
         .into_iter()
-        .filter(|entry| entry.record.save_path.is_some())
+        .filter(|entry| entry.record.save_path.is_some());
+    // A cached record may be re-emitted by a live scan under the same key.
+    // Keep the last (freshest) copy while preserving the file order.
+    let mut seen_keys = HashSet::new();
+    let mut entries: Vec<_> = entries
+        .rev()
+        .filter(|entry| seen_keys.insert(entry.record.unique_key.clone()))
         .collect();
+    entries.reverse();
     let path = discovery_cache_path()?;
     let cache = DiscoveryCacheFile {
         version: DISCOVERY_CACHE_VERSION,
@@ -697,14 +705,19 @@ fn load_valid_cached_entries() -> Result<Vec<CachedDiscoveredGame>> {
     };
 
     let mut valid_entries = Vec::new();
+    let mut seen_keys = HashSet::new();
     let mut changed = false;
 
     for entry in cache.entries {
-        if is_cached_record_valid(&entry.record) {
-            valid_entries.push(entry);
-        } else {
+        if !is_cached_record_valid(&entry.record) {
             changed = true;
+            continue;
         }
+        if !seen_keys.insert(entry.record.unique_key.clone()) {
+            changed = true;
+            continue;
+        }
+        valid_entries.push(entry);
     }
 
     if changed {
@@ -865,7 +878,7 @@ fn find_existing_game_for_save(
 
 fn discovered_menu_display(display_name: &str, platform_short: &str, existing: bool) -> String {
     let icon = if existing {
-        format_icon_colored(NerdFont::Gamepad, colors::MAUVE)
+        format_icon_colored(NerdFont::Gamepad, colors::GREEN)
     } else {
         match platform_short {
             "Switch" => format_icon_colored(NerdFont::Gamepad, colors::GREEN),
@@ -876,6 +889,14 @@ fn discovered_menu_display(display_name: &str, platform_short: &str, existing: b
             _ => format_icon_colored(NerdFont::Gamepad, colors::GREEN),
         }
     };
+
+    if existing {
+        let added = format_with_color("[added]", colors::GREEN);
+        return format!(
+            "{icon} {} ({platform_short}) {added}",
+            format_with_color(display_name, colors::GREEN)
+        );
+    }
 
     format!("{icon} {display_name} ({platform_short})")
 }
@@ -917,6 +938,17 @@ mod tests {
     use crate::game::config::{Game, GameInstallation, InstallationsConfig, InstantGameConfig};
     use crate::menu_utils::StreamingMenuItem;
     use std::path::PathBuf;
+
+    #[test]
+    fn added_games_are_green_and_badged() {
+        let added = discovered_menu_display("Sable", "Epic", true);
+        let new = discovered_menu_display("Sable", "Epic", false);
+
+        assert!(added.contains("[added]"));
+        assert!(added.contains(&format_with_color("Sable", colors::GREEN)));
+        assert!(!new.contains("[added]"));
+        assert!(!new.contains(&format_with_color("Sable", colors::GREEN)));
+    }
 
     #[test]
     fn menu_fields_are_sanitized() {

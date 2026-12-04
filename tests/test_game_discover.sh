@@ -156,9 +156,28 @@ EOF
 		(.data.games | map(select(.name == "Flatpak" and .launch_hint.platform == "pcsx2" and .launch_hint.source == "flatpak")) | length) == 1
 	' >/dev/null
 
+	local config_dir="${XDG_CONFIG_HOME}/instant/games"
+	mkdir -p "${config_dir}"
+	cat >"${config_dir}/games.toml" <<EOF
+repo = '${TEST_ROOT}/repo'
+
+[[games]]
+name = 'Sable'
+EOF
+	: >"${config_dir}/installations.toml"
+
 	local menu_output
 	menu_output="$(ins game discover --menu --source epic)"
 	assert_output_contains "${menu_output}" "Sable (Epic)"
+	assert_output_contains "${menu_output}" "[added]"
+
+	local hidden_menu
+	hidden_menu="$(ins game discover --menu --source epic --hide-existing)"
+	if grep -Fq "Sable (Epic)" <<<"${hidden_menu}"; then
+		echo "Hide-existing kept an already tracked game" >&2
+		return 1
+	fi
+	assert_output_contains "${hidden_menu}" "Bonus Epic Save (Epic)"
 
 	echo "Game discovery CLI succeeded"
 }

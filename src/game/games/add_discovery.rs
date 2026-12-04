@@ -3,8 +3,9 @@ use super::discover::MenuSelectionPayload;
 use super::manager::GameCreationContext;
 use crate::common::shell::resolve_current_binary;
 use crate::menu_utils::{
-    DecodedStreamingMenuItem, FilePickerScope, FzfWrapper, Header, HeaderBuilder, PathInputBuilder,
-    PathInputSelection, StreamingCommand, StreamingMenuItem,
+    DecodedStreamingMenuItem, DialogOutcome, FilePickerScope, FzfWrapper, Header, HeaderBuilder,
+    MenuKey, MenuKeybind, PathInputBuilder, PathInputSelection, StreamingCommand,
+    StreamingMenuItem,
 };
 use crate::ui::catppuccin::{colors, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
@@ -121,25 +122,67 @@ fn back_menu_row() -> Result<String> {
     .encode()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ToggleHidden;
+
+fn add_menu_keybinds(hide_existing: bool) -> Result<Vec<MenuKeybind<ToggleHidden>>> {
+    Ok(vec![MenuKeybind::new(
+        // Ctrl-H is fzf's backward-delete-char on terminals that send
+        // backspace as 0x08, so use Alt-H for the filter toggle.
+        MenuKey::new("alt-h")?,
+        if hide_existing {
+            "show added"
+        } else {
+            "hide added"
+        },
+        ToggleHidden,
+    )])
+}
+
 pub(super) fn maybe_prefill_from_emulators(
     options: AddGameOptions,
     context: &GameCreationContext,
 ) -> Result<EmulatorPrefillResult> {
+    let mut hide_existing = false;
+
     loop {
+        let keybinds = add_menu_keybinds(hide_existing)?;
+        let mut header = HeaderBuilder::new(NerdFont::Gamepad, "Games").field(
+            "Added games",
+            if hide_existing { "hidden" } else { "shown" },
+        );
+
+        if hide_existing {
+            header = header.subtitle("Already added games are hidden.");
+        }
+
         let result = FzfWrapper::builder()
-            .header(Header::fancy("Games"))
+            .header(header.build())
             .prompt("Select")
             .responsive_layout()
-            .command::<MenuSelectionPayload, _>(build_discover_command(None, options.no_cache))
+            .command::<MenuSelectionPayload, _>(build_discover_command(
+                None,
+                options.no_cache,
+                hide_existing,
+            ))
             .initial_rows(format!(
                 "{}\n{}",
                 scan_directory_menu_row()?,
                 manual_menu_row()?
             ))
-            .select_one()?;
+            .keybinds(&keybinds)
+            .select()?;
 
         match result {
-            crate::menu_utils::DialogOutcome::Submitted(row) => {
+            DialogOutcome::Submitted(selection) => {
+                if selection.action.is_some() {
+                    hide_existing = !hide_existing;
+                    continue;
+                }
+
+                let Some(row) = selection.items.into_iter().next() else {
+                    continue;
+                };
                 match parse_discovery_selection(row)? {
                     SelectedDiscovery::ManualEntry => {
                         return Ok(EmulatorPrefillResult::Continue(options));
@@ -149,8 +192,12 @@ pub(super) fn maybe_prefill_from_emulators(
                             continue;
                         };
 
-                        match select_from_scanned_directory(&scan_path, context, options.no_cache)?
-                        {
+                        match select_from_scanned_directory(
+                            &scan_path,
+                            context,
+                            options.no_cache,
+                            &mut hide_existing,
+                        )? {
                             DirectoryScanResult::Back => continue,
                             DirectoryScanResult::Resolved(result) => return Ok(result),
                         }
@@ -161,20 +208,27 @@ pub(super) fn maybe_prefill_from_emulators(
                     SelectedDiscovery::Back => continue,
                 }
             }
-            crate::menu_utils::DialogOutcome::Cancelled => {
+            DialogOutcome::Cancelled => {
                 return Ok(EmulatorPrefillResult::Cancelled);
             }
         }
     }
 }
 
-fn build_discover_command(scan_path: Option<&str>, no_cache: bool) -> StreamingCommand {
+fn build_discover_command(
+    scan_path: Option<&str>,
+    no_cache: bool,
+    hide_existing: bool,
+) -> StreamingCommand {
     let mut discover_command = StreamingCommand::new(resolve_current_binary())
         .arg("game")
         .arg("discover")
         .arg("--menu");
     if let Some(scan_path) = scan_path {
         discover_command = discover_command.arg(scan_path);
+    }
+    if hide_existing {
+        discover_command = discover_command.arg("--hide-existing");
     }
     if no_cache {
         discover_command = discover_command.arg("--no-cache");
@@ -191,26 +245,54 @@ fn select_from_scanned_directory(
     scan_path: &str,
     context: &GameCreationContext,
     no_cache: bool,
+    hide_existing: &mut bool,
 ) -> Result<DirectoryScanResult> {
-    let result = FzfWrapper::builder()
-        .header(Header::fancy("Scanned Games"))
-        .prompt("Select")
-        .responsive_layout()
-        .command::<MenuSelectionPayload, _>(build_discover_command(Some(scan_path), no_cache))
-        .initial_rows(back_menu_row()?)
-        .select_one()?;
+    loop {
+        let keybinds = add_menu_keybinds(*hide_existing)?;
+        let result = FzfWrapper::builder()
+            .header(
+                HeaderBuilder::new(NerdFont::FolderOpen, "Scanned Games")
+                    .field(
+                        "Added games",
+                        if *hide_existing { "hidden" } else { "shown" },
+                    )
+                    .build(),
+            )
+            .prompt("Select")
+            .responsive_layout()
+            .command::<MenuSelectionPayload, _>(build_discover_command(
+                Some(scan_path),
+                no_cache,
+                *hide_existing,
+            ))
+            .initial_rows(back_menu_row()?)
+            .keybinds(&keybinds)
+            .select()?;
 
-    match result {
-        crate::menu_utils::DialogOutcome::Submitted(row) => match parse_discovery_selection(row)? {
-            SelectedDiscovery::Back => Ok(DirectoryScanResult::Back),
-            SelectedDiscovery::DiscoveredGame(payload) => Ok(DirectoryScanResult::Resolved(
-                resolve_discovered_selection(payload, context, no_cache)?,
-            )),
-            SelectedDiscovery::ManualEntry | SelectedDiscovery::ScanDirectory => {
-                Ok(DirectoryScanResult::Back)
+        match result {
+            DialogOutcome::Submitted(selection) => {
+                if selection.action.is_some() {
+                    *hide_existing = !*hide_existing;
+                    continue;
+                }
+
+                let Some(row) = selection.items.into_iter().next() else {
+                    continue;
+                };
+                match parse_discovery_selection(row)? {
+                    SelectedDiscovery::Back => return Ok(DirectoryScanResult::Back),
+                    SelectedDiscovery::DiscoveredGame(payload) => {
+                        return Ok(DirectoryScanResult::Resolved(resolve_discovered_selection(
+                            payload, context, no_cache,
+                        )?));
+                    }
+                    SelectedDiscovery::ManualEntry | SelectedDiscovery::ScanDirectory => {
+                        return Ok(DirectoryScanResult::Back);
+                    }
+                }
             }
-        },
-        crate::menu_utils::DialogOutcome::Cancelled => Ok(DirectoryScanResult::Back),
+            DialogOutcome::Cancelled => return Ok(DirectoryScanResult::Back),
+        }
     }
 }
 
@@ -469,6 +551,46 @@ mod tests {
     use crate::common::TildePath;
     use crate::game::config::{Game, GameInstallation, InstallationsConfig, InstantGameConfig};
     use std::path::PathBuf;
+
+    fn discover_args(hide_existing: bool) -> Vec<String> {
+        build_discover_command(None, false, hide_existing)
+            .into_command()
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn add_menu_binds_the_hide_toggle() {
+        let binds = add_menu_keybinds(false).unwrap();
+        let toggle = binds
+            .iter()
+            .find(|bind| bind.key.as_str() == "alt-h")
+            .expect("add menu should bind alt-h");
+        assert_eq!(toggle.label, "hide added");
+        assert_eq!(toggle.action, ToggleHidden);
+
+        let binds = add_menu_keybinds(true).unwrap();
+        let toggle = binds
+            .iter()
+            .find(|bind| bind.key.as_str() == "alt-h")
+            .expect("add menu should keep alt-h bound when hidden");
+        assert_eq!(toggle.label, "show added");
+    }
+
+    #[test]
+    fn discovery_command_passes_the_hide_filter() {
+        let args = discover_args(true);
+
+        assert!(args.iter().any(|arg| arg == "--hide-existing"));
+    }
+
+    #[test]
+    fn discovery_command_omits_the_hide_filter_by_default() {
+        let args = discover_args(false);
+
+        assert!(!args.iter().any(|arg| arg == "--hide-existing"));
+    }
 
     #[test]
     fn parse_manual_selection() {
