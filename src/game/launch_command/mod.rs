@@ -95,6 +95,7 @@ pub struct EmulatorLaunchCommand {
 pub enum EmulatorPlatform {
     Dolphin,
     Eden,
+    Lichii,
     Azahar,
     Mgba,
     Pcsx2,

@@ -57,6 +57,25 @@ mod tests {
     }
 
     #[test]
+    fn parses_lichii_positional_launch_command() -> anyhow::Result<()> {
+        let command: LaunchCommand = "lichii --fullscreen '/games/Test Game.nup'".parse()?;
+        assert_eq!(
+            command.kind,
+            LaunchCommandKind::Emulator(EmulatorLaunchCommand {
+                platform: EmulatorPlatform::Lichii,
+                launcher: EmulatorLauncher::Native { command: "lichii" },
+                game: "/games/Test Game.nup".into(),
+                options: EmulatorOptions {
+                    fullscreen: true,
+                    ..Default::default()
+                },
+            })
+        );
+        assert_eq!(command.to_string(), "lichii -f -g '/games/Test Game.nup'");
+        Ok(())
+    }
+
+    #[test]
     fn deserializes_known_dolphin_command() {
         let command = LaunchCommand::from_str(
             "flatpak run org.DolphinEmu.dolphin-emu -b -f -e '/games/Test.iso'",

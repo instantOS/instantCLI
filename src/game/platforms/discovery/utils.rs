@@ -56,76 +56,46 @@ pub(crate) fn strip_bracket_groups(s: &str) -> String {
     result.trim().to_string()
 }
 
-/// Parse the `Paths\recentFiles=` line from a `qt-config.ini`-style file.
-///
-/// The value is a comma-space separated list of paths, optionally
-/// wrapped in double quotes. Only the first matching line is used, and
-/// no filesystem checks are performed — callers may filter the result
-/// by extension afterwards.
-pub(crate) fn parse_recent_files(config_content: &str) -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-
-    for line in config_content.lines() {
-        let trimmed = line.trim();
-        if !trimmed.starts_with("Paths\\recentFiles=") {
-            continue;
+/// Read path settings from either a `[Paths]` section or flattened `Paths\` keys.
+fn path_settings(config: &str) -> impl Iterator<Item = (&str, &str)> {
+    let mut in_paths = false;
+    config.lines().map(str::trim).filter_map(move |line| {
+        if line.starts_with('[') {
+            in_paths = line == "[Paths]";
+            return None;
         }
-
-        let value = match trimmed.split_once('=') {
-            Some((_, v)) => v.trim(),
-            None => continue,
+        let (key, value) = line.split_once('=')?;
+        let key = key.trim();
+        let key = if in_paths {
+            key
+        } else {
+            key.strip_prefix("Paths\\")?
         };
-
-        let value = value.strip_prefix('"').unwrap_or(value);
-        let value = value.strip_suffix('"').unwrap_or(value);
-
-        if value.is_empty() {
-            continue;
-        }
-
-        for entry in value.split(", ") {
-            let entry = entry.trim();
-            if !entry.is_empty() {
-                paths.push(PathBuf::from(entry));
-            }
-        }
-
-        break;
-    }
-
-    paths
+        Some((key, value.trim()))
+    })
 }
 
-/// Parse `Paths\gamedirs\N\path=` values from a `qt-config.ini`-style file.
-///
-/// Skips virtual directory names in `skip_names` (each emulator lists
-/// its own) and non-existent paths.
-pub(crate) fn parse_game_directories(config_content: &str, skip_names: &[&str]) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
+/// Parse the recent file list, optionally wrapped in double quotes.
+pub(crate) fn parse_recent_files(config: &str) -> Vec<PathBuf> {
+    path_settings(config)
+        .find(|(key, value)| *key == "recentFiles" && !value.is_empty())
+        .into_iter()
+        .flat_map(|(_, value)| value.trim_matches('"').split(", "))
+        .map(|entry| entry.trim().trim_matches('"'))
+        .filter(|entry| !entry.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
 
-    for line in config_content.lines() {
-        let trimmed = line.trim();
-
-        if !trimmed.starts_with("Paths\\gamedirs\\") || !trimmed.contains("\\path=") {
-            continue;
-        }
-
-        let value = match trimmed.split_once("\\path=") {
-            Some((_, v)) => v.trim(),
-            None => continue,
-        };
-
-        if value.is_empty() || skip_names.contains(&value) {
-            continue;
-        }
-
-        let dir_path = PathBuf::from(value);
-        if dir_path.is_dir() {
-            dirs.push(dir_path);
-        }
-    }
-
-    dirs
+/// Parse configured game directories, skipping virtual and missing directories.
+pub(crate) fn parse_game_directories(config: &str, skip_names: &[&str]) -> Vec<PathBuf> {
+    path_settings(config)
+        .filter(|(key, _)| key.starts_with("gamedirs\\") && key.ends_with("\\path"))
+        .map(|(_, value)| value.trim_matches('"'))
+        .filter(|value| !value.is_empty() && !skip_names.contains(value))
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+        .collect()
 }
 
 #[cfg(test)]
