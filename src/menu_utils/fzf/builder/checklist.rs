@@ -204,7 +204,8 @@ impl ChecklistBuilder {
         let input_text =
             configure_preview_and_input(&mut cmd, preview_strategy, &display_data, false);
 
-        let output = run_fzf_with_input(cmd, input_text.as_bytes())?;
+        let output =
+            run_fzf_with_input(cmd, input_text.as_bytes(), self.shared.gamepad_navigation)?;
 
         parse_checklist_output(output, key_to_index, action_map)
     }

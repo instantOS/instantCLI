@@ -127,6 +127,7 @@ pub(super) fn maybe_prefill_from_emulators(
 ) -> Result<EmulatorPrefillResult> {
     loop {
         let result = FzfWrapper::builder()
+            .gamepad_navigation(true)
             .header(Header::fancy("Games"))
             .prompt("Select")
             .responsive_layout()
@@ -193,6 +194,7 @@ fn select_from_scanned_directory(
     no_cache: bool,
 ) -> Result<DirectoryScanResult> {
     let result = FzfWrapper::builder()
+        .gamepad_navigation(true)
         .header(Header::fancy("Scanned Games"))
         .prompt("Select")
         .responsive_layout()
@@ -431,6 +433,7 @@ fn select_pcsx2_saves(
         mapping: SaveMapping::Manual,
     });
     match FzfWrapper::builder()
+        .gamepad_navigation(true)
         .header(Header::fancy(&format!("Save card for {game}")))
         .items(items)
         .select_one()?

@@ -45,9 +45,12 @@ pub(super) fn select(
     let options = ChoiceOptions::new("").with_bindings(
         keybinds
             .iter()
-            .map(|bind| Binding {
-                key: bind.key.as_str().to_owned(),
-                label: bind.label.clone(),
+            .filter_map(|bind| {
+                let key = bind.keyboard_key()?;
+                Some(Binding {
+                    key: key.as_str().to_owned(),
+                    label: bind.label.clone(),
+                })
             })
             .collect(),
     );
@@ -141,7 +144,10 @@ fn decode(
         Some(
             keybinds
                 .iter()
-                .find(|bind| bind.key.as_str() == key)
+                .find(|bind| {
+                    bind.keyboard_key()
+                        .is_some_and(|binding| binding.as_str() == key)
+                })
                 .context("Instant Menu returned an unknown action")?
                 .action,
         )

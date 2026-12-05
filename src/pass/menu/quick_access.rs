@@ -291,7 +291,7 @@ mod tests {
         let binds = keybinds().unwrap();
         let bind = binds
             .iter()
-            .find(|bind| bind.key.as_str() == "ctrl-t")
+            .find(|bind| bind.keyboard_key().map(|key| key.as_str()) == Some("ctrl-t"))
             .expect("quick access should bind ctrl-t");
 
         assert_eq!(bind.label, "tree view");
@@ -303,7 +303,7 @@ mod tests {
         let binds = keybinds().unwrap();
         let bind = binds
             .iter()
-            .find(|bind| bind.key.as_str() == "ctrl-o")
+            .find(|bind| bind.keyboard_key().map(|key| key.as_str()) == Some("ctrl-o"))
             .expect("quick access should bind ctrl-o");
 
         assert_eq!(bind.label, "entry actions");
@@ -315,7 +315,7 @@ mod tests {
         let binds = keybinds().unwrap();
         let bind = binds
             .iter()
-            .find(|bind| bind.key.as_str() == "ctrl-a")
+            .find(|bind| bind.keyboard_key().map(|key| key.as_str()) == Some("ctrl-a"))
             .expect("quick access should bind ctrl-a");
 
         assert_eq!(bind.label, "add entry");
@@ -327,7 +327,7 @@ mod tests {
         let binds = keybinds().unwrap();
         let bind = binds
             .iter()
-            .find(|bind| bind.key.as_str() == "ctrl-s")
+            .find(|bind| bind.keyboard_key().map(|key| key.as_str()) == Some("ctrl-s"))
             .expect("quick access should bind ctrl-s");
 
         assert_eq!(bind.label, "sort");

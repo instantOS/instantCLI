@@ -259,6 +259,7 @@ fn select_launchable_game(launchables: &[LaunchableGame]) -> Result<Option<Launc
     }
 
     let result = FzfWrapper::builder()
+        .gamepad_navigation(true)
         .prompt("Launch game")
         .header("Select a game to launch")
         .items(launchables.to_vec())

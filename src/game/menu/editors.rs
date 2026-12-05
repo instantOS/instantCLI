@@ -1,3 +1,4 @@
+use super::game_menu_message;
 use anyhow::{Result, anyhow};
 
 use crate::common::display_server::DisplayServer;
@@ -134,6 +135,7 @@ fn select_launch_command_input_method(
     });
 
     let result = FzfWrapper::builder()
+        .gamepad_navigation(true)
         .header(Header::fancy("How do you want to set the launch command?"))
         .prompt("Method")
         .responsive_layout()
@@ -152,6 +154,7 @@ pub fn edit_name(state: &mut EditState) -> Result<bool> {
     let current_name = &state.game().name.0;
 
     let result = FzfWrapper::builder()
+        .gamepad_navigation(true)
         .prompt("Enter new game name")
         .header(format!("Current name: {}", current_name))
         .query(current_name)
@@ -161,30 +164,30 @@ pub fn edit_name(state: &mut EditState) -> Result<bool> {
     let new_name = match result {
         crate::menu_utils::DialogOutcome::Submitted(name) => name,
         crate::menu_utils::DialogOutcome::Cancelled => {
-            FzfWrapper::message("Edit cancelled. Name unchanged.")?;
+            game_menu_message("Edit cancelled. Name unchanged.")?;
             return Ok(false);
         }
     };
 
     let trimmed = new_name.trim();
     if trimmed.is_empty() {
-        FzfWrapper::message("Name cannot be empty. No changes made.")?;
+        game_menu_message("Name cannot be empty. No changes made.")?;
         return Ok(false);
     }
 
     if trimmed == current_name {
-        FzfWrapper::message("Name unchanged.")?;
+        game_menu_message("Name unchanged.")?;
         return Ok(false);
     }
 
     // Check for duplicates
     if state.game_config.games.iter().any(|g| g.name.0 == trimmed) {
-        FzfWrapper::message(&format!("A game with name '{}' already exists.", trimmed))?;
+        game_menu_message(&format!("A game with name '{}' already exists.", trimmed))?;
         return Ok(false);
     }
 
     state.game_mut().name.0 = trimmed.to_string();
-    FzfWrapper::message(&format!("Name updated to '{}'", trimmed))?;
+    game_menu_message(&format!("Name updated to '{}'", trimmed))?;
     Ok(true)
 }
 
@@ -326,6 +329,7 @@ pub fn edit_launch_command(state: &mut EditState) -> Result<bool> {
         );
 
         let mut builder = FzfWrapper::builder()
+            .gamepad_navigation(true)
             .header("Choose which launch command to edit")
             .responsive_layout();
 
@@ -362,18 +366,18 @@ pub fn edit_launch_command(state: &mut EditState) -> Result<bool> {
 /// Copy a launch command to the system clipboard and confirm the result
 fn copy_launch_command_to_clipboard(label: &str, command: Option<&str>) -> Result<()> {
     let Some(command) = command else {
-        FzfWrapper::message(&format!("{label} launch command is not set."))?;
+        game_menu_message(&format!("{label} launch command is not set."))?;
         return Ok(());
     };
 
     let display_server = DisplayServer::detect();
     match crate::assist::utils::copy_to_clipboard(command.as_bytes(), &display_server) {
-        Ok(()) => FzfWrapper::message(&format!(
+        Ok(()) => game_menu_message(&format!(
             "{} {label} launch command copied to clipboard:\n\n{}",
             char::from(NerdFont::Check),
             command
         ))?,
-        Err(error) => FzfWrapper::message(&format!(
+        Err(error) => game_menu_message(&format!(
             "{} Failed to copy to clipboard: {error}\n\nEnsure wl-copy (Wayland) or xclip (X11) is installed.",
             char::from(NerdFont::CrossCircle)
         ))?,
@@ -419,7 +423,7 @@ fn edit_game_launch_command(state: &mut EditState) -> Result<bool> {
             match crate::game::platforms::build_launch_command_with_context(Some(&context))? {
                 Some(command) => {
                     state.game_mut().launch_command = Some(command.clone());
-                    FzfWrapper::message(&format!(
+                    game_menu_message(&format!(
                         "{} Launch command set in games.toml:\n\n{}",
                         char::from(NerdFont::Check),
                         command
@@ -450,7 +454,7 @@ fn edit_game_launch_command(state: &mut EditState) -> Result<bool> {
         }
         LaunchCommandInputMethod::Remove => {
             // Ask for confirmation before removing
-            match FzfWrapper::builder()
+            match FzfWrapper::builder().gamepad_navigation(true)
                 .confirm(format!(
                     "{} Remove launch command from games.toml?\n\nThis will remove the shared command used across all devices.",
                     char::from(NerdFont::Trash)
@@ -462,7 +466,7 @@ fn edit_game_launch_command(state: &mut EditState) -> Result<bool> {
             {
                 crate::menu_utils::ConfirmResult::Yes => {
                     state.game_mut().launch_command = None;
-                    FzfWrapper::message("Launch command removed from games.toml")?;
+                    game_menu_message("Launch command removed from games.toml")?;
                     Ok(true)
                 }
                 crate::menu_utils::ConfirmResult::No | crate::menu_utils::ConfirmResult::Cancelled => Ok(false),
@@ -514,7 +518,7 @@ fn edit_installation_launch_command(state: &mut EditState) -> Result<bool> {
                     if let Some(installation) = state.installation_mut() {
                         installation.launch_command = Some(command.clone());
                     }
-                    FzfWrapper::message(&format!(
+                    game_menu_message(&format!(
                         "{} Launch command override set in installations.toml:\n\n{}",
                         char::from(NerdFont::Check),
                         command
@@ -548,7 +552,7 @@ fn edit_installation_launch_command(state: &mut EditState) -> Result<bool> {
         }
         LaunchCommandInputMethod::Remove => {
             // Ask for confirmation before removing
-            match FzfWrapper::builder()
+            match FzfWrapper::builder().gamepad_navigation(true)
                 .confirm(format!(
                     "{} Remove launch command override from installations.toml?\n\nThis will remove the device-specific override.",
                     char::from(NerdFont::Trash)
@@ -562,7 +566,7 @@ fn edit_installation_launch_command(state: &mut EditState) -> Result<bool> {
                     if let Some(installation) = state.installation_mut() {
                         installation.launch_command = None;
                     }
-                    FzfWrapper::message("Launch command override removed from installations.toml")?;
+                    game_menu_message("Launch command override removed from installations.toml")?;
                     Ok(true)
                 }
                 crate::menu_utils::ConfirmResult::No | crate::menu_utils::ConfirmResult::Cancelled => Ok(false),
@@ -616,7 +620,7 @@ pub fn edit_save_path(state: &mut EditState) -> Result<bool> {
     })? {
         Some(new_path) => {
             if new_path.as_path() == current_path.as_path() {
-                FzfWrapper::message("Save path unchanged.")?;
+                game_menu_message("Save path unchanged.")?;
                 Ok(false)
             } else {
                 state
@@ -625,12 +629,12 @@ pub fn edit_save_path(state: &mut EditState) -> Result<bool> {
                     .owned_mut()?
                     .save_path = new_path;
                 state.mark_dirty();
-                FzfWrapper::message("Save path updated")?;
+                game_menu_message("Save path updated")?;
                 Ok(true)
             }
         }
         None => {
-            FzfWrapper::message("Save path unchanged.")?;
+            game_menu_message("Save path unchanged.")?;
             Ok(false)
         }
     }
@@ -671,25 +675,25 @@ impl<'a, F: FnMut(Option<String>)> OptionalTextEditor<'a, F> {
 
         match prompt_text_edit(self.prompt)? {
             TextEditOutcome::Cancelled => {
-                FzfWrapper::message(&format!("Edit cancelled. {field} unchanged."))?;
+                game_menu_message(&format!("Edit cancelled. {field} unchanged."))?;
                 Ok(false)
             }
             TextEditOutcome::Unchanged => {
-                FzfWrapper::message(&format!("{field} unchanged."))?;
+                game_menu_message(&format!("{field} unchanged."))?;
                 Ok(false)
             }
             TextEditOutcome::Updated(value) => {
                 if value.is_none() && self.current.is_none() {
-                    FzfWrapper::message(&format!("{field} already empty."))?;
+                    game_menu_message(&format!("{field} already empty."))?;
                     return Ok(false);
                 }
 
                 let is_clearing = value.is_none();
                 (self.setter)(value);
                 if is_clearing {
-                    FzfWrapper::message(&format!("{field} removed{suffix}"))?;
+                    game_menu_message(&format!("{field} removed{suffix}"))?;
                 } else {
-                    FzfWrapper::message(&format!("{field} updated{suffix}"))?;
+                    game_menu_message(&format!("{field} updated{suffix}"))?;
                 }
                 Ok(true)
             }

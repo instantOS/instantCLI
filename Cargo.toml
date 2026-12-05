@@ -80,5 +80,8 @@ x11rb = { version = "0.14.0", features = ["xfixes"] }
 ksni = "0.3.6"
 instantos-terminal = { version = "0.1.0", git = "https://github.com/instantOS/instantOS-libs" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+evdev = "0.13.2"
+
 [dev-dependencies]
 serial_test = "3"

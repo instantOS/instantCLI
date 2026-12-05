@@ -71,7 +71,7 @@ def respond():
             assert 'Sort: Newest first' in plain(header), header
             assert '2 unread' in plain(header), header
             assert ids == ['4', '3', '2', '1'], ids
-            print('ctrl-s')
+            print(next(arg.split('print(', 1)[1].split(')', 1)[0] for arg in args if arg.startswith('ctrl-s:')))
             print(rows[3])  # Spotify is focused while Ctrl+S is pressed
         elif count == 1:
             # Unread first moved the read Spotify notification below the
@@ -79,7 +79,7 @@ def respond():
             assert 'Sort: Unread first' in plain(header), header
             assert ids == ['3', '1', '4', '2'], ids
             assert position == ['load:pos(6)'], args
-            print('ctrl-s')
+            print(next(arg.split('print(', 1)[1].split(')', 1)[0] for arg in args if arg.startswith('ctrl-s:')))
             print(rows[5])  # Spotify is still focused
         elif count == 2:
             # By application lists Discord above Slack and Spotify.
