@@ -282,10 +282,6 @@ where
 
 impl<T> CommandSelection<T, ()> {
     /// Register typed actions without changing the selection source.
-    #[expect(
-        dead_code,
-        reason = "keeps typed actions available for all selection sources"
-    )]
     pub fn keybinds<A: Clone>(self, keybinds: &[MenuKeybind<A>]) -> CommandSelection<T, A> {
         CommandSelection {
             builder: self.builder,

@@ -76,6 +76,9 @@ pub enum GameCommands {
         /// Internal: output streaming menu rows for the add flow
         #[arg(long, hide = true)]
         menu: bool,
+        /// Internal: hide games that are already tracked in the config
+        #[arg(long, hide = true)]
+        hide_existing: bool,
         /// Disable the discovered-games cache for this run
         ///
         /// Cache file: `$XDG_CACHE_HOME/instant/game-discovery-cache.json`

@@ -746,7 +746,7 @@ fn prompt_installation_choice(
             }
         )
     };
-    let header = HeaderBuilder::new(NerdFont::Wrench, "Set Up Existing Games")
+    let header = HeaderBuilder::new(NerdFont::Wrench, "Set Up Games from Repository")
         .subtitle(subtitle)
         .build();
 

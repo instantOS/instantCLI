@@ -53,7 +53,7 @@ impl FzfSelectable for GameMenuEntry {
             }
             GameMenuEntry::SetupGames => {
                 format!(
-                    "{} Set Up Existing Games",
+                    "{} Set Up Games from Repository",
                     format_icon_colored(NerdFont::Wrench, colors::PEACH)
                 )
             }
@@ -108,7 +108,7 @@ impl FzfSelectable for GameMenuEntry {
                 .bullet("Selecting the save data location")
                 .build(),
             GameMenuEntry::SetupGames => PreviewBuilder::new()
-                .header(NerdFont::Wrench, "Set Up Existing Games")
+                .header(NerdFont::Wrench, "Set Up Games from Repository")
                 .text("Configure games that need setup.")
                 .blank()
                 .text("This helps with:")

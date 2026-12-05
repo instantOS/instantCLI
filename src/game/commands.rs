@@ -95,8 +95,15 @@ pub fn handle_game_command(command: GameCommands, debug: bool) -> Result<()> {
             path,
             sources,
             menu,
+            hide_existing,
             no_cache,
-        } => handle_discover(menu, &map_sources(&sources), path.as_deref(), !no_cache),
+        } => handle_discover(
+            menu,
+            &map_sources(&sources),
+            path.as_deref(),
+            !no_cache,
+            hide_existing,
+        ),
         GameCommands::Sync { game_name, force } => {
             ensure_restic_available()?;
             handle_sync(game_name, force)
@@ -355,13 +362,13 @@ fn handle_init(
         use crate::menu_utils::{DialogOutcome, FzfWrapper};
         match FzfWrapper::builder()
             .header("Backup storage is ready. What next?")
-            .items(vec!["Finish", "Add a game", "Set up games from backups"])
+            .items(vec!["Finish", "Add a game", "Set up games from repository"])
             .select_one()?
         {
             DialogOutcome::Submitted("Add a game") => {
                 GameManager::add_game(AddGameOptions::default())?
             }
-            DialogOutcome::Submitted("Set up games from backups") => {
+            DialogOutcome::Submitted("Set up games from repository") => {
                 setup::setup_uninstalled_games()?
             }
             _ => {}
@@ -394,9 +401,10 @@ fn handle_discover(
     sources: &[DiscoverySource],
     path: Option<&str>,
     use_cache: bool,
+    hide_existing: bool,
 ) -> Result<()> {
     if menu {
-        discover::print_streaming_menu_rows(sources, path, use_cache)
+        discover::print_streaming_menu_rows(sources, path, use_cache, hide_existing)
     } else {
         discover::list_discovered_games(sources, path, use_cache)
     }
