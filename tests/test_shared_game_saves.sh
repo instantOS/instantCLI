@@ -264,6 +264,20 @@ for snapshot in snapshots:
         versions.append(subprocess.check_output(['restic', '-r', repo, 'dump', snapshot['id'], snapshot['paths'][0] + '/card.ps2'], env=env))
 assert b'deck-progress' in versions and b'pc-progress' in versions, versions
 PY
+
+	# Explicit recovery only needs the snapshot ID, even if its save-time tag
+	# cannot be used to rank it against other versions.
+	local recovery="${TEST_ROOT}/recovery"
+	mkdir -p "${recovery}"
+	printf recovered >"${recovery}/card.ps2"
+	local snapshot
+	snapshot="$(RESTIC_PASSWORD=testpass restic -r "${repo}" backup --json \
+		--tag instantgame-group --tag Y2FyZHM= --tag instantgame-parent:root \
+		--tag instantgame-save-time:unknown "${recovery}" |
+		jq -r 'select(.message_type == "summary") | .snapshot_id')"
+	[[ -n "${snapshot}" ]]
+	device_ins "${a}" game group restore cards "${snapshot}" --force
+	assert_file_equals "${a}/cards/card.ps2" recovered
 	echo "Shared game-save synchronization succeeded"
 }
 

@@ -123,13 +123,36 @@ pub fn perform_restore(
     perform_restore_with_view(owner, config, snapshot_id, &mut SnapshotView::default())
 }
 
+/// What a completed restore produced. Reporting stays with the caller: the
+/// plain restore path reports per restore, while conflict resolution folds
+/// the outcome into its own reconciled summary.
+struct RestoredSaves {
+    snapshot_id: String,
+    hostname: String,
+    detail: String,
+}
+
 pub(crate) fn perform_restore_with_view(
     owner: &SaveOwner,
     config: &InstantGameConfig,
     snapshot_id: &str,
     view: &mut SnapshotView,
 ) -> Result<()> {
-    restore_selected(owner, config, snapshot_id, view, true)
+    let restored = restore_selected(owner, config, snapshot_id, view)?;
+    ui::report_with_icon(
+        Level::Success,
+        "game.sync.restore.completed",
+        NerdFont::Download,
+        &format!("{}: Restored saves from {}", owner.name, restored.hostname),
+        json!({
+            "game": owner.name,
+            "snapshot_id": restored.snapshot_id,
+            "hostname": restored.hostname,
+            "action": "restore_completed",
+            "detail": restored.detail,
+        }),
+    );
+    Ok(())
 }
 
 fn restore_selected(
@@ -137,8 +160,7 @@ fn restore_selected(
     config: &InstantGameConfig,
     snapshot_id: &str,
     view: &mut SnapshotView,
-    report_completion: bool,
-) -> Result<()> {
+) -> Result<RestoredSaves> {
     crate::game::removable_storage::ensure_available(owner.save_path.as_path())?;
     let mut snapshots = view.for_owner(config, &owner.id)?;
     let selected = snapshots
@@ -216,7 +238,7 @@ fn restore_selected(
             json!({"game": owner.name, "members": owner.members}),
         );
     }
-    ui::stage(
+    let detail = ui::stage(
         format!(
             "{}: Restoring saves from {}...",
             owner.name, snapshot.hostname
@@ -238,16 +260,11 @@ fn restore_selected(
         // All conflicting versions remain in history for recovery.
         publish_local_choice_with_view(owner, config, view)?;
     }
-    if report_completion {
-        ui::report_with_icon(
-            Level::Success,
-            "game.sync.restore.completed",
-            NerdFont::Download,
-            &format!("{}: Restored saves from {}", owner.name, snapshot.hostname),
-            json!({"game": owner.name, "snapshot_id": snapshot.id, "hostname": snapshot.hostname, "action": "restore_completed"}),
-        );
-    }
-    Ok(())
+    Ok(RestoredSaves {
+        snapshot_id: snapshot.id.clone(),
+        hostname: snapshot.hostname.clone(),
+        detail,
+    })
 }
 
 /// Caller holds the owner lock. Preserve candidates before applying the newest
@@ -277,7 +294,7 @@ pub fn resolve_newest(
         (None, _) => false,
     };
     if use_remote {
-        let (_, snapshot) = newest.context("No remote candidate")?;
+        let (save_time, snapshot) = newest.context("No remote candidate")?;
         // Competing history tips may contain identical bytes. Join their
         // histories without restoring or uploading a redundant recovery copy.
         if let Some(remote) = save_runtime::snapshot_digest(snapshot)
@@ -295,14 +312,14 @@ pub fn resolve_newest(
                 ),
             ));
         }
-        restore_selected(owner, config, &snapshot.id, view, false)?;
+        let restored = restore_selected(owner, config, &snapshot.id, view)?;
         Ok((
             true,
             format!(
                 "{}: Restored newest saves from {} ({}); other versions retained in history",
                 owner.name,
-                snapshot.hostname,
-                save_runtime::snapshot_save_time(snapshot)?.format("%Y-%m-%d %H:%M UTC")
+                restored.hostname,
+                save_time.format("%Y-%m-%d %H:%M UTC")
             ),
         ))
     } else {
