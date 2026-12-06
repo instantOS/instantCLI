@@ -525,11 +525,10 @@ pub fn select_snapshot_interactive(
 
     if snapshots.is_empty() {
         emit(
-            Level::Warn,
+            Level::Info,
             "game.snapshots.none",
             &format!(
-                "{} No snapshots found for game '{game_name}'.\n\nMake sure backups have been created for this game.",
-                char::from(NerdFont::Warning)
+                "No backups yet for '{game_name}'. Checkpoints appear after the first backup."
             ),
             None,
         );

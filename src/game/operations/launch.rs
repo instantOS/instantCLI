@@ -118,25 +118,25 @@ fn launch_without_backups(
     ui: &GameUi,
     owner_lock: crate::game::save_runtime::SaveLock,
 ) -> Result<()> {
-    let warning = crate::game::games::prompts::unconfigured_saves_warning(&game.name);
+    let message = crate::game::games::prompts::save_setup_message(&game.name);
     crate::ui::emit(
-        crate::ui::Level::Warn,
+        crate::ui::Level::Info,
         "game.launch.backups_not_configured",
-        &warning,
+        &message,
         Some(serde_json::json!({"game": game.name, "backups_configured": false})),
     );
-    ui.backups_not_configured(&game.name);
-    if !ui.confirm(&warning, "Launch without backups", "Cancel")? {
+    ui.remind_save_setup(&game.name);
+    if !ui.confirm(&message, "Launch without backups", "Cancel")? {
         return Ok(());
     }
 
     let launch = run_launch_command(game);
     drop(owner_lock);
     after_launch(launch, || {
-        ui.backups_not_configured(&game.name);
-        eprintln!("{warning}");
+        ui.remind_save_setup(&game.name);
+        println!("{message}");
         if ui.confirm(
-            &format!("Set up save backups for '{}' now?\n\nIf the game has created its save files, select their location now. Otherwise choose Later; saves remain unprotected until setup is complete.", game.name),
+            &format!("Set up save backups for '{}' now?\n\nIf the game has created its save files, select their location now. You can also choose Later and set up saves from the game's menu.", game.name),
             "Set up saves", "Later",
         )? {
             ui.configure_saves(&game.name)?;

@@ -132,8 +132,8 @@ fn handle_menu_action(action: MenuAction, state: &mut EditState) -> Result<Flow>
                 }
             } else {
                 println!(
-                    "{} No installation found for this game on this device.",
-                    char::from(NerdFont::Warning)
+                    "{} Choose Set up saves from the game's menu to add a save path.",
+                    char::from(NerdFont::Info)
                 );
             }
         }
@@ -318,7 +318,7 @@ fn build_menu_items(state: &EditState) -> Vec<MenuItem> {
                     "Path",
                     &binding
                         .map(|binding| binding.saves.save_path.display_string())
-                        .unwrap_or_else(|| "Not bound".into()),
+                        .unwrap_or_else(|| "Choose during setup".into()),
                 )
                 .text("Every member shares this history and restores together.")
                 .build_string(),

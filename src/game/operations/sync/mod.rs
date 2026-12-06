@@ -3,7 +3,10 @@ pub(crate) mod execution;
 mod types;
 mod ui;
 
+use std::collections::BTreeSet;
+
 use crate::game::config::{InstallationsConfig, InstantGameConfig};
+use crate::game::ownership::OwnerId;
 use crate::game::utils::validation;
 use crate::ui::Level;
 use crate::ui::nerd_font::NerdFont;
@@ -70,7 +73,7 @@ impl SyncReport {
     /// Describe actual sync results without implying every run created a backup.
     pub fn completion_message(&self) -> String {
         if self.summary.total() == 0 && self.games.is_empty() {
-            return "No games configured for syncing.".to_string();
+            return "No games have a save path set on this device.".to_string();
         }
 
         format!(
@@ -85,7 +88,7 @@ impl SyncReport {
     /// Multi-line summary for interactive menu dialogs.
     pub fn dialog_summary(&self) -> String {
         if self.summary.total() == 0 {
-            return "No games configured for syncing.".to_string();
+            return "No games have a save path set on this device.".to_string();
         }
 
         let mut message = format!(
@@ -237,6 +240,49 @@ pub(crate) fn preview_sync_state(
     Ok(SyncPreview { action, snapshots })
 }
 
+fn report_unconfigured_games(config: &InstantGameConfig, installations: &InstallationsConfig) {
+    let mut unconfigured = Vec::new();
+    let mut private_games = Vec::new();
+    let mut shared_groups = BTreeSet::new();
+    for game in &config.games {
+        let name = game.name.0.as_str();
+        let owner = config.owner_id(name);
+        if installations.owner_saves(&owner).is_ok() {
+            continue;
+        }
+        unconfigured.push(name);
+        match owner {
+            OwnerId::Game(_) => private_games.push(name),
+            OwnerId::Group(id) => {
+                shared_groups.insert(id);
+            }
+        }
+    }
+
+    let mut guidance = Vec::new();
+    if !private_games.is_empty() {
+        guidance.push(format!(
+            "Save setup available for {}. To include a game in Sync All, choose Set up saves from its menu.",
+            private_games.join(", ")
+        ));
+    }
+    if !shared_groups.is_empty() {
+        let groups: Vec<_> = shared_groups.into_iter().collect();
+        guidance.push(format!(
+            "Shared save groups without a local path: {}. To include a group in Sync All, run `ins game group bind <group-id> <save-path>`.",
+            groups.join(", ")
+        ));
+    }
+    if !guidance.is_empty() {
+        ui::report(
+            Level::Info,
+            "game.sync.backups_not_configured",
+            &guidance.join("\n"),
+            json!({"games": unconfigured, "backups_configured": false}),
+        );
+    }
+}
+
 fn sync_configured(
     game_name: Option<String>,
     force: bool,
@@ -248,27 +294,7 @@ fn sync_configured(
 ) -> Result<SyncReport> {
     game_config.validate_ownership(&installations)?;
     if game_name.is_none() && held_owners.is_empty() {
-        let unconfigured: Vec<_> = game_config
-            .games
-            .iter()
-            .filter(|game| {
-                installations
-                    .owner_saves(&game_config.owner_id(&game.name.0))
-                    .is_err()
-            })
-            .map(|game| game.name.0.clone())
-            .collect();
-        if !unconfigured.is_empty() {
-            ui::report(
-                Level::Warn,
-                "game.sync.backups_not_configured",
-                &format!(
-                    "Backups not configured for: {}. These games are not being backed up. Choose Set up saves in each game's menu once its save files exist.",
-                    unconfigured.join(", ")
-                ),
-                json!({"games": unconfigured, "backups_configured": false}),
-            );
-        }
+        report_unconfigured_games(&game_config, &installations);
     }
     let owners_to_sync = match game_name {
         Some(name) => vec![game_config.owner_id(&name)],
@@ -642,7 +668,7 @@ mod tests {
         assert!(report.ensure_success().is_ok());
         assert_eq!(
             report.completion_message(),
-            "No games configured for syncing."
+            "No games have a save path set on this device."
         );
     }
 

@@ -536,8 +536,8 @@ fn history_row(candidate: SetupCandidate) -> GameRow {
             .map(|count| meta_icon_count(NerdFont::BackupRestore, colors::BLUE, count))
             .unwrap_or_default(),
         CandidateCategory::MissingDependencies => meta_icon_count(
-            NerdFont::Warning,
-            colors::YELLOW,
+            candidate.category.icon(),
+            candidate.category.color(),
             candidate.missing_dependencies.len(),
         ),
         CandidateCategory::SnapshotWithoutGame => {

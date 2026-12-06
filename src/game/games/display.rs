@@ -215,8 +215,8 @@ impl GameDetails {
             text.push_str(&installation.render_text());
         } else {
             text.push_str(&format!(
-                "{}  No installation data found for this game.\n",
-                char::from(NerdFont::Warning)
+                "{} Save path can be set from the game's menu.\n",
+                char::from(NerdFont::Info)
             ));
         }
 

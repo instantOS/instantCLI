@@ -46,6 +46,7 @@ def respond():
         open(count_path, 'w').write(str(count + 1))
         rows = text.split('\n')
         assert len(rows) == 7, rows  # five actions, two games
+        assert all('[save setup available]' in plain(row) for row in rows[5:]), rows
         assert 'Ctrl S' in plain(header) and 'sort' in plain(header), header
         if count == 0:
             # Games default to smart ranking; Zeta was launched.
@@ -71,7 +72,7 @@ def respond():
                 'Smart' in row and 'current' in row for row in text.split('\0')
             ), text
             print('submit\n3')  # Alphabetical
-        elif 'Backups not configured for' in plain(header):
+        elif ' start once you set a save path' in plain(header):
             print('submit\n0')  # Launch without backups
         elif 'Set up save backups for' in plain(header):
             print('submit\n1')  # Later
@@ -105,6 +106,8 @@ PY
 		echo "Launching Zeta recorded Alpha" >&2
 		return 1
 	fi
+
+	assert_output_contains "$(ins preview --id game-info --key 'Zeta Game')" 'Save setup available'
 
 	# The scripted fzf asserts the row order and cursor of every game menu.
 	if ! ins game menu >"${TEST_ROOT}/menu" 2>&1; then

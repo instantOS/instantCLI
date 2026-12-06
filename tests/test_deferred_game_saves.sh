@@ -34,7 +34,7 @@ header = args[args.index('--header') + 1] if '--header' in args else ''
 if '--print-query' in args:
     print(os.environ['TEST_SAVE_PATH'])
 elif '--read0' in args:
-    if "Backups not configured for" in header:
+    if "Save backups for 'New Wine Game' start" in header:
         choice = 0 if os.environ['TEST_ALLOW_LAUNCH'] == '1' else 1
     elif "Set up save backups for" in header:
         choice = 0 if os.environ['TEST_SETUP_NOW'] == '1' else 1
@@ -54,7 +54,7 @@ PY
 	local output
 	output="$(ins game add --name 'New Wine Game' --skip-save-setup \
 		--launch-command 'mkdir -p "$TEST_SAVE_PATH"; printf progress > "$TEST_SAVE_PATH/save.dat"; touch "$TEST_LAUNCH_MARKER"' 2>&1)"
-	assert_output_contains "${output}" "Backups not configured"
+	assert_output_contains "${output}" "Save backups for 'New Wine Game' start"
 	assert_output_contains "${output}" "Set up saves"
 	python3 - "${XDG_CONFIG_HOME}/instant/games" <<'PY'
 import pathlib, sys, tomllib
@@ -62,7 +62,7 @@ root = pathlib.Path(sys.argv[1])
 assert tomllib.loads((root / 'games.toml').read_text())['games'][0]['launch_command']
 assert not tomllib.loads((root / 'installations.toml').read_text()).get('installations')
 PY
-	# Declining the first-launch warning must not execute the launcher or create saves.
+	# Declining the launch confirmation must not execute the launcher or create saves.
 	ins game launch 'New Wine Game' >"${TEST_ROOT}/declined" 2>&1
 	[[ ! -e "${TEST_LAUNCH_MARKER}" && ! -e "${TEST_SAVE_PATH}" ]]
 
@@ -70,10 +70,10 @@ PY
 	export TEST_ALLOW_LAUNCH=1
 	ins game launch 'New Wine Game' >"${TEST_ROOT}/unbacked" 2>&1
 	assert_file_equals "${TEST_SAVE_PATH}/save.dat" progress
-	assert_output_contains "$(cat "${TEST_ROOT}/unbacked")" "Backups not configured"
+	assert_output_contains "$(cat "${TEST_ROOT}/unbacked")" "Save backups for 'New Wine Game' start"
 	[[ ! -s "${TEST_RESTIC_CALLS}" ]]
 	output="$(ins game sync 2>&1)"
-	assert_output_contains "${output}" "Backups not configured for: New Wine Game"
+	assert_output_contains "${output}" "Save setup available for New Wine Game"
 
 	# Setup after the next launch binds the generated save directory and backs up its contents.
 	export TEST_SETUP_NOW=1

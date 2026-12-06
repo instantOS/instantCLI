@@ -69,10 +69,10 @@ impl GameUi {
         }
     }
 
-    pub(super) fn backups_not_configured(&self, game_name: &str) {
+    pub(super) fn remind_save_setup(&self, game_name: &str) {
         self.notify(
-            "Backups not configured",
-            &crate::game::games::prompts::unconfigured_saves_warning(game_name),
+            "Save setup available",
+            &crate::game::games::prompts::save_setup_message(game_name),
         );
     }
     #[cfg(test)]

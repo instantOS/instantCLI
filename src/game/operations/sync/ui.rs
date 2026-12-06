@@ -68,7 +68,7 @@ pub(super) fn no_games_configured() {
     report(
         Level::Info,
         "game.sync.none",
-        "No save owners configured for syncing.",
+        "No games have a save path set on this device.",
         json!({"action": "no_games"}),
     );
     report(

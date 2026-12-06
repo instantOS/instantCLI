@@ -15,8 +15,8 @@ pub enum GameSort {
     /// Games launched recently or often first, ranked by frecency. Games
     /// that were never launched follow alphabetically.
     Smart,
-    /// Games with save backups configured on this device first.
-    Installed,
+    /// Games with a save path set on this device first.
+    SavePathFirst,
     /// Games from A to Z.
     Alphabetical,
 }
@@ -29,7 +29,7 @@ impl Default for GameSort {
 }
 
 impl MenuSort for GameSort {
-    const ALL: &'static [Self] = &[Self::Smart, Self::Installed, Self::Alphabetical];
+    const ALL: &'static [Self] = &[Self::Smart, Self::SavePathFirst, Self::Alphabetical];
 
     const GAMEPAD_NAVIGATION: bool = true;
 
@@ -40,7 +40,7 @@ impl MenuSort for GameSort {
     fn label(self) -> &'static str {
         match self {
             Self::Smart => "Smart",
-            Self::Installed => "Installed first",
+            Self::SavePathFirst => "Save paths first",
             Self::Alphabetical => "Alphabetical",
         }
     }
@@ -48,7 +48,7 @@ impl MenuSort for GameSort {
     fn icon(self) -> NerdFont {
         match self {
             Self::Smart => NerdFont::Clock,
-            Self::Installed => NerdFont::CheckCircle,
+            Self::SavePathFirst => NerdFont::CheckCircle,
             Self::Alphabetical => NerdFont::List,
         }
     }
@@ -56,9 +56,7 @@ impl MenuSort for GameSort {
     fn detail(self) -> &'static str {
         match self {
             Self::Smart => "Games you launched recently or often are listed first.",
-            Self::Installed => {
-                "Games with save backups configured on this device are listed first."
-            }
+            Self::SavePathFirst => "Games with a save path set on this device are listed first.",
             Self::Alphabetical => "Games are listed from A to Z.",
         }
     }
@@ -66,7 +64,7 @@ impl MenuSort for GameSort {
     fn note(self) -> &'static str {
         match self {
             Self::Smart => "Games that were never launched follow alphabetically.",
-            Self::Installed => "Each group is alphabetical.",
+            Self::SavePathFirst => "Each group is alphabetical.",
             Self::Alphabetical => "Usage history is ignored.",
         }
     }
@@ -85,8 +83,8 @@ pub fn sort_games(
     let mut games = games;
     games.sort_by(|left, right| {
         let (
-            GameMenuEntry::Game(left_name, left_installed),
-            GameMenuEntry::Game(right_name, right_installed),
+            GameMenuEntry::Game(left_name, left_has_path),
+            GameMenuEntry::Game(right_name, right_has_path),
         ) = (left, right)
         else {
             return Ordering::Equal;
@@ -96,7 +94,7 @@ pub fn sort_games(
             GameSort::Smart => score(right_name)
                 .total_cmp(&score(left_name))
                 .then_with(by_name),
-            GameSort::Installed => right_installed.cmp(left_installed).then_with(by_name),
+            GameSort::SavePathFirst => right_has_path.cmp(left_has_path).then_with(by_name),
             GameSort::Alphabetical => by_name(),
         }
     });
@@ -110,7 +108,7 @@ mod tests {
     fn games(names: &[(&str, bool)]) -> Vec<GameMenuEntry> {
         names
             .iter()
-            .map(|(name, installed)| GameMenuEntry::Game((*name).to_string(), *installed))
+            .map(|(name, has_path)| GameMenuEntry::Game((*name).to_string(), *has_path))
             .collect()
     }
 
@@ -146,7 +144,7 @@ mod tests {
     }
 
     #[test]
-    fn installed_lists_backed_up_games_first() {
+    fn save_path_sort_lists_games_with_a_path_first() {
         let ordered = sort_games(
             games(&[
                 ("zeta", false),
@@ -154,7 +152,7 @@ mod tests {
                 ("Beta", true),
                 ("Alpha", true),
             ]),
-            GameSort::Installed,
+            GameSort::SavePathFirst,
             |_| 0.0,
         );
 

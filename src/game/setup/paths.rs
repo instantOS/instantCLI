@@ -213,13 +213,7 @@ pub(super) fn choose_installation_path_with_discovery(
                 snapshot_path: None,
             })),
         },
-        DialogOutcome::Cancelled => {
-            println!(
-                "{} No path selected. Setup cancelled.",
-                char::from(NerdFont::Warning)
-            );
-            Ok(None)
-        }
+        DialogOutcome::Cancelled => Ok(None),
     }
 }
 

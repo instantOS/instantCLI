@@ -114,9 +114,9 @@ impl GameManager {
             println!("Game configuration saved with save path: {path}");
         } else {
             crate::ui::emit(
-                crate::ui::Level::Warn,
+                crate::ui::Level::Info,
                 "game.add.backups_not_configured",
-                &super::prompts::unconfigured_saves_warning(&details.name),
+                &super::prompts::save_setup_message(&details.name),
                 Some(serde_json::json!({"game": details.name, "backups_configured": false})),
             );
         }

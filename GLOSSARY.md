@@ -35,3 +35,19 @@ _Avoid_: Bridge
 **Installation plan**:
 The validated choices and resolved system requirements used to install the selected system on its target disk.
 _Avoid_: Raw answers
+
+# Game Manager
+
+The game manager keeps a list of games and syncs their saves across devices.
+
+## Language
+
+**Tracked game**:
+A game in the game manager's list. It can have a launch command before save backups are set up.
+
+**Save setup**:
+Choosing the location of a game's save file or directory on the current device. "Save path set" means a location has been chosen, including when a game uses a shared save group.
+_Avoid_: Installed, when referring to save setup.
+
+**Backup**:
+A saved version of game saves in the backup repository. The first backup can be created once save files are present.

@@ -109,19 +109,14 @@ fn action_setup_item(game_name: &str) -> GameActionItem {
     GameActionItem {
         display: format!(
             "{} Set up saves",
-            format_icon_colored(NerdFont::Wrench, colors::PEACH)
+            format_icon_colored(NerdFont::Wrench, colors::LAVENDER)
         ),
         action: GameAction::Setup,
         preview: PreviewBuilder::new()
-            .header(NerdFont::Wrench, "Setup Game")
+            .header(NerdFont::Wrench, "Set Up Saves")
             .text(&format!(
-                "Configure save path for '{}' on this device.",
-                game_name
+                "Choose where {game_name} stores its saves on this device to enable backups."
             ))
-            .blank()
-            .text(
-                "Backups not configured. Saves are not backed up until you select their location.",
-            )
             .build(),
         keywords: vec![],
     }
@@ -141,12 +136,7 @@ fn action_launch_item(game_name: &str, state: &GameState) -> GameActionItem {
     } else {
         builder = builder
             .blank()
-            .line(
-                colors::YELLOW,
-                Some(NerdFont::Warning),
-                "No launch command configured.",
-            )
-            .subtext("Pressing Launch will offer to build one.");
+            .subtext("Choose Launch to build a launch command.");
     }
 
     GameActionItem {
@@ -154,7 +144,7 @@ fn action_launch_item(game_name: &str, state: &GameState) -> GameActionItem {
             "{} Launch{}",
             format_icon_colored(NerdFont::Rocket, colors::GREEN),
             if state.needs_setup {
-                " (not backed up)"
+                " without backups"
             } else {
                 ""
             }
@@ -188,7 +178,9 @@ fn action_edit_item(game_name: &str, state: &GameState) -> GameActionItem {
             .line(colors::MAUVE, Some(NerdFont::Desktop), "installations.toml")
             .field_indented("Save Path", path);
     } else {
-        builder = builder.blank().subtext("No installation on this device");
+        builder = builder
+            .blank()
+            .subtext("Choose Set up saves to add a save path on this device.");
     }
 
     GameActionItem {
@@ -287,13 +279,13 @@ fn action_steam_item(game_name: &str) -> GameActionItem {
     let is_in_steam = steam::is_game_in_steam(game_name).unwrap_or(false);
     let status_text = if is_in_steam {
         format!(
-            "{} Already in Steam Library",
+            "{} Steam shortcut added",
             format_icon_colored(NerdFont::Check, colors::GREEN)
         )
     } else {
         format!(
-            "{} Not in Steam Library",
-            format_icon_colored(NerdFont::Cross, colors::RED)
+            "{} No Steam shortcut yet",
+            format_icon_colored(NerdFont::Info, colors::SUBTEXT0)
         )
     };
 
@@ -325,8 +317,7 @@ fn action_steam_item(game_name: &str) -> GameActionItem {
 
     let preview = builder
         .blank()
-        .text("The shortcut will launch the game through ins,")
-        .text("which automatically syncs saves before and after.")
+        .text("The shortcut launches the game through ins and syncs saves when backups are set up.")
         .blank()
         .subtext("Note: Restart Steam after adding to see the shortcut.")
         .build();
@@ -346,13 +337,13 @@ fn action_desktop_item(game_name: &str) -> GameActionItem {
     let is_on_desktop = desktop::is_game_on_desktop(game_name).unwrap_or(false);
     let status_text = if is_on_desktop {
         format!(
-            "{} Already on Desktop",
+            "{} Desktop shortcut added",
             format_icon_colored(NerdFont::Check, colors::GREEN)
         )
     } else {
         format!(
-            "{} Not on Desktop",
-            format_icon_colored(NerdFont::Cross, colors::RED)
+            "{} No desktop shortcut yet",
+            format_icon_colored(NerdFont::Info, colors::SUBTEXT0)
         )
     };
 
@@ -371,8 +362,7 @@ fn action_desktop_item(game_name: &str) -> GameActionItem {
 
     let preview = builder
         .blank()
-        .text("Creates a .desktop file that launches the game through ins,")
-        .text("which automatically syncs saves before and after.")
+        .text("The shortcut launches the game through ins and syncs saves when backups are set up.")
         .blank()
         .subtext("The shortcut will be placed on your Desktop if possible,")
         .subtext("otherwise in the applications menu.")

@@ -189,8 +189,8 @@ impl CandidateCategory {
 
     fn color(self) -> &'static str {
         match self {
-            CandidateCategory::MissingInstallation => colors::PEACH,
-            CandidateCategory::MissingDependencies => colors::YELLOW,
+            CandidateCategory::MissingInstallation => colors::LAVENDER,
+            CandidateCategory::MissingDependencies => colors::TEAL,
             CandidateCategory::SnapshotWithoutGame => colors::BLUE,
             CandidateCategory::InstallationWithoutGame => colors::MAUVE,
         }
@@ -510,7 +510,7 @@ impl SetupCandidate {
     fn status_text(&self) -> String {
         match self.category {
             CandidateCategory::MissingInstallation => {
-                "Game listed · choose where its saves live".to_string()
+                "Save setup available on this device".to_string()
             }
             CandidateCategory::MissingDependencies => {
                 let missing = self.missing_dependencies.len();
@@ -1100,7 +1100,7 @@ mod tests {
         assert!(text.contains('─'), "missing the styled header: {text}");
         assert!(text.contains("Setup steps"));
         assert!(text.contains("• Choose the save location on this device"));
-        assert!(text.contains("Game listed · choose where its saves live"));
+        assert!(text.contains("Save setup available on this device"));
         assert!(text.contains("Press Enter to choose where this game stores its saves."));
         assert!(!text.contains("GAME OVERVIEW"));
 

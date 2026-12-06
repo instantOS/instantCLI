@@ -5,14 +5,14 @@ use crate::menu_utils::{
     ConfirmResult, DialogOutcome, FilePickerScope, FzfSelectable, FzfWrapper, HeaderBuilder,
     PathInputBuilder, PathInputSelection,
 };
-use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored, format_with_color};
+use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
 use crate::ui::preview::PreviewBuilder;
 use anyhow::{Result, anyhow};
 
-pub(crate) fn unconfigured_saves_warning(game_name: &str) -> String {
+pub(crate) fn save_setup_message(game_name: &str) -> String {
     format!(
-        "Backups not configured for '{game_name}'. Saves will not be backed up or restored until you configure their location.\n\nLaunch the game once to create its save files, then choose Set up saves in the game menu."
+        "Save backups for '{game_name}' start once you set a save path on this device.\n\nChoose Set up saves in the game's menu when you're ready. If the game hasn't created its saves yet, launch it first."
     )
 }
 
@@ -27,13 +27,12 @@ impl FzfSelectable for SaveSetupChoice {
     fn fzf_display_text(&self) -> String {
         match self {
             Self::Configure => format!(
-                "{} Configure save backups now",
+                "{} Set up saves now",
                 format_icon_colored(NerdFont::CloudSync, colors::GREEN)
             ),
             Self::Later => format!(
-                "{} Set up saves later {}",
-                format_icon_colored(NerdFont::Warning, colors::YELLOW),
-                format_with_color("(not backed up)", colors::YELLOW)
+                "{} Set up saves later",
+                format_icon_colored(NerdFont::Clock, colors::LAVENDER)
             ),
             Self::Back => format!("{} Back", format_back_icon()),
         }
@@ -51,7 +50,7 @@ impl FzfSelectable for SaveSetupChoice {
     fn fzf_preview(&self) -> crate::menu_utils::FzfPreview {
         match self {
             Self::Configure => PreviewBuilder::new()
-                .header(NerdFont::CloudSync, "Configure Save Backups")
+                .header(NerdFont::CloudSync, "Set Up Saves Now")
                 .text("Choose the file or directory containing this game's saves.")
                 .blank()
                 .bullet("Browse for save data or enter its exact path")
@@ -60,17 +59,10 @@ impl FzfSelectable for SaveSetupChoice {
                 .subtext("Only the selected save data will be tracked.")
                 .build(),
             Self::Later => PreviewBuilder::new()
-                .header(NerdFont::Warning, "Set Up Saves Later")
-                .text("Keep the game and launch command without a save path.")
+                .header(NerdFont::Clock, "Set Up Saves Later")
+                .text("Add the game now and choose its save path when you're ready.")
                 .blank()
-                .line(
-                    colors::YELLOW,
-                    Some(NerdFont::Warning),
-                    "Saves will not be backed up.",
-                )
-                .blank()
-                .text("Run the game once to create its save files, then")
-                .text("choose Set up saves in the game's menu.")
+                .text("Backups begin after you set up saves on this device.")
                 .blank()
                 .subtext("You'll also be offered save setup after launching.")
                 .build(),
@@ -110,7 +102,7 @@ pub(crate) fn get_optional_save_path(game_name: &str) -> Result<DialogOutcome<Op
             }
             DialogOutcome::Submitted(SaveSetupChoice::Later) => {
                 if FzfWrapper::builder()
-                    .confirm(unconfigured_saves_warning(game_name))
+                    .confirm(save_setup_message(game_name))
                     .yes_text("Add without backups")
                     .no_text("Go back")
                     .confirm_dialog()?

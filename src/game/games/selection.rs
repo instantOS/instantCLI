@@ -1,3 +1,4 @@
+use crate::common::shell::shell_quote;
 use crate::game::config::{Game, InstallationsConfig, InstantGameConfig, PathContentKind};
 use crate::game::frecency::LaunchHistory;
 use crate::game::menu::sort::{GameSort, sort_games};
@@ -17,7 +18,7 @@ use anyhow::{Context, Result};
 /// Menu entry for game selection - can be a game or a special action
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GameMenuEntry {
-    Game(String, bool), // name, is_installed (has local installation)
+    Game(String, bool), // name, has_local_save_path
     SetupGames,
     SyncAll,
     AddMenuToSteam,
@@ -28,17 +29,14 @@ pub enum GameMenuEntry {
 impl FzfSelectable for GameMenuEntry {
     fn fzf_display_text(&self) -> String {
         match self {
-            GameMenuEntry::Game(name, is_installed) => {
-                let badge = if *is_installed {
-                    format!(" {}", format_with_color("[installed]", colors::GREEN))
+            GameMenuEntry::Game(name, has_local_save_path) => {
+                let badge = if *has_local_save_path {
+                    format_with_color("[save path set]", colors::GREEN)
                 } else {
-                    format!(
-                        " {}",
-                        format_with_color("[backups not configured]", colors::YELLOW)
-                    )
+                    format_with_color("[save setup available]", colors::SUBTEXT0)
                 };
                 format!(
-                    "{} {}{}",
+                    "{} {} {}",
                     format_icon_colored(NerdFont::Gamepad, colors::MAUVE),
                     name,
                     badge
@@ -94,22 +92,16 @@ impl FzfSelectable for GameMenuEntry {
                 .header(NerdFont::Wrench, "Set Up Games")
                 .text("Find games on this device and in your backup repository.")
                 .blank()
-                .text("This helps with:")
-                .bullet("Adding a game found on this device")
-                .bullet("Reusing backups from another machine")
-                .bullet("Games registered but missing save paths")
-                .bullet("Games with pending dependencies")
+                .bullet("Add games found on this device")
+                .bullet("Reuse backups from another device")
+                .bullet("Set up save backups for games already in your list")
+                .bullet("Install game dependencies")
                 .build(),
             GameMenuEntry::SyncAll => PreviewBuilder::new()
                 .header(NerdFont::CloudSync, "Sync All Games")
-                .text("Sync save data for all configured games.")
+                .text("Sync saves for games with a save path set on this device.")
                 .blank()
-                .text("This will:")
-                .bullet("Backup local saves if they're newer")
-                .bullet("Restore from snapshots if they're newer")
-                .bullet("Skip games that are already up-to-date")
-                .blank()
-                .subtext("Games without installations will be skipped.")
+                .text("Compares local saves with repository backups and uploads or restores as needed.")
                 .build(),
             GameMenuEntry::AddMenuToSteam => PreviewBuilder::new()
                 .header(NerdFont::Steam, "Add Menu to Steam")
@@ -248,7 +240,11 @@ impl Game {
                     .field("Save path", &binding.saves.save_path.display_string())
                     .text("Restoring rolls back the whole shared group."),
                 None => builder
-                    .text("Backups not configured: shared saves are not bound on this device."),
+                    .text("Set a local save path to use this group's backups on this device.")
+                    .subtext(&format!(
+                        "ins game group bind {} <save-path>",
+                        shell_quote(group)
+                    )),
             };
             return builder.build_string();
         }
@@ -295,18 +291,13 @@ impl Game {
                 .separator()
                 .blank()
                 .line(
-                    colors::YELLOW,
-                    Some(NerdFont::Warning),
-                    "Backups not configured",
+                    colors::LAVENDER,
+                    Some(NerdFont::Wrench),
+                    "Save setup available",
                 )
                 .blank()
-                .text("Saves on this device are not backed up or restored.")
-                .blank()
-                .text("Launch the game once if its save files don't exist yet.")
-                .text("Then choose \"Set up saves\" from its menu. You'll")
-                .text("be prompted to:")
-                .bullet("Locate the game's save data directory")
-                .bullet("Optionally restore from existing backups");
+                .text("Choose Set up saves in the game's menu to enable backups on this device.")
+                .subtext("If the game hasn't created its save files yet, launch it first.");
         }
 
         // Game dependencies (from config)
@@ -392,15 +383,14 @@ pub(crate) fn menu_entries(
         GameMenuEntry::CloseMenu,
     ];
 
-    // Add all games with installation status
     let games = config
         .games
         .iter()
         .map(|game| {
-            let is_installed = config
-                .resolve_owner(installations, &config.owner_id(&game.name.0))
+            let has_local_save_path = installations
+                .owner_saves(&config.owner_id(&game.name.0))
                 .is_ok();
-            GameMenuEntry::Game(game.name.0.clone(), is_installed)
+            GameMenuEntry::Game(game.name.0.clone(), has_local_save_path)
         })
         .collect();
     entries.extend(sort_games(games, sort, score));
@@ -541,7 +531,13 @@ mod tests {
         assert_eq!(
             entries[5],
             GameMenuEntry::Game("Alpha".into(), true),
-            "installation status is kept for the installed order"
+            "the game with a local save path is marked for sorting"
+        );
+        assert!(entries[5].fzf_display_text().contains("[save path set]"));
+        assert!(
+            entries[6]
+                .fzf_display_text()
+                .contains("[save setup available]")
         );
         Ok(())
     }
@@ -590,7 +586,7 @@ mod tests {
         record_launch("Zeta");
         let mut cursor = MenuCursor::new();
         let mut sort = GameSort::default();
-        // Installed is the third row of the sort chooser, after Back. It puts
+        // Save paths first is the third row of the sort chooser. It puts
         // Alpha first, so Zeta moves from index 5 to index 6.
         let _mock = MockQueue::new()
             .keybind_action("ctrl-s", vec![5])
@@ -600,7 +596,7 @@ mod tests {
 
         assert_eq!(select_game_menu_entry(&mut cursor, &mut sort)?, None);
 
-        assert_eq!(sort, GameSort::Installed);
+        assert_eq!(sort, GameSort::SavePathFirst);
         let entries = current_entries(sort)?;
         assert_eq!(game_names(&entries), ["Alpha", "Zeta"]);
         assert_eq!(cursor.initial_index(&entries), Some(6));

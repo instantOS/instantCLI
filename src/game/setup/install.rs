@@ -12,7 +12,7 @@ use crate::game::utils::safeguards::{PathUsage, ensure_safe_path};
 use crate::game::utils::save_files::get_save_directory_info;
 use crate::menu::protocol;
 use crate::menu_utils::{ConfirmResult, DialogOutcome, FzfSelectable, FzfWrapper, HeaderBuilder};
-use crate::ui::catppuccin::{colors, format_icon_colored, format_with_color};
+use crate::ui::catppuccin::{colors, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
 use crate::ui::prelude::*;
 
@@ -86,11 +86,11 @@ pub(super) fn setup_single_game_with_discovered_path(
             },
             None => {
                 emit(
-                    Level::Warn,
+                    Level::Info,
                     "game.setup.cancelled",
                     &format!(
                         "{} Setup cancelled for game '{game_name}'.",
-                        char::from(NerdFont::Warning)
+                        char::from(NerdFont::Info)
                     ),
                     None,
                 );
@@ -118,22 +118,22 @@ impl SnapshotSelection {
     fn announce(&self, game_name: &str, discovered_save_path: Option<&str>) {
         if self.snapshot_count == 0 {
             emit(
-                Level::Warn,
+                Level::Info,
                 "game.setup.no_snapshots",
                 &format!(
-                    "{} No snapshots found for game '{game_name}'.",
-                    char::from(NerdFont::Warning)
+                    "{} No backups yet for '{game_name}'.",
+                    char::from(NerdFont::Info)
                 ),
                 None,
             );
             emit_discovered_or_manual_hint(discovered_save_path, "game.setup.hint.add");
         } else if self.unique_paths.is_empty() {
             emit(
-                Level::Warn,
+                Level::Info,
                 "game.setup.no_paths",
                 &format!(
-                    "{} No save paths found in snapshots for game '{game_name}'.",
-                    char::from(NerdFont::Warning)
+                    "{} Choose a local save path for '{game_name}' to use its backups.",
+                    char::from(NerdFont::Info)
                 ),
                 None,
             );
@@ -415,11 +415,11 @@ fn select_save_action(
 
 fn cancel_setup(game_name: &str) -> FinalizeOutcome {
     emit(
-        Level::Warn,
+        Level::Info,
         "game.setup.cancelled",
         &format!(
             "{} Setup cancelled for game '{game_name}'.",
-            char::from(NerdFont::Warning)
+            char::from(NerdFont::Info)
         ),
         None,
     );
@@ -465,9 +465,8 @@ impl FzfSelectable for MissingPathChoice {
     fn fzf_display_text(&self) -> String {
         match self.kind {
             MissingPathChoiceKind::UseAnyway => format!(
-                "{} Use this path anyway {}",
-                format_icon_colored(NerdFont::Folder, colors::YELLOW),
-                format_with_color("(create it manually later)", colors::YELLOW)
+                "{} Keep this path",
+                format_icon_colored(NerdFont::Folder, colors::LAVENDER)
             ),
             MissingPathChoiceKind::Reselect => format!(
                 "{} Choose a different save path",
@@ -492,17 +491,10 @@ impl FzfSelectable for MissingPathChoice {
     fn fzf_preview(&self) -> protocol::FzfPreview {
         let builder = match self.kind {
             MissingPathChoiceKind::UseAnyway => PreviewBuilder::new()
-                .header(NerdFont::Folder, "Use This Path Anyway")
-                .text(&format!(
-                    "Keep '{}' as the {} even though it does not exist on disk yet.",
-                    self.display, self.label
-                ))
+                .header(NerdFont::Folder, "Keep This Path")
+                .text(&format!("Save '{}' as the {}.", self.display, self.label))
                 .blank()
-                .line(
-                    colors::YELLOW,
-                    Some(NerdFont::Warning),
-                    "Create it manually before the game can use it.",
-                ),
+                .subtext("Create the directory later if the game doesn't create it."),
             MissingPathChoiceKind::Reselect => PreviewBuilder::new()
                 .header(NerdFont::Edit, "Choose a Different Save Path")
                 .text(
@@ -530,7 +522,7 @@ fn resolve_missing_path(display: &str, label: &str) -> Result<MissingPathChoiceK
         .header(
             HeaderBuilder::new(
                 NerdFont::Question,
-                format!("{label} '{display}' does not exist"),
+                format!("{label} '{display}' hasn't been created"),
             )
             .subtitle("What would you like to do?")
             .build(),
@@ -553,10 +545,8 @@ fn prepare_save_path(
 ) -> Result<PathPreparationOutcome> {
     if kind.is_directory() {
         if !save_path.as_path().exists() {
-            match FzfWrapper::confirm(&format!(
-                "Save path '{display}'\ndoes not exist. Would you like to create it?"
-            ))
-            .map_err(|e| anyhow!("Failed to get confirmation: {e}"))?
+            match FzfWrapper::confirm(&format!("Create the save directory '{display}' now?"))
+                .map_err(|e| anyhow!("Failed to get confirmation: {e}"))?
             {
                 ConfirmResult::Yes => {
                     fs::create_dir_all(save_path.as_path())
@@ -599,7 +589,7 @@ fn prepare_save_path(
             && !parent.exists()
         {
             match FzfWrapper::confirm(&format!(
-                "Parent directory '{}' does not exist. Create it?",
+                "Create the parent directory '{}' now?",
                 parent.display()
             ))
             .map_err(|e| anyhow!("Failed to confirm parent directory creation: {e}"))?
@@ -814,8 +804,8 @@ mod tests {
             (
                 MissingPathChoiceKind::UseAnyway,
                 NerdFont::Folder,
-                colors::YELLOW,
-                "Use This Path Anyway",
+                colors::LAVENDER,
+                "Keep This Path",
             ),
             (
                 MissingPathChoiceKind::Reselect,
@@ -847,8 +837,8 @@ mod tests {
             "~/.config/game",
         );
         let text = plain_preview(&keep);
-        assert!(text.contains("Keep '~/.config/game' as the Save directory"));
-        assert!(text.contains("Create it manually before the game can use it."));
+        assert!(text.contains("Save '~/.config/game' as the Save directory"));
+        assert!(text.contains("Create the directory later if the game doesn't create it."));
     }
 
     #[test]

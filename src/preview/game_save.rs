@@ -27,7 +27,7 @@ pub(crate) fn render_game_save_preview_streaming(ctx: &PreviewContext) -> Result
 
 fn render_game_save_preview_impl(ctx: &PreviewContext, writer: &mut PreviewWriter) -> Result<()> {
     let Some(key) = ctx.key() else {
-        writer.header(NerdFont::Warning, "No game selected");
+        writer.header(NerdFont::Gamepad, "Select a game");
         return Ok(());
     };
 
@@ -68,20 +68,16 @@ fn render_game_save_preview_impl(ctx: &PreviewContext, writer: &mut PreviewWrite
         return Ok(());
     };
     let path = Path::new(save_path);
-    if !path.exists() {
-        writer
-            .line(
-                colors::RED,
-                Some(NerdFont::Warning),
-                "Detected path does not exist",
-            )
-            .blank()
-            .subtext(save_path);
-        return Ok(());
-    }
-
-    let metadata =
-        fs::metadata(path).with_context(|| format!("Failed to stat {}", path.display()))?;
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            writer
+                .text("No save files at this path yet.")
+                .subtext("If the game hasn't created its saves, launch it first.");
+            return Ok(());
+        }
+        Err(error) => return Err(error).with_context(|| format!("Checking {}", path.display())),
+    };
     let modified = metadata
         .modified()
         .ok()

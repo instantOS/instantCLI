@@ -43,6 +43,13 @@ save_group = "cards"
 id = "cards"
 name = "Shared PS2 cards"
 EOF
+		if [[ "${device}" == "${b}" ]]; then
+			local unbound
+			unbound="$(device_ins "${b}" game sync)"
+			assert_output_contains "${unbound}" "Shared save groups without a local path: cards"
+			assert_output_contains "${unbound}" "ins game group bind <group-id> <save-path>"
+			[[ "${unbound}" != *"choose Set up saves"* ]]
+		fi
 		cat >"${device}/config/instant/games/installations.toml" <<EOF
 [[save_groups]]
 id = "cards"
