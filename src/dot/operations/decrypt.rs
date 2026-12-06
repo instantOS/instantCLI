@@ -34,7 +34,7 @@ pub fn decrypt_dotfile(
     let plaintext = crate::dot::encryption::decrypt_file_to_bytes(&ctx.cipher_path, &identities)
         .with_context(|| {
             format!(
-                "decrypting {} — please verify that your encryption key is in ~/.config/instant/encryption/identities/ or set $AGE_IDENTITY",
+                "decrypting {}: please verify that your encryption key is in ~/.config/instant/encryption/identities/ or set $AGE_IDENTITY",
                 ctx.cipher_path.display()
             )
         })?;

@@ -21,6 +21,7 @@ pub(crate) const MIN_FZF_VERSION: (u32, u32, u32) = (0, 71, 0);
 pub use crate::ui::preview::FzfPreview;
 pub use cursor::MenuCursor;
 pub use file_picker::{FilePickerBuilder, FilePickerScope};
+pub(crate) use fzf::styled_separator_label;
 pub use fzf::{
     ChecklistAction, ChecklistResult, ChoiceFrame, ChoiceRow, ChoiceUpdates, ConfirmResult,
     DecodedStreamingMenuItem, DialogOutcome, FzfSelectable, FzfWrapper, GamepadButton, Header,

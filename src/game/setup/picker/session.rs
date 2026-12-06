@@ -74,6 +74,7 @@ impl Session {
                 Action::Manual => matches!(self.handle_manual()?, Flow::Done),
                 Action::Local(key) => matches!(self.handle_local(&key)?, Flow::Done),
                 Action::Existing(name) => matches!(self.handle_existing(&name)?, Flow::Done),
+                Action::Heading => false,
             };
             if done {
                 return Ok(());

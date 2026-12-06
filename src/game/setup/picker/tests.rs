@@ -2,14 +2,15 @@ use std::collections::BTreeSet;
 
 use anyhow::Result;
 
-use crate::game::config::{DiscoveryLink, InstallationsConfig};
+use crate::game::config::{DiscoveryLink, InstallationsConfig, InstantGameConfig};
 use crate::game::games::discover::DiscoveredGameRecord;
 use crate::game::platforms::discovery::DiscoveryLaunchHint;
 use crate::game::setup::catalog::{Histories, discovery_key};
 use crate::game::setup::restic::SnapshotOverview;
-use crate::menu_utils::MockQueue;
+use crate::menu_utils::{FzfSelectable, MockQueue};
+use crate::ui::nerd_font::NerdFont;
 
-use super::model::{matches, trusted_match};
+use super::model::{Action, FrameInput, LocalScan, frame, matches, trusted_match};
 use super::view::{HistoryChoice, choose_history};
 
 fn witcher() -> DiscoveredGameRecord {
@@ -25,6 +26,81 @@ fn witcher() -> DiscoveredGameRecord {
         existing: false,
         tracked_name: None,
     }
+}
+
+#[test]
+fn setup_frame_groups_games_and_labels_actions() -> Result<()> {
+    let config = InstantGameConfig::default();
+    let installations = InstallationsConfig::default();
+    let local = LocalScan::idle();
+    let histories = Histories::new();
+    let repo_result = Ok(histories);
+    let frame = frame(FrameInput {
+        config: &config,
+        installations: &installations,
+        local: &local,
+        repo_result: Some(&repo_result),
+        cached: None,
+        repo_key: "repo",
+        scanning_directory: false,
+        discovery_finished: true,
+    });
+    let rows: Vec<_> = frame.rows.iter().map(|row| row.item()).collect();
+    let row = |id: &str| {
+        rows.iter()
+            .find(|row| row.id == id)
+            .unwrap_or_else(|| panic!("missing row {id}"))
+    };
+
+    assert_eq!(row("section:games").action, Action::Heading);
+    assert!(!row("section:games").fzf_is_selectable());
+    assert!(row("scan").label.contains(char::from(NerdFont::FolderOpen)));
+    assert!(row("manual").label.contains(char::from(NerdFont::Edit)));
+    assert!(row("back").label.contains(char::from(NerdFont::ArrowLeft)));
+    let status = frame.status.as_deref().expect("missing status line");
+    assert!(status.contains(char::from(NerdFont::CheckCircle)));
+    assert!(status.contains("Repository checked"));
+    Ok(())
+}
+
+#[test]
+fn local_rows_put_platform_and_backup_icons_after_the_name() -> Result<()> {
+    let local = LocalScan::with_records(vec![witcher()]);
+    let histories = Histories::from([(
+        "The Witcher 3: Wild Hunt".into(),
+        SnapshotOverview {
+            steam_ids: BTreeSet::from([292030]),
+            ..Default::default()
+        },
+    )]);
+    let repo_result = Ok(histories);
+    let config = InstantGameConfig::default();
+    let installations = InstallationsConfig::default();
+    let frame = frame(FrameInput {
+        config: &config,
+        installations: &installations,
+        local: &local,
+        repo_result: Some(&repo_result),
+        cached: None,
+        repo_key: "repo",
+        scanning_directory: false,
+        discovery_finished: true,
+    });
+    let row = frame
+        .rows
+        .iter()
+        .map(|row| row.item())
+        .find(|row| matches!(row.action, Action::Local(ref key) if key == "steam:292030"))
+        .expect("missing discovered game row");
+    let label = crate::ui::text::strip_ansi(&row.label);
+    assert!(label.contains(char::from(NerdFont::Steam)), "{label:?}");
+    assert!(
+        label.contains(char::from(NerdFont::BackupRestore)),
+        "{label:?}"
+    );
+    assert!(label.contains("Witcher 3"), "{label:?}");
+    assert!(!label.contains('—'), "{label:?}");
+    Ok(())
 }
 
 #[test]

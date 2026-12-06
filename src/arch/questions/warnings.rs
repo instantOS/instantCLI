@@ -48,7 +48,7 @@ impl WizardStep for VirtualBoxWarning {
     }
 
     fn description(&self) -> Option<&str> {
-        Some("Warning: VirtualBox detected — Wayland compatibility issues")
+        Some("Warning: VirtualBox detected · Wayland compatibility issues")
     }
 
     fn is_info_only(&self) -> bool {
