@@ -13,7 +13,7 @@ use crate::game::games::{AddGameOptions, GameManager};
 use crate::game::platforms::{LaunchCommandBuilderContext, build_optional_launch_command};
 use crate::menu::protocol;
 use crate::menu_utils::{DialogOutcome, FzfSelectable, FzfWrapper, HeaderBuilder, MenuCursor};
-use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored, format_with_color};
+use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
 use install::SetupStepOutcome;
 
@@ -296,53 +296,14 @@ impl FzfSelectable for CandidateOption {
 }
 
 impl SetupCandidate {
-    /// Menu row: a badge for the kind of setup, the game, and what it needs.
+    /// Menu row: a category badge and the game name. The preview explains what
+    /// the badge means and lists the pending setup work.
     fn summary_line(&self) -> String {
-        let category = self.category;
         format!(
-            "{} {}  {}",
-            format_icon_colored(category.icon(), category.color()),
-            self.name,
-            format_with_color(&format!("— {}", self.task_hint()), category.color())
+            "{} {}",
+            format_icon_colored(self.category.icon(), self.category.color()),
+            self.name
         )
-    }
-
-    /// Short description of the setup this candidate still needs.
-    fn task_hint(&self) -> String {
-        match self.category {
-            CandidateCategory::MissingInstallation => {
-                if self.snapshot.is_some() {
-                    "Configure save path (backups available)".to_string()
-                } else {
-                    "Configure save path".to_string()
-                }
-            }
-            CandidateCategory::MissingDependencies => {
-                let missing = self.missing_dependencies.len();
-                format!(
-                    "Install {missing} pending {}",
-                    if missing == 1 {
-                        "dependency"
-                    } else {
-                        "dependencies"
-                    }
-                )
-            }
-            CandidateCategory::SnapshotWithoutGame => {
-                let snapshot_count = self
-                    .snapshot
-                    .as_ref()
-                    .map(|overview| overview.snapshot_count)
-                    .unwrap_or(0);
-                let snapshot_label = if snapshot_count == 1 {
-                    "snapshot"
-                } else {
-                    "snapshots"
-                };
-                format!("Backups detected ({snapshot_count} {snapshot_label})")
-            }
-            CandidateCategory::InstallationWithoutGame => "Add entry to games.toml".to_string(),
-        }
     }
 
     fn preview(&self) -> protocol::FzfPreview {
@@ -1118,33 +1079,16 @@ mod tests {
     }
 
     #[test]
-    fn candidate_rows_pair_a_badge_with_the_pending_setup() {
+    fn candidate_rows_pair_a_badge_with_the_game_name() {
         for category in CATEGORIES {
             let row = candidate("Hades", category).summary_line();
-            let hint = candidate("Hades", category).task_hint();
             assert!(
                 row.contains(&format_icon_colored(category.icon(), category.color())),
                 "{row:?}"
             );
             assert!(row.contains("Hades"), "{row:?}");
-            assert!(
-                row.contains(&format_with_color(&format!("— {hint}"), category.color())),
-                "{row:?}"
-            );
+            assert!(!row.contains('—'), "{row:?}");
         }
-    }
-
-    #[test]
-    fn hints_count_what_is_pending() {
-        let mut dependencies = candidate("Hades", CandidateCategory::MissingDependencies);
-        dependencies.missing_dependencies = vec![dependency("dxvk")];
-        assert_eq!(dependencies.task_hint(), "Install 1 pending dependency");
-        dependencies.missing_dependencies.push(dependency("proton"));
-        assert_eq!(dependencies.task_hint(), "Install 2 pending dependencies");
-
-        let mut restored = candidate("Sable", CandidateCategory::SnapshotWithoutGame);
-        restored.snapshot = Some(backups(1));
-        assert_eq!(restored.task_hint(), "Backups detected (1 snapshot)");
     }
 
     #[test]

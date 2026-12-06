@@ -316,6 +316,12 @@ pub enum NerdFont {
     Fullscreen,
     Fish,
     Steam,
+    NintendoSwitch,
+    NintendoWii,
+    NintendoWiiU,
+    NintendoGameboy,
+    PlayStation,
+    Xbox,
 
     // Platforms and Layouts
     LinuxTux,
@@ -663,14 +669,20 @@ impl NerdFont {
             Self::Snowflake => '󰼶', // md-snowflake (freeze)
 
             // Gaming and Emulation
-            Self::Disc => '󰗮',              // md-disc (CD/DVD disc)
-            Self::Windows => '\u{f17a}',    // fa-windows
-            Self::Fullscreen => '\u{f065}', // fa-expand (fullscreen)
-            Self::Fish => '󰈺',              // md-fish (dolphin)
-            Self::Steam => '\u{f1b6}',      // fa-steam
-            Self::LinuxTux => '\u{f31a}',   // linux-tux
-            Self::ViewQuilt => '\u{f0574}', // md-view-quilt
-            Self::Columns => '\u{f0db}',    // fa-columns
+            Self::Disc => '󰗮',                    // md-disc (CD/DVD disc)
+            Self::Windows => '\u{f17a}',          // fa-windows
+            Self::Fullscreen => '\u{f065}',       // fa-expand (fullscreen)
+            Self::Fish => '󰈺',                    // md-fish (dolphin)
+            Self::Steam => '\u{f1b6}',            // fa-steam
+            Self::NintendoSwitch => '\u{f07e1}',  // md-nintendo-switch
+            Self::NintendoWii => '\u{f05ab}',     // md-nintendo-wii
+            Self::NintendoWiiU => '\u{f072d}',    // md-nintendo-wiiu
+            Self::NintendoGameboy => '\u{f1393}', // md-nintendo-gameboy
+            Self::PlayStation => '\u{ed18}',      // fa-playstation
+            Self::Xbox => '\u{ed3e}',             // fa-xbox
+            Self::LinuxTux => '\u{f31a}',         // linux-tux
+            Self::ViewQuilt => '\u{f0574}',       // md-view-quilt
+            Self::Columns => '\u{f0db}',          // fa-columns
         }
     }
 }
