@@ -26,6 +26,13 @@ use actions::{ActionResult, handle_action};
 use sort::GameSort;
 use state::{EditState, GameState};
 
+fn game_menu_message(message: &str) -> Result<()> {
+    FzfWrapper::builder()
+        .gamepad_navigation(true)
+        .message(message)
+        .message_dialog()
+}
+
 pub fn game_menu(provided_game_name: Option<String>) -> Result<()> {
     // Check if game manager is initialized
     let config = InstantGameConfig::load().context("Failed to load game configuration")?;
@@ -57,10 +64,10 @@ pub fn game_menu(provided_game_name: Option<String>) -> Result<()> {
             GameMenuEntry::SyncAll => {
                 match sync_game_saves(None, false, &mut |_| {}) {
                     Ok(report) => {
-                        FzfWrapper::message(&report.dialog_summary())?;
+                        game_menu_message(&report.dialog_summary())?;
                     }
                     Err(e) => {
-                        FzfWrapper::message(&format!("Sync failed: {}", e))?;
+                        game_menu_message(&format!("Sync failed: {}", e))?;
                     }
                 }
                 // Return to menu after user dismisses the message
@@ -79,13 +86,13 @@ pub fn game_menu(provided_game_name: Option<String>) -> Result<()> {
                         } else {
                             format!("{}\n\nRestart Steam to see it in your library.", base_msg)
                         };
-                        FzfWrapper::message(&msg)?;
+                        game_menu_message(&msg)?;
                     }
                     Ok((false, _)) => {
-                        FzfWrapper::message("'ins game menu' is already in your Steam library.")?;
+                        game_menu_message("'ins game menu' is already in your Steam library.")?;
                     }
                     Err(e) => {
-                        FzfWrapper::message(&format!("Failed to add to Steam: {}", e))?;
+                        game_menu_message(&format!("Failed to add to Steam: {}", e))?;
                     }
                 }
                 continue;
@@ -93,19 +100,19 @@ pub fn game_menu(provided_game_name: Option<String>) -> Result<()> {
             GameMenuEntry::AddMenuToDesktop => {
                 match desktop::add_menu_to_desktop() {
                     Ok((true, Some(path))) => {
-                        FzfWrapper::message(&format!(
+                        game_menu_message(&format!(
                             "Added 'ins game menu' to Desktop.\n\nLocation: {}",
                             path.display()
                         ))?;
                     }
                     Ok((true, None)) => {
-                        FzfWrapper::message("Added 'ins game menu' to Desktop.")?;
+                        game_menu_message("Added 'ins game menu' to Desktop.")?;
                     }
                     Ok((false, _)) => {
-                        FzfWrapper::message("'ins game menu' is already on your Desktop.")?;
+                        game_menu_message("'ins game menu' is already on your Desktop.")?;
                     }
                     Err(e) => {
-                        FzfWrapper::message(&format!("Failed to add to Desktop: {}", e))?;
+                        game_menu_message(&format!("Failed to add to Desktop: {}", e))?;
                     }
                 }
                 continue;
@@ -130,6 +137,7 @@ fn run_game_action_menu(game_name: &str, exit_after_action: bool) -> Result<Acti
         let state = GameState::load(game_name)?;
         let actions = build_action_menu(game_name, &state);
         let mut builder = FzfWrapper::builder()
+            .gamepad_navigation(true)
             .header(HeaderBuilder::new(NerdFont::Gamepad, game_name).build())
             .prompt("Select action")
             .responsive_layout();
@@ -264,6 +272,7 @@ fn show_uninitialized_menu() -> Result<()> {
     ];
 
     let selection = FzfWrapper::builder()
+        .gamepad_navigation(true)
         .header(Header::fancy("Game save manager is not initialized"))
         .prompt("Select action")
         .responsive_layout()
@@ -287,13 +296,13 @@ fn show_uninitialized_menu() -> Result<()> {
                 );
             match init_result {
                 Ok(crate::game::repository::manager::InitOutcome::Ready) => {
-                    FzfWrapper::message(
+                    game_menu_message(
                         "Backup storage is ready. Use 'ins game add' for new games or 'ins game setup' for games found in backups.",
                     )?;
                 }
                 Ok(crate::game::repository::manager::InitOutcome::Cancelled) => {}
                 Err(e) => {
-                    FzfWrapper::message(&format!("Initialization failed: {}", e))?;
+                    game_menu_message(&format!("Initialization failed: {}", e))?;
                 }
             }
             Ok(())

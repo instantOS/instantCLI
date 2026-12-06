@@ -140,9 +140,12 @@ fn render(item: &BrowserMenuItem, index: usize) -> String {
 fn bindings(keybinds: &[MenuKeybind<PassMenuAction>]) -> Vec<Binding> {
     keybinds
         .iter()
-        .map(|bind| Binding {
-            key: bind.key.as_str().to_owned(),
-            label: bind.label.clone(),
+        .filter_map(|bind| {
+            let key = bind.keyboard_key()?;
+            Some(Binding {
+                key: key.as_str().to_owned(),
+                label: bind.label.clone(),
+            })
         })
         .collect()
 }
@@ -222,7 +225,10 @@ fn decode(
         Some(
             keybinds
                 .iter()
-                .find(|bind| bind.key.as_str() == key)
+                .find(|bind| {
+                    bind.keyboard_key()
+                        .is_some_and(|binding| binding.as_str() == key)
+                })
                 .context("Instant Menu returned an unknown action")?
                 .action,
         )
@@ -366,7 +372,7 @@ mod tests {
         let binds = keybinds().unwrap();
         let bind = binds
             .iter()
-            .find(|bind| bind.key.as_str() == "ctrl-t")
+            .find(|bind| bind.keyboard_key().map(|key| key.as_str()) == Some("ctrl-t"))
             .expect("compact picker should bind ctrl-t");
 
         assert_eq!(bind.label, "tree view");

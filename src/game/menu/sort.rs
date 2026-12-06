@@ -31,6 +31,8 @@ impl Default for GameSort {
 impl MenuSort for GameSort {
     const ALL: &'static [Self] = &[Self::Smart, Self::Installed, Self::Alphabetical];
 
+    const GAMEPAD_NAVIGATION: bool = true;
+
     const CHOOSER_TITLE: &'static str = "Sort Games";
 
     const CHOOSER_SUBTITLE: &'static str = "Choose the order of the game list.";

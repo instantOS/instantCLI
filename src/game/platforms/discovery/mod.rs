@@ -4,7 +4,6 @@
 //! to discover games/saves that can be tracked.
 
 pub mod azahar;
-pub mod eden;
 pub mod epic;
 pub mod faugus;
 mod launch_hint;
@@ -12,6 +11,7 @@ pub(crate) mod memcard;
 mod pcsx2;
 pub(crate) mod prefix;
 pub mod steam;
+pub(super) mod switch;
 mod utils;
 pub use launch_hint::{DiscoveryLaunchHint, EmulatorSaveSource};
 pub mod wine;
@@ -20,6 +20,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 
+use crate::game::launch_command::EmulatorPlatform;
 use crate::menu::protocol::FzfPreview;
 
 /// Common trait for discovered games across different emulators
@@ -57,6 +58,7 @@ impl Clone for Box<dyn DiscoveredGame> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiscoverySource {
     Switch,
+    Lichii,
     Ps2,
     Ps1,
     ThreeDs,
@@ -66,8 +68,9 @@ pub enum DiscoverySource {
     Wine,
 }
 
-pub const DEFAULT_DISCOVERY_SOURCES: [DiscoverySource; 8] = [
+pub const DEFAULT_DISCOVERY_SOURCES: [DiscoverySource; 9] = [
     DiscoverySource::Switch,
+    DiscoverySource::Lichii,
     DiscoverySource::Ps2,
     DiscoverySource::Ps1,
     DiscoverySource::ThreeDs,
@@ -108,6 +111,7 @@ where
 fn source_label(source: DiscoverySource) -> &'static str {
     match source {
         DiscoverySource::Switch => "Scanning Nintendo Switch saves",
+        DiscoverySource::Lichii => "Scanning Lichii saves",
         DiscoverySource::Ps2 => "Scanning PCSX2 games",
         DiscoverySource::Ps1 => "Scanning PS1 saves",
         DiscoverySource::ThreeDs => "Scanning 3DS saves",
@@ -142,11 +146,15 @@ where
         })?;
 
         match source {
-            DiscoverySource::Switch => emit_discovered_games(
-                eden::is_eden_installed,
-                eden::discover_eden_games,
-                &mut |game| on_event(DiscoveryEvent::GameFound(game)),
-            )?,
+            DiscoverySource::Switch | DiscoverySource::Lichii => {
+                let platform = match source {
+                    DiscoverySource::Lichii => EmulatorPlatform::Lichii,
+                    _ => EmulatorPlatform::Eden,
+                };
+                for game in switch::discover(platform) {
+                    on_event(DiscoveryEvent::GameFound(Box::new(game)))?;
+                }
+            }
             DiscoverySource::Ps2 => {
                 for game in pcsx2::discover()? {
                     on_event(DiscoveryEvent::GameFound(Box::new(game)))?;

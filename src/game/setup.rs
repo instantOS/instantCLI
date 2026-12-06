@@ -694,6 +694,7 @@ fn prompt_task_choice(game_name: &str, tasks: &[SetupTask]) -> Result<Option<Set
         .collect();
 
     let selection = FzfWrapper::builder()
+        .gamepad_navigation(true)
         .prompt("Select")
         .header(
             HeaderBuilder::new(NerdFont::Wrench, format!("Set up '{game_name}'"))
@@ -771,6 +772,7 @@ fn prompt_installation_choice(
         .build();
 
     let mut builder = FzfWrapper::builder()
+        .gamepad_navigation(true)
         .prompt("Select")
         .header(header)
         .responsive_layout();

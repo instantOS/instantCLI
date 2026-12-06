@@ -151,7 +151,9 @@ fn parse_emulator_command(tokens: &[String]) -> Option<LaunchCommandKind> {
         if let Some((launcher, tail)) = parsed {
             return match platform {
                 EmulatorPlatform::Dolphin => parse_dolphin(launcher, tail),
-                EmulatorPlatform::Eden => parse_eden(launcher, tail),
+                EmulatorPlatform::Eden | EmulatorPlatform::Lichii => {
+                    parse_switch(platform, launcher, tail)
+                }
                 EmulatorPlatform::Azahar => parse_azahar(launcher, tail),
                 EmulatorPlatform::Mgba => parse_mgba(launcher, tail),
                 EmulatorPlatform::Pcsx2 => parse_pcsx2(launcher, tail),
@@ -196,7 +198,11 @@ fn parse_dolphin(launcher: EmulatorLauncher, tail: &[String]) -> Option<LaunchCo
     }))
 }
 
-fn parse_eden(launcher: EmulatorLauncher, tail: &[String]) -> Option<LaunchCommandKind> {
+fn parse_switch(
+    platform: EmulatorPlatform,
+    launcher: EmulatorLauncher,
+    tail: &[String],
+) -> Option<LaunchCommandKind> {
     let mut fullscreen = false;
     let mut game = None;
     let mut idx = 0;
@@ -210,11 +216,18 @@ fn parse_eden(launcher: EmulatorLauncher, tail: &[String]) -> Option<LaunchComma
                 game = Some(PathBuf::from(tail.get(idx + 1)?.clone()));
                 idx += 2;
             }
+            path if platform == EmulatorPlatform::Lichii
+                && game.is_none()
+                && !path.starts_with('-') =>
+            {
+                game = Some(PathBuf::from(path));
+                idx += 1;
+            }
             _ => return None,
         }
     }
     Some(LaunchCommandKind::Emulator(EmulatorLaunchCommand {
-        platform: EmulatorPlatform::Eden,
+        platform,
         launcher,
         game: game?,
         options: EmulatorOptions {

@@ -12,13 +12,12 @@ use super::FzfBuilder;
 use super::SharedConfig;
 use super::shared::{
     FzfCommandOptions, apply_fzf_command_options, base_fzf_command, build_padded_item_from_lines,
-    run_fzf_with_input,
 };
 use crate::menu_utils::fzf::types::{
     DialogOutcome, FzfPreview, FzfSelectable, InitialCursor, MenuKeybind, MenuSelection,
 };
 use crate::menu_utils::fzf::wrapper::{
-    finish_menu_child, fzf_was_cancelled, spawn_menu_child, write_menu_input,
+    finish_menu_child, fzf_was_cancelled, run_fzf_with_input, spawn_menu_child, write_menu_input,
 };
 
 /// Horizontal offset that keeps the hidden `\x1f`-delimited keyword field
@@ -80,7 +79,13 @@ impl FzfBuilder {
             keybinds,
             allow_multiple,
         );
-        let output = run_fzf_with_input(cmd, input_text.as_bytes())?;
+        let output = run_fzf_with_input(
+            cmd,
+            input_text.as_bytes(),
+            self.shared.gamepad_navigation,
+            keybinds,
+            padded_action,
+        )?;
         if fzf_was_cancelled(&output)? || !output.status.success() {
             return Ok(DialogOutcome::Cancelled);
         }
@@ -161,7 +166,7 @@ impl FzfBuilder {
             manifest.write_all(entry.as_bytes())?;
         }
 
-        let mut cmd = configure_padded_cmd(
+        let cmd = configure_padded_cmd(
             &self.shared,
             manifest.path(),
             true,
@@ -173,8 +178,8 @@ impl FzfBuilder {
         );
 
         let pump_store = Arc::new(Mutex::new(store));
-        let output = 'render: {
-            let mut child = spawn_menu_child(&mut cmd)?;
+        let run = |cmd: &mut Command| {
+            let mut child = spawn_menu_child(cmd)?;
 
             let mut stdin = child
                 .inner_mut()
@@ -195,7 +200,7 @@ impl FzfBuilder {
             drop(available);
             if !input_open {
                 drop(stdin);
-                break 'render finish_menu_child(child);
+                return finish_menu_child(child);
             }
             if let Some(on_ready) = on_ready.take() {
                 on_ready()?;
@@ -265,7 +270,14 @@ impl FzfBuilder {
             pump.join()
                 .map_err(|_| anyhow::anyhow!("padded streaming input pump panicked"))?;
             output
-        }?;
+        };
+        let output = super::super::gamepad::run(
+            cmd,
+            self.shared.gamepad_navigation,
+            keybinds,
+            padded_action,
+            run,
+        )?;
 
         if fzf_was_cancelled(&output)? || !output.status.success() {
             return Ok(DialogOutcome::Cancelled);
@@ -398,14 +410,11 @@ fn configure_padded_cmd<A>(
     for key in ["enter", "double-click"] {
         cmd.arg("--bind").arg(format!("{key}:transform:{submit}"));
     }
-    for bind in keybinds {
-        let token = general_purpose::STANDARD.encode(bind.key.as_str());
-        // Including {q} lets fzf execute the action even without a matching
-        // row. Its shell-quoted value is discarded; only row indices are output.
-        cmd.arg("--bind").arg(format!(
-            "{}:become(: {{q}}; printf '%s\\n' action {token} {{+n}})",
-            bind.key
-        ));
+    for (index, bind) in keybinds.iter().enumerate() {
+        if let Some(key) = bind.keyboard_key() {
+            cmd.arg("--bind")
+                .arg(format!("{key}:{}", padded_action(index)));
+        }
     }
 
     if has_preview {
@@ -439,6 +448,12 @@ fn configure_padded_cmd<A>(
     );
 
     cmd
+}
+
+fn padded_action(index: usize) -> String {
+    // {q} lets fzf invoke the action even against an empty filtered list.
+    let token = general_purpose::STANDARD.encode(super::super::keybind::action_token(index));
+    format!("become(: {{q}}; printf '%s\\n' action {token} {{+n}})")
 }
 
 /// Emit a native fzf action only when the submitted set contains selectable rows.
@@ -774,7 +789,7 @@ mod mock_tests {
             "edit",
             42,
         )];
-        let token = general_purpose::STANDARD.encode("ctrl-e");
+        let token = general_purpose::STANDARD.encode("action-0");
         let response = super::parse_padded_response(
             format!("action\n{token}\n").as_bytes(),
             &["zero".to_string()],
@@ -953,7 +968,7 @@ mod mock_tests {
 
         assert!(args.iter().any(|arg| arg == "--multi"));
         assert!(args.iter().any(|arg| arg.starts_with("enter:transform:")));
-        let encoded = general_purpose::STANDARD.encode("ctrl-e");
+        let encoded = general_purpose::STANDARD.encode("action-0");
         assert!(args.iter().any(|arg| {
             arg == &format!("ctrl-e:become(: {{q}}; printf '%s\\n' action {encoded} {{+n}})")
         }));

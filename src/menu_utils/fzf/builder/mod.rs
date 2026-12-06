@@ -45,6 +45,7 @@ pub(crate) struct SharedConfig {
     pub initial_cursor: Option<InitialCursor>,
     pub initial_query: Option<String>,
     pub responsive_layout: bool,
+    pub gamepad_navigation: bool,
     pub hints: Vec<MenuHint>,
 }
 
@@ -58,6 +59,7 @@ impl SharedConfig {
             initial_cursor: None,
             initial_query: None,
             responsive_layout: false,
+            gamepad_navigation: false,
             hints: Vec::new(),
         }
     }
@@ -310,6 +312,13 @@ impl FzfBuilder {
     }
 
     /// Restore an optional initial row. Use [`Self::initial_index`] when the
+    /// Enable D-pad navigation, confirm, and back for this picker.
+    /// Custom gamepad shortcuts also enable these controls automatically.
+    pub fn gamepad_navigation(mut self, enabled: bool) -> Self {
+        self.shared.gamepad_navigation = enabled;
+        self
+    }
+
     /// position is known.
     pub fn cursor(mut self, index: Option<usize>) -> Self {
         self.shared.initial_cursor = index.map(InitialCursor::Index);

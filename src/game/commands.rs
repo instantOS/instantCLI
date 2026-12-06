@@ -411,6 +411,7 @@ fn map_sources(sources: &[GameDiscoverySourceArg]) -> Vec<DiscoverySource> {
         .copied()
         .map(|source| match source {
             GameDiscoverySourceArg::Switch => DiscoverySource::Switch,
+            GameDiscoverySourceArg::Lichii => DiscoverySource::Lichii,
             GameDiscoverySourceArg::Ps2 => DiscoverySource::Ps2,
             GameDiscoverySourceArg::Ps1 => DiscoverySource::Ps1,
             GameDiscoverySourceArg::ThreeDs => DiscoverySource::ThreeDs,

@@ -793,6 +793,7 @@ fn cached_record_matches_request(
 fn record_matches_source(record: &DiscoveredGameRecord, source: DiscoverySource) -> bool {
     match source {
         DiscoverySource::Switch => record.platform_short == "Switch",
+        DiscoverySource::Lichii => record.platform_short == "Lichii",
         DiscoverySource::Ps2 => record.platform_short == "PS2",
         DiscoverySource::Ps1 => record.platform_short == "PS1",
         DiscoverySource::ThreeDs => record.platform_short == "3DS",

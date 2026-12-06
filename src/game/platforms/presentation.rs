@@ -9,6 +9,7 @@ use crate::ui::preview::PreviewBuilder;
 pub(super) fn style(platform: EmulatorPlatform) -> (NerdFont, &'static str) {
     match platform {
         EmulatorPlatform::Eden => (NerdFont::Gamepad, colors::GREEN),
+        EmulatorPlatform::Lichii => (NerdFont::Gamepad, colors::MAUVE),
         EmulatorPlatform::Dolphin => (NerdFont::Fish, colors::BLUE),
         EmulatorPlatform::Pcsx2 => (NerdFont::Disc, colors::SAPPHIRE),
         EmulatorPlatform::Azahar => (NerdFont::Gamepad, colors::YELLOW),
@@ -56,6 +57,9 @@ pub(super) fn launcher_preview(platform: EmulatorPlatform, reason: Option<&str>)
         EmulatorPlatform::Eden => {
             preview = preview.field("Example AppImage", "~/AppImages/eden.AppImage");
         }
+        EmulatorPlatform::Lichii => {
+            preview = preview.field("Example AppImage", "~/AppImages/lichii.AppImage");
+        }
         EmulatorPlatform::Pcsx2 => {
             preview = preview.text("EmuDeck AppImages in ~/Emulation/tools are also detected.");
         }
@@ -89,6 +93,12 @@ fn format_description(extension: &str) -> &'static str {
         "nsp" => "Nintendo Submission Package",
         "xci" => "NX Card Image",
         "nca" => "Nintendo Content Archive",
+        "nup" => "NX Package",
+        "nsz" => "Compressed Nintendo Submission Package",
+        "xcz" => "Compressed NX Card Image",
+        "nro" => "Nintendo Relocatable Object / homebrew",
+        "nso" => "Nintendo Shared Object",
+        "nx" => "NX archive",
         "3ds" | "cci" => "Nintendo 3DS cartridge image",
         "3dsx" => "Nintendo 3DS homebrew",
         "cia" => "CTR Importable Archive",

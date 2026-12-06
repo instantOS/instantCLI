@@ -430,14 +430,25 @@ mod tests {
         let stopped = notification_keybinds(false).unwrap();
         let running = notification_keybinds(true).unwrap();
 
-        assert!(stopped.iter().any(|bind| bind.key.as_str() == "ctrl-e"));
-        assert!(!running.iter().any(|bind| bind.key.as_str() == "ctrl-e"));
+        assert!(
+            stopped
+                .iter()
+                .any(|bind| bind.keyboard_key().map(|key| key.as_str()) == Some("ctrl-e"))
+        );
+        assert!(
+            !running
+                .iter()
+                .any(|bind| bind.keyboard_key().map(|key| key.as_str()) == Some("ctrl-e"))
+        );
         for key in ["ctrl-d", "ctrl-u", "ctrl-s", "ctrl-o"] {
-            assert!(running.iter().any(|bind| bind.key.as_str() == key));
+            assert!(running.iter().any(|bind| {
+                bind.keyboard_key()
+                    .is_some_and(|binding| binding.as_str() == key)
+            }));
         }
         let sort = running
             .iter()
-            .find(|bind| bind.key.as_str() == "ctrl-s")
+            .find(|bind| bind.keyboard_key().map(|key| key.as_str()) == Some("ctrl-s"))
             .unwrap();
         assert_eq!(sort.label, "sort");
         assert_eq!(sort.action, NotifyKeybindAction::Sort);

@@ -390,15 +390,40 @@ mod tests {
         let restart = clip_keybinds(false, true).unwrap();
         let active = clip_keybinds(true, true).unwrap();
 
-        assert!(stopped.iter().any(|bind| bind.key.as_str() == "alt-e"));
-        assert!(restart.iter().any(|bind| bind.key.as_str() == "alt-e"));
-        assert!(!active.iter().any(|bind| bind.key.as_str() == "alt-e"));
+        assert!(
+            stopped
+                .iter()
+                .any(|bind| bind.keyboard_key().map(|key| key.as_str()) == Some("alt-e"))
+        );
+        assert!(
+            restart
+                .iter()
+                .any(|bind| bind.keyboard_key().map(|key| key.as_str()) == Some("alt-e"))
+        );
+        assert!(
+            !active
+                .iter()
+                .any(|bind| bind.keyboard_key().map(|key| key.as_str()) == Some("alt-e"))
+        );
         for binds in [&stopped, &active] {
-            assert!(binds.iter().any(
-                |bind| bind.key.as_str() == "ctrl-e" && bind.action == ClipKeybindAction::Edit
-            ));
+            assert!(
+                binds
+                    .iter()
+                    .any(
+                        |bind| bind.keyboard_key().map(|key| key.as_str()) == Some("ctrl-e")
+                            && bind.action == ClipKeybindAction::Edit
+                    )
+            );
         }
-        assert!(active.iter().any(|bind| bind.key.as_str() == "ctrl-d"));
-        assert!(active.iter().any(|bind| bind.key.as_str() == "ctrl-o"));
+        assert!(
+            active
+                .iter()
+                .any(|bind| bind.keyboard_key().map(|key| key.as_str()) == Some("ctrl-d"))
+        );
+        assert!(
+            active
+                .iter()
+                .any(|bind| bind.keyboard_key().map(|key| key.as_str()) == Some("ctrl-o"))
+        );
     }
 }

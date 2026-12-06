@@ -289,6 +289,7 @@ pub(super) fn choose_history(
             "These could be the same game. Choose a history only if you recognize it."
         };
         match FzfWrapper::builder()
+            .gamepad_navigation(true)
             .header(
                 HeaderBuilder::new(NerdFont::BackupRestore, format!("Backups for {name}"))
                     .subtitle(subtitle)
@@ -434,6 +435,7 @@ pub(super) fn choose_local(
             },
         ]);
         match FzfWrapper::builder()
+            .gamepad_navigation(true)
             .header(
                 HeaderBuilder::new(NerdFont::Desktop, format!("Set up {name} on this device"))
                     .build(),

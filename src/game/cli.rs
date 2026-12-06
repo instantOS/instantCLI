@@ -210,6 +210,8 @@ pub enum GameCommands {
 pub enum GameDiscoverySourceArg {
     #[value(name = "switch", alias = "eden")]
     Switch,
+    #[value(name = "lichii")]
+    Lichii,
     #[value(name = "ps2", alias = "pcsx2")]
     Ps2,
     #[value(name = "ps1", alias = "duckstation")]

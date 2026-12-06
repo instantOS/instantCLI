@@ -179,6 +179,7 @@ fn select_pcsx2_saves(
         mapping: SaveMapping::Manual,
     });
     match FzfWrapper::builder()
+        .gamepad_navigation(true)
         .header(HeaderBuilder::new(NerdFont::Folder, format!("Save card for {game}")).build())
         .items(items)
         .select_one()?

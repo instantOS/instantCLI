@@ -271,6 +271,7 @@ pub(super) enum CheckBackups<'a> {
 pub(super) fn check_before_adding(repo: &RepositoryLookup) -> Result<CheckBackups<'_>> {
     if repo.result.get().is_none() {
         match FzfWrapper::builder()
+            .gamepad_navigation(true)
             .header(HeaderBuilder::new(NerdFont::BackupRestore, "Checking for existing backups")
                 .subtitle("Wait to set up saves, or configure the launcher now and finish saves later.").build())
             .items(vec!["Wait for the repository check", "Set up launch only", "Back"])

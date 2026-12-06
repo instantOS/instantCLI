@@ -48,6 +48,7 @@ impl GameUi {
             return Ok(run_bounded(&mut command, Duration::from_secs(60)));
         }
         Ok(crate::menu_utils::FzfWrapper::builder()
+            .gamepad_navigation(true)
             .confirm(message)
             .yes_text(yes)
             .no_text(no)

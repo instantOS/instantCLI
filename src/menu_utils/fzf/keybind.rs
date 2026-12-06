@@ -23,30 +23,48 @@ struct HintSegment {
 }
 
 pub(super) fn validate<A>(keybinds: &[MenuKeybind<A>]) -> Result<()> {
-    let mut seen = HashSet::new();
+    let mut keys = HashSet::new();
+    let mut buttons = HashSet::new();
     for bind in keybinds {
-        if !seen.insert(bind.key.as_str()) {
-            bail!("duplicate menu keybind: {}", bind.key);
+        if let Some(key) = bind.keyboard_key()
+            && !keys.insert(key.as_str())
+        {
+            bail!("duplicate menu keybind: {key}");
+        }
+        if let Some(button) = bind.gamepad
+            && !buttons.insert(button)
+        {
+            bail!("duplicate menu gamepad shortcut: {button:?}");
         }
     }
     Ok(())
 }
 
-/// Register one `print(token)+accept` binding per key. The token is emitted
-/// before selected rows and resolved back to the caller's typed action.
+pub(super) fn action_token(index: usize) -> String {
+    format!("action-{index}")
+}
+
+pub(super) fn compact_action(index: usize) -> String {
+    format!("print({})+accept", action_token(index))
+}
+
 pub(super) fn configure_command<A>(command: &mut Command, keybinds: &[MenuKeybind<A>]) {
-    for bind in keybinds {
-        command
-            .arg("--bind")
-            .arg(format!("{}:print({})+accept", bind.key, bind.key));
+    for (index, bind) in keybinds.iter().enumerate() {
+        if let Some(key) = bind.keyboard_key() {
+            command
+                .arg("--bind")
+                .arg(format!("{key}:{}", compact_action(index)));
+        }
     }
 }
 
-/// Resolve a renderer-emitted key token to its caller-defined typed action.
+/// Resolve the renderer's action token independently of the input that invoked it.
 pub(super) fn resolve_action<A: Clone>(token: &str, keybinds: &[MenuKeybind<A>]) -> Result<A> {
-    keybinds
-        .iter()
-        .find(|bind| bind.key.as_str() == token)
+    token
+        .strip_prefix("action-")
+        .and_then(|index| index.parse::<usize>().ok())
+        .filter(|&index| action_token(index) == token)
+        .and_then(|index| keybinds.get(index))
         .map(|bind| bind.action.clone())
         .ok_or_else(|| anyhow!("fzf returned unknown keybind token {token:?}"))
 }
@@ -114,17 +132,35 @@ pub(super) fn render_hint<A>(
     hints: &[MenuHint],
     responsive_layout: bool,
 ) -> String {
-    render_hint_at_width(keybinds, hints, hint_width(responsive_layout))
+    let layout = keybinds
+        .iter()
+        .any(|bind| bind.gamepad.is_some())
+        .then(super::gamepad::label_layout);
+    render_hint_at_width_with_gamepad(keybinds, hints, hint_width(responsive_layout), layout)
 }
 
+#[cfg(test)]
 fn render_hint_at_width<A>(
     keybinds: &[MenuKeybind<A>],
     hints: &[MenuHint],
     max_width: usize,
 ) -> String {
-    let keyboard = char::from(NerdFont::Keyboard);
-    let prefix_width = display_width(&keyboard.to_string()) + 2;
-    let first_prefix = format!("{}{keyboard}{ANSI_RESET}  ", hex_to_ansi_fg(colors::BLUE));
+    render_hint_at_width_with_gamepad(keybinds, hints, max_width, None)
+}
+
+fn render_hint_at_width_with_gamepad<A>(
+    keybinds: &[MenuKeybind<A>],
+    hints: &[MenuHint],
+    max_width: usize,
+    layout: Option<super::gamepad::LabelLayout>,
+) -> String {
+    let icon = match layout {
+        Some(_) => NerdFont::Gamepad,
+        None => NerdFont::Keyboard,
+    };
+    let icon = char::from(icon);
+    let prefix_width = display_width(&icon.to_string()) + 2;
+    let first_prefix = format!("{}{icon}{ANSI_RESET}  ", hex_to_ansi_fg(colors::BLUE));
     let continuation_prefix = " ".repeat(prefix_width);
     let separator = format!("{}  •  {ANSI_RESET}", hex_to_ansi_fg(colors::SURFACE2));
     let content_width = max_width
@@ -137,7 +173,34 @@ fn render_hint_at_width<A>(
     let mut seen = HashSet::new();
     let all_hints = keybinds
         .iter()
-        .map(|bind| MenuHint::new(bind.key.display_name(), &bind.label))
+        .flat_map(|bind| {
+            let key = bind.keyboard_key().map(|key| key.display_name());
+            let button = bind
+                .gamepad
+                .zip(layout)
+                .map(|(button, layout)| layout.label(button));
+            let hints = match (key, button) {
+                (Some(key), Some(button)) => {
+                    let combined = format!("{key} / {button}");
+                    // Preserve the label on narrow panes by wrapping the two
+                    // controls as separate hints when the full segment won't fit.
+                    if display_width(&combined) + 4 + display_width(&normalize_label(&bind.label))
+                        <= content_width
+                    {
+                        [Some(MenuHint::new(combined, &bind.label)), None]
+                    } else {
+                        [
+                            Some(MenuHint::new(key, &bind.label)),
+                            Some(MenuHint::new(button, &bind.label)),
+                        ]
+                    }
+                }
+                (Some(key), None) => [Some(MenuHint::new(key, &bind.label)), None],
+                (None, Some(button)) => [Some(MenuHint::new(button, &bind.label)), None],
+                (None, None) => [None, None],
+            };
+            hints.into_iter().flatten()
+        })
         .chain(hints.iter().cloned())
         .filter(|hint| seen.insert(normalize_label(&hint.key)));
     for segment in all_hints.map(|hint| render_segment(&hint, content_width)) {
@@ -230,6 +293,29 @@ mod tests {
             rendered.matches(&hex_to_ansi_bg(colors::SURFACE0)).count(),
             2
         );
+    }
+
+    #[test]
+    fn gamepad_hints_share_the_action_label_and_duplicate_buttons_are_rejected() -> Result<()> {
+        use super::super::{gamepad::LabelLayout, types::GamepadButton};
+
+        let sort =
+            MenuKeybind::new(MenuKey::new("ctrl-s")?, "Sort", 1).with_gamepad(GamepadButton::West);
+        let details = MenuKeybind::gamepad(GamepadButton::North, "Details", 2);
+        let binds = [sort.clone(), details];
+        let rendered =
+            render_hint_at_width_with_gamepad(&binds, &[], 90, Some(LabelLayout::PlayStation));
+        let plain = default_fzf_key(&rendered);
+        assert!(plain.contains("Ctrl S / Square   Sort"));
+        assert!(plain.contains("Triangle   Details"));
+        let narrow =
+            render_hint_at_width_with_gamepad(&binds[..1], &[], 23, Some(LabelLayout::Generic));
+        let narrow = default_fzf_key(&narrow);
+        assert!(narrow.contains("Ctrl S   Sort"));
+        assert!(narrow.contains("X / Square   Sort"));
+        assert_eq!(resolve_action("action-1", &binds)?, 2);
+        assert!(validate(&[sort, MenuKeybind::gamepad(GamepadButton::West, "other", 3)]).is_err());
+        Ok(())
     }
 
     #[test]

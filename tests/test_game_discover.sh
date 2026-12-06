@@ -38,6 +38,19 @@ main() {
 	printf '[GameList]\nPaths = %s\n' "${HOME}/roms/native" >"${HOME}/.config/PCSX2/inis/PCSX2.ini"
 	printf '[GameList]\nPaths = %s\n' "${HOME}/roms/flatpak" >"${HOME}/.var/app/net.pcsx2.PCSX2/config/PCSX2/inis/PCSX2.ini"
 
+	local eden_save="${HOME}/.local/share/eden/nand/user/save/0000000000000000/profile/0100000000001000"
+	local lichii_saves="${XDG_DATA_HOME}/lichii/nand/user/save"
+	local lichii_account_save="${lichii_saves}/account/profile/0100000000001000/0"
+	local lichii_device_save="${lichii_saves}/device/0100000000002000/0"
+	local lichii_legacy_save="${lichii_saves}/0000000000000000/profile/0100000000003000"
+	local lichii_rom_dir="${HOME}/Switch ROMs"
+	local lichii_rom="${lichii_rom_dir}/Test Switch Game [0100000000001000].nsz"
+	mkdir -p "${eden_save}" "${lichii_account_save}" "${lichii_device_save}" "${lichii_legacy_save}" \
+		"${lichii_saves}/0000000000000000/profile/0100000000001000" \
+		"${XDG_CONFIG_HOME}/lichii" "${lichii_rom_dir}"
+	touch "${lichii_rom}"
+	printf '[Paths]\ngamedirs\\1\\path = "%s"\ngamedirs\\size = 1\n' "${lichii_rom_dir}" >"${XDG_CONFIG_HOME}/lichii/qt-config.ini"
+
 	cat >"${XDG_CACHE_HOME}/instant/ludusavi-manifest.yaml" <<'EOF'
 "Sable":
   files:
@@ -154,6 +167,28 @@ EOF
         (.data.games | map(select(.name == "Folder" and (.game_path | endswith("/Folder.iso")))) | length) == 1 and
 		(.data.games | map(select(.name == "Native" and .launch_hint.platform == "pcsx2" and .launch_hint.source == "native" and .launch_hint.game != null)) | length) == 1 and
 		(.data.games | map(select(.name == "Flatpak" and .launch_hint.platform == "pcsx2" and .launch_hint.source == "flatpak")) | length) == 1
+	' >/dev/null
+
+	echo "${discover_json}" | jq -e '
+		[.data.games[] | select(.launch_hint.platform == "lichii")] | length == 3
+	' >/dev/null
+
+	local lichii_json
+	lichii_json="$(ins --output json game discover --source lichii)"
+	echo "${lichii_json}" | jq -e --arg account "${lichii_account_save}" \
+		--arg device "${lichii_device_save}" --arg legacy "${lichii_legacy_save}" --arg rom "${lichii_rom}" '
+		(.data.games | length) == 3 and
+		(.data.games | all(.launch_hint.platform == "lichii")) and
+		any(.data.games[]; .save_path == $account and .name == "Test Switch Game" and .launch_hint.game == $rom) and
+		any(.data.games[]; .save_path == $device and .launch_hint.game == null) and
+		any(.data.games[]; .save_path == $legacy and .launch_hint.game == null)
+	' >/dev/null
+
+	local eden_json
+	eden_json="$(ins --output json game discover --source eden)"
+	echo "${eden_json}" | jq -e --arg save "${eden_save}" '
+		(.data.games | length) == 1 and
+		any(.data.games[]; .save_path == $save and .launch_hint.platform == "eden")
 	' >/dev/null
 
 	local config_dir="${XDG_CONFIG_HOME}/instant/games"

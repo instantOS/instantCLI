@@ -4,8 +4,9 @@ use super::EmulatorPlatform;
 /// interactive builder all use this definition; installation availability is a
 /// separate concern from the presence of save data.
 impl EmulatorPlatform {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Eden,
+        Self::Lichii,
         Self::Dolphin,
         Self::Pcsx2,
         Self::Azahar,
@@ -17,6 +18,7 @@ impl EmulatorPlatform {
         match self {
             Self::Dolphin => "dolphin",
             Self::Eden => "eden",
+            Self::Lichii => "lichii",
             Self::Azahar => "azahar",
             Self::Mgba => "mgba",
             Self::Pcsx2 => "pcsx2",
@@ -28,6 +30,7 @@ impl EmulatorPlatform {
         match self {
             Self::Dolphin => "Dolphin",
             Self::Eden => "Eden",
+            Self::Lichii => "Lichii",
             Self::Azahar => "Azahar",
             Self::Mgba => "mGBA",
             Self::Pcsx2 => "PCSX2",
@@ -39,6 +42,7 @@ impl EmulatorPlatform {
         match self {
             Self::Dolphin => "GameCube / Wii",
             Self::Eden => "Nintendo Switch",
+            Self::Lichii => "Nintendo Switch / Switch 2",
             Self::Azahar => "Nintendo 3DS",
             Self::Mgba => "Game Boy / Color / Advance",
             Self::Pcsx2 => "PlayStation 2",
@@ -50,6 +54,7 @@ impl EmulatorPlatform {
         match self {
             Self::Dolphin => &["iso", "wbfs", "gcm", "ciso", "gcz", "wad", "dol", "elf"],
             Self::Eden => &["nsp", "xci", "nca"],
+            Self::Lichii => &["nsp", "xci", "nca", "nup", "nsz", "xcz", "nro", "nso", "nx"],
             Self::Azahar => &["3ds", "3dsx", "cia", "app", "elf", "axf", "cci", "cxi"],
             Self::Mgba => &["gba", "gb", "gbc", "sgb", "zip", "7z"],
             Self::Pcsx2 => &["iso", "bin", "chd", "cso", "gz", "elf", "irx"],
@@ -65,7 +70,7 @@ impl EmulatorPlatform {
             Self::Azahar => Some("org.azahar_emu.Azahar"),
             Self::Pcsx2 => Some("net.pcsx2.PCSX2"),
             Self::DuckStation => Some("org.duckstation.DuckStation"),
-            Self::Eden | Self::Mgba => None,
+            Self::Eden | Self::Lichii | Self::Mgba => None,
         }
     }
 
@@ -77,6 +82,7 @@ impl EmulatorPlatform {
             Self::Pcsx2 => Some("pcsx2-qt"),
             Self::DuckStation => Some("duckstation-qt"),
             Self::Eden => None,
+            Self::Lichii => Some("lichii"),
         }
     }
 
