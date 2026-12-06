@@ -1,7 +1,9 @@
-use std::io::Write;
-use std::process::{Command, Stdio};
+use std::io::{Read, Seek, Write};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
+use crossbeam_channel::{Receiver, RecvTimeoutError};
 use serde::Serialize;
 
 use crate::assist::utils::{copy_image_to_clipboard, copy_to_clipboard};
@@ -106,6 +108,52 @@ pub fn load() -> Result<Vec<ClipEntry>> {
         .arg("list")
         .output()
         .context("Failed to list cliphist entries")?;
+    parse_list(output)
+}
+
+/// Read history without delaying menu dismissal if cliphist is waiting on its DB.
+pub(super) fn load_while_open(dismissed: &Receiver<()>) -> Result<Option<Vec<ClipEntry>>> {
+    // Files let the child write an entire list without blocking on a full pipe.
+    let mut stdout = tempfile::tempfile()?;
+    let mut stderr = tempfile::tempfile()?;
+    let mut child = Command::new("cliphist")
+        .arg("list")
+        .stdin(Stdio::null())
+        .stdout(stdout.try_clone()?)
+        .stderr(stderr.try_clone()?)
+        .spawn()
+        .context("Failed to list cliphist entries")?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let result = (|| {
+        loop {
+            if let Some(status) = child.try_wait()? {
+                let mut output = Output {
+                    status,
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                };
+                stdout.rewind()?;
+                stdout.read_to_end(&mut output.stdout)?;
+                stderr.rewind()?;
+                stderr.read_to_end(&mut output.stderr)?;
+                return parse_list(output).map(Some);
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            anyhow::ensure!(!remaining.is_zero(), "Timed out listing cliphist entries");
+            let wait = remaining.min(Duration::from_millis(25));
+            if dismissed.recv_timeout(wait) != Err(RecvTimeoutError::Timeout) {
+                return Ok(None);
+            }
+        }
+    })();
+    if !matches!(result, Ok(Some(_))) {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    result
+}
+
+fn parse_list(output: Output) -> Result<Vec<ClipEntry>> {
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr);
         if error.contains("please store something first") {
@@ -141,8 +189,7 @@ pub fn find_entry(entries: Vec<ClipEntry>, id: &str) -> Result<ClipEntry> {
     }
 }
 
-pub fn delete(id: &str) -> Result<()> {
-    let target = find(id)?;
+pub fn delete(target: &ClipEntry) -> Result<()> {
     match &target.source {
         EntrySource::Cliphist(line) => {
             pipe_to_cliphist("delete", line)?;

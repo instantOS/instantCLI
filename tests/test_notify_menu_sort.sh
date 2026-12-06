@@ -58,15 +58,15 @@ def respond():
     if any(arg.startswith('ctrl-s:') for arg in args):
         # The notification center: the only dialog bound to the sort key.
         open(count_path, 'w').write(str(count + 1))
-        rows = text.split('\n')
+        status, *rows = text.splitlines()
         # Close, Options, Enable and start capture, then four notifications.
         assert len(rows) == 7, rows
+        assert '2 unread' in plain(status), status
         ids = [row.split('\x1f')[2].removeprefix('notif:') for row in rows[3:]]
         assert 'Ctrl S' in plain(header) and 'sort' in plain(header), header
         if count == 0:
             # Notifications default to the newest first.
             assert 'Sort: Newest first' in plain(header), header
-            assert '2 unread' in plain(header), header
             assert ids == ['4', '3', '2', '1'], ids
             print(next(arg.split('print(', 1)[1].split(')', 1)[0] for arg in args if arg.startswith('ctrl-s:')))
             print(rows[3])  # Spotify is focused while Ctrl+S is pressed
@@ -75,23 +75,21 @@ def respond():
             # unread ones; the cursor followed it.
             assert 'Sort: Unread first' in plain(header), header
             assert ids == ['3', '1', '4', '2'], ids
-            assert position == ['load:pos(6)'], args
+            assert position == ['load:pos(6)+unbind(load)'], args
             print(next(arg.split('print(', 1)[1].split(')', 1)[0] for arg in args if arg.startswith('ctrl-s:')))
             print(rows[5])  # Spotify is still focused
         elif count == 2:
             # By application lists Discord above Slack and Spotify.
             assert 'Sort: By application' in plain(header), header
-            assert '2 unread' in plain(header), header
             assert ids == ['3', '2', '1', '4'], ids
-            assert position == ['load:pos(7)'], args
+            assert position == ['load:pos(7)+unbind(load)'], args
             print(rows[6])  # open Spotify, which was read already
         else:
             # The chosen order and unread count survive returning from the
             # notification, which is still focused.
             assert 'Sort: By application' in plain(header), header
-            assert '2 unread' in plain(header), header
             assert ids == ['3', '2', '1', '4'], ids
-            assert position == ['load:pos(7)'], args
+            assert position == ['load:pos(7)+unbind(load)'], args
             sys.exit(130)
     elif '--read0' in args:
         if 'Sort Notifications' in plain(header):

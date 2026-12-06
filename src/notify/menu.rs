@@ -5,13 +5,15 @@
 //! `FzfSelectable` items, `MenuCursor` for position tracking, and
 //! `PreviewBuilder` for rich previews.
 
+use std::time::Duration;
+
 use anyhow::{Context, Result};
 
 use crate::menu_utils::{
-    FzfWrapper, HeaderBuilder, MenuCursor, MenuKey, MenuKeybind, MenuSort, choose_sort,
-    sort_keybind,
+    ChoiceFrame, FzfWrapper, HeaderBuilder, MenuCursor, MenuKey, MenuKeybind, MenuSort,
+    choose_sort, sort_keybind,
 };
-use crate::ui::catppuccin::colors;
+use crate::ui::catppuccin::{colors, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
 use crate::ui::prelude::*;
 
@@ -153,7 +155,7 @@ fn build_main_items(
     db: &NotifyDb,
     daemon_running: bool,
     sort: NotifySort,
-) -> Result<(Vec<NotifyMainItem>, i64)> {
+) -> Result<(Vec<NotifyMainItem>, usize)> {
     let notifications = sort_notifications(
         db.list()?
             .into_iter()
@@ -161,7 +163,10 @@ fn build_main_items(
             .collect(),
         sort,
     );
-    let unread = db.unread_count()?;
+    let unread = notifications
+        .iter()
+        .filter(|notification| !notification.read)
+        .count();
 
     let mut items: Vec<NotifyMainItem> = Vec::new();
 
@@ -176,6 +181,16 @@ fn build_main_items(
     items.extend(notifications.into_iter().map(NotifyMainItem::Notification));
 
     Ok((items, unread))
+}
+
+fn main_frame(items: Vec<NotifyMainItem>, unread: usize) -> ChoiceFrame<NotifyMainItem> {
+    let color = if unread > 0 {
+        colors::YELLOW
+    } else {
+        colors::SUBTEXT0
+    };
+    let icon = format_icon_colored(NerdFont::EnvelopeOpen, color);
+    ChoiceFrame::from_items(items).with_status(format!("{icon} {unread} unread"))
 }
 
 /// Show the main menu until an entry is chosen or the menu is dismissed.
@@ -200,25 +215,33 @@ fn run_main_menu(
                 .iter()
                 .position(|item| matches!(item, NotifyMainItem::Notification(_)))
         });
-        let count_color = if unread > 0 {
-            colors::YELLOW
-        } else {
-            colors::SUBTEXT0
-        };
+        let order = *sort;
         let header = HeaderBuilder::new(NerdFont::Bell, "Notification Center")
-            .status(
-                NerdFont::EnvelopeOpen,
-                format!("{unread} unread"),
-                count_color,
-            )
-            .field("Sort", sort.label())
+            .field("Sort", order.label())
             .build();
-        let selection = FzfWrapper::menu()
+        let (choice, updates) = FzfWrapper::menu()
             .cursor(initial_index)
             .header(header)
-            .items(items.clone())
-            .keybinds(&keybinds)
-            .select()?;
+            .live_items(main_frame(items.clone(), unread))?;
+        let mut reader = None;
+        let mut last_version = None;
+        let selection = updates.refresh_while(
+            Duration::from_millis(300),
+            |_| {
+                let reader = match &mut reader {
+                    Some(reader) => reader,
+                    None => reader.insert(NotifyDb::open_reader()?),
+                };
+                let version = reader.data_version()?;
+                if last_version == Some(version) {
+                    return Ok(None);
+                }
+                let (items, unread) = build_main_items(reader, daemon_running, order)?;
+                last_version = Some(version);
+                Ok(Some(main_frame(items, unread)))
+            },
+            || choice.keybinds(&keybinds).select(),
+        )?;
 
         let action = match selection {
             crate::menu_utils::DialogOutcome::Submitted(selection) => {

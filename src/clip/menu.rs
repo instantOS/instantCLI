@@ -1,8 +1,11 @@
+use std::time::Duration;
+
 use anyhow::Result;
 
 use crate::common::shell::current_exe_command;
 use crate::menu_utils::{
-    FzfPreview, FzfSelectable, FzfWrapper, HeaderBuilder, MenuCursor, MenuKey, MenuKeybind,
+    ChoiceFrame, FzfPreview, FzfSelectable, FzfWrapper, HeaderBuilder, MenuCursor, MenuKey,
+    MenuKeybind,
 };
 use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored, hex_to_ansi_fg};
 use crate::ui::nerd_font::NerdFont;
@@ -235,6 +238,25 @@ impl FzfSelectable for ClipMainItem {
     }
 }
 
+fn history_items(actions: &[ClipMainItem], entries: Vec<ClipEntry>) -> Vec<ClipMainItem> {
+    actions
+        .iter()
+        .cloned()
+        .chain(
+            entries
+                .into_iter()
+                .map(|entry| ClipMainItem::Entry(ClipMenuItem(entry))),
+        )
+        .collect()
+}
+
+fn history_frame(items: Vec<ClipMainItem>, action_count: usize) -> ChoiceFrame<ClipMainItem> {
+    let count = items.len() - action_count;
+    let noun = if count == 1 { "entry" } else { "entries" };
+    let icon = format_icon_colored(NerdFont::Database, colors::BLUE);
+    ChoiceFrame::from_items(items).with_status(format!("{icon} {count} {noun}"))
+}
+
 pub fn run(backend: ClipBackend) -> Result<()> {
     let mut cursor = MenuCursor::new();
     loop {
@@ -244,20 +266,15 @@ pub fn run(backend: ClipBackend) -> Result<()> {
         } else {
             Vec::new()
         };
-        let entry_count = entries.len();
-        let mut items = vec![ClipMainItem::Close, ClipMainItem::Settings];
+        let mut actions = vec![ClipMainItem::Close, ClipMainItem::Settings];
         if !status.active {
-            items.push(ClipMainItem::Capture {
+            actions.push(ClipMainItem::Capture {
                 backend,
                 enabled: status.enabled,
                 legacy_active: status.legacy_active,
             });
         }
-        items.extend(
-            entries
-                .into_iter()
-                .map(|entry| ClipMainItem::Entry(ClipMenuItem(entry))),
-        );
+        let items = history_items(&actions, entries);
 
         let initial_index = cursor.initial_index(&items).or_else(|| {
             items
@@ -285,23 +302,31 @@ pub fn run(backend: ClipBackend) -> Result<()> {
             colors::YELLOW
         };
         let header = HeaderBuilder::new(NerdFont::Clipboard, "Clipboard History")
-            .status(
-                NerdFont::Database,
-                format!("{entry_count} entries"),
-                colors::BLUE,
-            )
             .status(NerdFont::Circle, capture_label, capture_color)
             .build();
 
         let keybinds = clip_keybinds(status.active, status.enabled)?;
 
-        let crate::menu_utils::DialogOutcome::Submitted(selection) = FzfWrapper::menu()
+        let (choice, updates) = FzfWrapper::menu()
             .cursor(initial_index)
             .header(header)
-            .items(items.clone())
-            .keybinds(&keybinds)
-            .select()?
-        else {
+            .live_items(history_frame(items.clone(), actions.len()))?;
+        let choice = choice.keybinds(&keybinds);
+        let selection = if status.installed {
+            updates.refresh_while(
+                Duration::from_millis(500),
+                |dismissed| {
+                    Ok(history::load_while_open(dismissed)?.map(|entries| {
+                        history_frame(history_items(&actions, entries), actions.len())
+                    }))
+                },
+                || choice.select(),
+            )?
+        } else {
+            drop(updates);
+            choice.select()?
+        };
+        let crate::menu_utils::DialogOutcome::Submitted(selection) = selection else {
             return Ok(());
         };
         let selected_item = selection.items.into_iter().next();
@@ -316,7 +341,7 @@ pub fn run(backend: ClipBackend) -> Result<()> {
                 }
             }
             (Some(ClipKeybindAction::Delete), Some(ClipMainItem::Entry(entry))) => {
-                history::delete(&entry.0.id)?;
+                history::delete(&entry.0)?;
                 emit(
                     Level::Success,
                     "clip.deleted",

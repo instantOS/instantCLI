@@ -72,8 +72,10 @@ pub fn handle_clip_command(command: &Option<ClipCommands>, gui: bool, debug: boo
 }
 
 fn preview(id: &str) -> Result<()> {
-    let entry = history::find(id)?;
-    super::preview::render(&entry)
+    if let Some(entry) = history::load()?.into_iter().find(|entry| entry.id == id) {
+        super::preview::render(&entry)?;
+    }
+    Ok(())
 }
 
 fn interactive() -> Result<()> {
@@ -121,7 +123,7 @@ fn copy(id: &str) -> Result<()> {
 
 fn delete(id: &str) -> Result<()> {
     let entry = history::find(id)?;
-    history::delete(&entry.id)?;
+    history::delete(&entry)?;
     emit(
         Level::Success,
         "clip.deleted",

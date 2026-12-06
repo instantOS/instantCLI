@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
-use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, select_biased};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError, bounded, select_biased};
 
 use super::builder::FzfBuilder;
 use super::preview::PreviewStrategy;
@@ -74,6 +74,11 @@ impl<T> ChoiceFrame<T> {
         Self { rows, status: None }
     }
 
+    pub fn with_status(mut self, status: impl Into<String>) -> Self {
+        self.status = Some(status.into());
+        self
+    }
+
     /// Replace an existing row in place. Insertions and removals can be made
     /// directly in `rows` as part of the same edit.
     pub fn update_row(&mut self, id: &str, item: T) -> Result<()> {
@@ -87,6 +92,18 @@ impl<T> ChoiceFrame<T> {
     }
 }
 
+impl<T: FzfSelectable> ChoiceFrame<T> {
+    /// Use the items' stable, unique keys as their live row IDs.
+    pub fn from_items(items: impl IntoIterator<Item = T>) -> Self {
+        Self::new(
+            items
+                .into_iter()
+                .map(|item| ChoiceRow::new(item.fzf_key(), item))
+                .collect(),
+        )
+    }
+}
+
 /// Publish changes from a producer while the choice is open. The renderer may
 /// skip intermediate frames. Publication does not wait for a repaint.
 #[derive(Clone)]
@@ -95,6 +112,10 @@ pub struct ChoiceUpdates<T> {
     changed: Sender<()>,
     separator_mode: bool,
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("The choice menu has closed")]
+struct ChoiceClosed;
 
 impl<T: FzfSelectable> ChoiceUpdates<T> {
     /// Replace the rows, their order, and the status in one operation.
@@ -105,6 +126,102 @@ impl<T: FzfSelectable> ChoiceUpdates<T> {
             .lock()
             .map_err(|_| anyhow::anyhow!("Choice frame lock poisoned"))?;
         self.publish(&mut current, frame)
+    }
+
+    /// Publish only if the rows, their order, or the status changed. Reuse
+    /// unchanged payloads so the renderer keeps one version of each.
+    pub fn replace_if_changed(&self, mut frame: ChoiceFrame<T>) -> Result<bool>
+    where
+        T: PartialEq,
+    {
+        let mut current = self
+            .frame
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Choice frame lock poisoned"))?;
+        if current.status == frame.status
+            && current.rows.len() == frame.rows.len()
+            && current
+                .rows
+                .iter()
+                .zip(&frame.rows)
+                .all(|(old, new)| old.id == new.id && old.item == new.item)
+        {
+            return Ok(false);
+        }
+
+        validate_frame(&frame, self.separator_mode)?;
+        let previous: HashMap<_, _> = current.rows.iter().map(|row| (row.id(), row)).collect();
+        for row in &mut frame.rows {
+            if let Some(old) = previous.get(row.id())
+                && old.item == row.item
+            {
+                row.item = old.item.clone();
+            }
+        }
+        self.publish(&mut current, frame)?;
+        Ok(true)
+    }
+
+    /// Run a producer alongside selection. Its cancellation channel
+    /// disconnects when selection returns, before the worker is joined.
+    pub fn with_producer<R>(
+        self,
+        producer: impl FnOnce(Self, Receiver<()>) -> Result<()> + Send,
+        select: impl FnOnce() -> R,
+    ) -> R
+    where
+        T: Send + Sync,
+    {
+        thread::scope(|scope| {
+            let (close, dismissed) = bounded(0);
+            scope.spawn(move || {
+                if let Err(error) = producer(self, dismissed)
+                    && !error.is::<ChoiceClosed>()
+                {
+                    log::warn!("Live menu producer stopped: {error:#}");
+                }
+            });
+            let result = select();
+            drop(close);
+            result
+        })
+    }
+
+    /// Refresh at the given interval while selection is open. A failed
+    /// refresh keeps the last snapshot visible and is retried on the next tick.
+    /// Return `None` if the source hasn't changed. A loader that can block
+    /// should bound its wait or observe the dismissal channel directly.
+    pub fn refresh_while<R>(
+        self,
+        interval: Duration,
+        mut load: impl FnMut(&Receiver<()>) -> Result<Option<ChoiceFrame<T>>> + Send,
+        select: impl FnOnce() -> R,
+    ) -> R
+    where
+        T: PartialEq + Send + Sync,
+    {
+        self.with_producer(
+            move |updates, dismissed| {
+                let mut failed = false;
+                while dismissed.recv_timeout(interval) == Err(RecvTimeoutError::Timeout) {
+                    match load(&dismissed) {
+                        Ok(frame) => {
+                            failed = false;
+                            if let Some(frame) = frame {
+                                updates.replace_if_changed(frame)?;
+                            }
+                        }
+                        Err(error) if !failed => {
+                            log::warn!("Failed to refresh live menu: {error:#}");
+                            failed = true;
+                        }
+                        Err(_) => {}
+                    }
+                }
+                Ok(())
+            },
+            select,
+        )
     }
 
     /// Update one existing row without changing its ID, order, or the status.
@@ -136,7 +253,7 @@ impl<T: FzfSelectable> ChoiceUpdates<T> {
                 *current = Arc::new(frame);
                 Ok(())
             }
-            Err(TrySendError::Disconnected(())) => anyhow::bail!("The choice menu has closed"),
+            Err(TrySendError::Disconnected(())) => Err(ChoiceClosed.into()),
         }
     }
 }
@@ -566,6 +683,32 @@ mod tests {
         let _mock = MockQueue::new().select_index(0).guard();
         assert_eq!(choice.select_one()?, DialogOutcome::Submitted("Old"));
         assert!(updates.update_row("one", "Closed").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn snapshot_refresh_reuses_rows_and_skips_identical_frames() -> Result<()> {
+        let initial = ChoiceFrame::from_items(["First", "Second"]).with_status("2 entries");
+        let mut rendered = RenderedChoices::default();
+        rendered.encode(&initial);
+        let (choice, updates) = FzfWrapper::builder().live_items(initial)?;
+
+        assert!(!updates.replace_if_changed(
+            ChoiceFrame::from_items(["First", "Second"]).with_status("2 entries")
+        )?);
+        assert!(choice.changed.is_empty());
+
+        assert!(updates.replace_if_changed(
+            ChoiceFrame::from_items(["New", "Second", "First"]).with_status("3 entries")
+        )?);
+        choice.changed.try_recv()?;
+        let refreshed = choice
+            .frame
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Choice frame lock poisoned"))?;
+        let input = rendered.encode(&refreshed);
+        assert!(input.starts_with("3 entries"));
+        assert_eq!(rendered.items.len(), 3);
         Ok(())
     }
 

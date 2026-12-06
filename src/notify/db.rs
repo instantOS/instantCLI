@@ -4,7 +4,7 @@
 //! queries (no string interpolation = no SQL injection).
 
 use anyhow::{Context, Result};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -65,6 +65,21 @@ impl NotifyDb {
     pub fn open() -> Result<Self> {
         let path = paths::instant_data_dir()?.join("notifications.db");
         Self::open_at(&path)
+    }
+
+    pub(super) fn open_reader() -> Result<Self> {
+        let path = paths::instant_data_dir()?.join("notifications.db");
+        let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .with_context(|| format!("opening notification database at {}", path.display()))?;
+        conn.busy_timeout(Duration::from_millis(100))?;
+        Ok(Self { conn })
+    }
+
+    /// Detect commits by other connections. Compare values on the same reader.
+    pub(super) fn data_version(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("PRAGMA data_version", [], |row| row.get(0))?)
     }
 
     /// Open the database at a specific path (useful for testing).

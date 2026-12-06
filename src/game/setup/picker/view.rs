@@ -1,9 +1,7 @@
 //! The live Set Up Games menu and the follow-up history/local choosers.
 
-use std::collections::HashMap;
-
 use anyhow::Result;
-use crossbeam_channel::{bounded, never, select_biased};
+use crossbeam_channel::{never, select_biased};
 
 use crate::game::config::{InstallationsConfig, InstantGameConfig};
 use crate::game::games::discover::DiscoveredGameRecord;
@@ -56,12 +54,6 @@ pub(super) fn browse(
         hide_existing,
         discovery_finished: false,
     });
-    let mut previous: HashMap<_, _> = initial
-        .rows
-        .iter()
-        .map(|row| (row.id().to_owned(), row.clone()))
-        .collect();
-    let mut last_published = Some(initial.clone());
     let (choice, updates) = builder.live_items(initial)?;
     let choice = choice.keybinds(&[MenuKeybind::new(
         MenuKey::new("alt-h")?,
@@ -72,11 +64,10 @@ pub(super) fn browse(
         },
         Action::ToggleHidden,
     )]);
-    let (close, dismissed) = bounded::<()>(0);
-    std::thread::scope(|scope| {
-        let config = config.clone();
-        let installations = installations.clone();
-        scope.spawn(move || {
+    let config = config.clone();
+    let installations = installations.clone();
+    let selection = updates.with_producer(
+        move |updates, dismissed| {
             let mut repo_ready = repo.ready.clone();
             let mut discovery_finished = false;
             let mut local_finished = local.finished.clone();
@@ -104,42 +95,6 @@ pub(super) fn browse(
                         let _ = local.changed.try_recv();
                     },
                 }
-                let mut next = frame(FrameInput {
-                    config: &config,
-                    installations: &installations,
-                    local,
-                    repo_result: result.get(),
-                    cached: cached.as_ref(),
-                    repo_key: &repo_key,
-                    scanning_directory,
-                    hide_existing,
-                    discovery_finished,
-                });
-                // Preserve the row version when neither its presentation nor
-                // action changed, so the renderer needn't retain another copy.
-                for row in &mut next.rows {
-                    if let Some(old) = previous.get(row.id())
-                        && old.item() == row.item()
-                    {
-                        *row = old.clone();
-                    }
-                }
-                previous = next
-                    .rows
-                    .iter()
-                    .map(|row| (row.id().to_owned(), row.clone()))
-                    .collect();
-                if last_published.as_ref().is_some_and(|last| {
-                    last.status == next.status
-                        && last.rows.len() == next.rows.len()
-                        && last
-                            .rows
-                            .iter()
-                            .zip(&next.rows)
-                            .all(|(old, new)| old.id() == new.id() && old.item() == new.item())
-                }) {
-                    continue;
-                }
                 // fzf ignores Enter while a tracked reload is in flight.
                 // Bound how often updates can open that window during a scan.
                 let delay =
@@ -152,21 +107,30 @@ pub(super) fn browse(
                 {
                     break;
                 }
-                last_published = Some(next.clone());
-                last_emit = std::time::Instant::now();
-                if updates.replace(next).is_err() {
-                    break;
+                let next = frame(FrameInput {
+                    config: &config,
+                    installations: &installations,
+                    local,
+                    repo_result: result.get(),
+                    cached: cached.as_ref(),
+                    repo_key: &repo_key,
+                    scanning_directory,
+                    hide_existing,
+                    discovery_finished,
+                });
+                if updates.replace_if_changed(next)? {
+                    last_emit = std::time::Instant::now();
                 }
             }
-        });
-        let selection = choice.select();
-        drop(close);
-        Ok(match selection? {
-            DialogOutcome::Submitted(selection) => selection
-                .action
-                .or_else(|| selection.items.into_iter().next().map(|row| row.action)),
-            DialogOutcome::Cancelled => None,
-        })
+            Ok(())
+        },
+        || choice.select(),
+    )?;
+    Ok(match selection {
+        DialogOutcome::Submitted(selection) => selection
+            .action
+            .or_else(|| selection.items.into_iter().next().map(|row| row.action)),
+        DialogOutcome::Cancelled => None,
     })
 }
 
