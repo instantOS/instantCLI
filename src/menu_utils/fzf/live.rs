@@ -16,8 +16,9 @@ use super::preview::PreviewStrategy;
 use super::types::{DialogOutcome, FzfSelectable, InitialCursor, MenuKeybind, MenuSelection};
 use super::utils::base_fzf_command;
 use super::wrapper::{
-    configure_menu_args, configure_preview_and_input, configure_wrapper_tail, finish_menu_child,
-    format_mixed_row, resolve_fzf_output, spawn_menu_child_with_stderr, write_menu_input,
+    configure_menu_args, configure_preview_and_input, configure_separator_mode,
+    configure_wrapper_tail, finish_menu_child, format_mixed_row, resolve_fzf_output,
+    spawn_menu_child_with_stderr, write_menu_input,
 };
 use crate::common::shell::shell_quote;
 
@@ -92,12 +93,13 @@ impl<T> ChoiceFrame<T> {
 pub struct ChoiceUpdates<T> {
     frame: Arc<Mutex<Arc<ChoiceFrame<T>>>>,
     changed: Sender<()>,
+    separator_mode: bool,
 }
 
 impl<T: FzfSelectable> ChoiceUpdates<T> {
     /// Replace the rows, their order, and the status in one operation.
     pub fn replace(&self, frame: ChoiceFrame<T>) -> Result<()> {
-        validate_frame(&frame)?;
+        validate_frame(&frame, self.separator_mode)?;
         let mut current = self
             .frame
             .lock()
@@ -122,7 +124,7 @@ impl<T: FzfSelectable> ChoiceUpdates<T> {
             status: current.status.clone(),
         };
         edit(&mut draft)?;
-        validate_frame(&draft)?;
+        validate_frame(&draft, self.separator_mode)?;
         self.publish(&mut current, draft)
     }
 
@@ -139,7 +141,7 @@ impl<T: FzfSelectable> ChoiceUpdates<T> {
     }
 }
 
-fn validate_frame<T: FzfSelectable>(frame: &ChoiceFrame<T>) -> Result<()> {
+fn validate_frame<T: FzfSelectable>(frame: &ChoiceFrame<T>, separator_mode: bool) -> Result<()> {
     let mut ids = HashSet::new();
     for row in &frame.rows {
         ensure!(
@@ -149,10 +151,18 @@ fn validate_frame<T: FzfSelectable>(frame: &ChoiceFrame<T>) -> Result<()> {
         );
         ensure!(ids.insert(&row.id), "Duplicate choice row ID: {:?}", row.id);
         ensure!(
-            row.item.fzf_is_selectable(),
-            "Live choice rows must be selectable"
+            row.item.fzf_is_selectable() || separator_mode,
+            "Live choice rows must be selectable unless the menu supports separators"
         );
     }
+    ensure!(
+        frame.rows.iter().any(|row| row.item.fzf_is_selectable()),
+        "A live choice needs at least one selectable row"
+    );
+    ensure!(
+        frame.rows.iter().any(|row| !row.item.fzf_is_selectable()) == separator_mode,
+        "Live choice rows cannot add or remove section separators after the menu opens"
+    );
     Ok(())
 }
 
@@ -163,6 +173,7 @@ pub struct LiveSelection<T, A = ()> {
     frame: Arc<Mutex<Arc<ChoiceFrame<T>>>>,
     changed: Receiver<()>,
     keybinds: Vec<MenuKeybind<A>>,
+    separator_mode: bool,
 }
 
 impl FzfBuilder {
@@ -185,18 +196,21 @@ impl FzfBuilder {
         self,
         initial: ChoiceFrame<T>,
     ) -> Result<(LiveSelection<T>, ChoiceUpdates<T>)> {
-        validate_frame(&initial)?;
+        let separator_mode = initial.rows.iter().any(|row| !row.item.fzf_is_selectable());
+        validate_frame(&initial, separator_mode)?;
         let frame = Arc::new(Mutex::new(Arc::new(initial)));
         let (sender, changed) = bounded(1);
         let updates = ChoiceUpdates {
             frame: frame.clone(),
             changed: sender,
+            separator_mode,
         };
         let selection = LiveSelection {
             builder: self,
             frame,
             changed,
             keybinds: Vec::new(),
+            separator_mode,
         };
         Ok((selection, updates))
     }
@@ -209,6 +223,7 @@ impl<T> LiveSelection<T> {
             frame: self.frame,
             changed: self.changed,
             keybinds: keybinds.to_vec(),
+            separator_mode: self.separator_mode,
         }
     }
 }
@@ -249,6 +264,9 @@ impl<T: FzfSelectable + Clone + Send + Sync, A: Clone> LiveSelection<T, A> {
         let mut cmd = base_fzf_command();
         configure_menu_args(&mut cmd, shared, &self.keybinds, allow_multiple, true);
         configure_preview_and_input(&mut cmd, PreviewStrategy::Mixed(HashMap::new()), &[], false);
+        if self.separator_mode {
+            configure_separator_mode(&mut cmd, false);
+        }
         configure_wrapper_tail(&mut cmd, shared, None);
         cmd.arg("--sync")
             .arg("--track")
@@ -266,7 +284,10 @@ impl<T: FzfSelectable + Clone + Send + Sync, A: Clone> LiveSelection<T, A> {
             ));
         }
 
-        let mut rendered = RenderedChoices::default();
+        let mut rendered = RenderedChoices {
+            separator_mode: self.separator_mode,
+            ..RenderedChoices::default()
+        };
         let mut stderr = tempfile::tempfile_in(temp.path())?;
         // Keep ownership of the child here so a failed refresh can close the
         // menu even when fzf's control socket itself is broken. Use a file for
@@ -434,6 +455,7 @@ struct RenderedChoices<T> {
     // submit from the previous frame just as a replacement is published.
     items: HashMap<String, Arc<T>>,
     tokens: HashMap<usize, String>,
+    separator_mode: bool,
 }
 
 impl<T> Default for RenderedChoices<T> {
@@ -441,6 +463,7 @@ impl<T> Default for RenderedChoices<T> {
         Self {
             items: HashMap::new(),
             tokens: HashMap::new(),
+            separator_mode: false,
         }
     }
 }
@@ -468,7 +491,7 @@ impl<T: FzfSelectable> RenderedChoices<T> {
                     self.items.insert(token.clone(), row.item.clone());
                     token
                 });
-            let line = format_mixed_row(row.item.as_ref(), &row.id, false, &[token]);
+            let line = format_mixed_row(row.item.as_ref(), &row.id, self.separator_mode, &[token]);
             input.push_str(&line);
             input.push('\n');
         }
@@ -562,6 +585,36 @@ mod tests {
                 items: vec!["Game".to_string()],
                 action: Some(7),
             })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn live_sections_keep_separators_out_of_selections() -> Result<()> {
+        use crate::menu_utils::MenuItem;
+
+        let initial = ChoiceFrame::new(vec![
+            ChoiceRow::new("section", MenuItem::separator("Games")),
+            ChoiceRow::new("game", MenuItem::entry("Game".to_string())),
+        ]);
+        let (choice, updates): (LiveSelection<MenuItem<String>>, _) =
+            FzfWrapper::builder().live_items(initial)?;
+        let _mock = MockQueue::new().select_index(1).guard();
+        let selected = choice.select_one()?;
+        assert!(matches!(
+            selected,
+            DialogOutcome::Submitted(MenuItem::Entry(ref name)) if name == "Game"
+        ));
+
+        // The renderer is configured for separators when the menu opens; a
+        // later frame cannot silently switch it back to a plain list.
+        assert!(
+            updates
+                .replace(ChoiceFrame::new(vec![ChoiceRow::new(
+                    "game",
+                    MenuItem::entry("Game".to_string())
+                )]))
+                .is_err()
         );
         Ok(())
     }

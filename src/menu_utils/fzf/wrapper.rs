@@ -124,27 +124,41 @@ fn calculate_separator_aware_cursor(
 
 /// Configure fzf for separator mode: raw mode + match-based navigation.
 ///
-/// Best suited for short, static menus where visual grouping aids
-/// discoverability. Avoid using separators in long, dynamically filtered
-/// lists — raw mode keeps all items visible (dimmed when non-matching)
-/// which can clutter large result sets.
-fn configure_separator_mode(cmd: &mut Command) {
+/// Raw mode keeps non-matching separator rows visible, which is what makes
+/// section headings work. While the user types, raw mode is disabled so
+/// ordinary filtering hides separators and shows only matches; clearing the
+/// query restores the marker and brings the separators back.
+///
+/// Best suited for menus where visual grouping aids discoverability. The
+/// dynamic raw toggle keeps search usable in longer lists.
+pub(super) fn configure_separator_mode(cmd: &mut Command, reset_cursor_on_result: bool) {
     cmd.arg("--raw");
     cmd.arg("--layout=reverse");
     cmd.arg(format!("--query={SELECTABLE_MARKER}"));
     cmd.arg("--gutter-raw= ");
-    cmd.arg("--bind").arg(
-        [
-            "up:up-match",
-            "down:down-match",
-            "ctrl-p:up-match",
-            "ctrl-n:down-match",
-            "ctrl-k:up-match",
-            "ctrl-j:down-match",
-            "result:best",
-        ]
-        .join(","),
-    );
+    let mut binds = vec![
+        "up:up-match",
+        "down:down-match",
+        "ctrl-p:up-match",
+        "ctrl-n:down-match",
+        "ctrl-k:up-match",
+        "ctrl-j:down-match",
+    ];
+    if reset_cursor_on_result {
+        // Static menus want the first selectable row focused on every result
+        // update. Live menus reload rows while the user is browsing, so this
+        // would reset their cursor instead.
+        binds.push("result:best");
+    }
+    cmd.arg("--bind").arg(binds.join(","));
+    cmd.arg("--bind").arg(format!(
+        "change:transform:case {{q}} in \
+         '{marker}') echo enable-raw ;; \
+         '{marker}'*) echo disable-raw ;; \
+         '') echo 'change-query({marker})+enable-raw' ;; \
+         *) echo disable-raw ;; esac",
+        marker = SELECTABLE_MARKER
+    ));
 }
 
 /// Configure fzf preview and build input text based on the preview strategy.
@@ -628,7 +642,7 @@ impl FzfWrapper {
 
         // Enable raw mode with separator-skipping navigation
         if separator_mode {
-            configure_separator_mode(&mut cmd);
+            configure_separator_mode(&mut cmd, true);
         }
         // User arguments and responsive settings intentionally come last so
         // callers can tune defaults while layout retains final authority.
@@ -813,7 +827,7 @@ impl FzfWrapper {
             configure_preview_and_input(&mut cmd, preview_strategy, &display_data, separator_mode);
 
         if separator_mode {
-            configure_separator_mode(&mut cmd);
+            configure_separator_mode(&mut cmd, true);
         }
         configure_wrapper_tail(&mut cmd, &shared, cursor_position);
 
@@ -1507,6 +1521,48 @@ mod mock_tests {
         assert_eq!(
             builder.shared.header.as_ref().unwrap().to_fzf_string(),
             "hint"
+        );
+    }
+
+    #[test]
+    fn separator_mode_restores_raw_mode_when_the_search_clears() {
+        let mut cmd = Command::new("fzf");
+        configure_separator_mode(&mut cmd, true);
+        let args = cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert!(args.iter().any(|arg| arg == "--raw"));
+        assert!(args.iter().any(|arg| arg.starts_with("--query=")));
+        assert!(
+            args.iter()
+                .any(|arg| { arg.contains("change:transform") && arg.contains("disable-raw") })
+        );
+        assert!(
+            args.iter()
+                .any(|arg| arg.contains("change-query") && arg.contains("enable-raw"))
+        );
+    }
+
+    #[test]
+    fn live_separator_mode_keeps_the_cursor_across_reloads() {
+        let mut live = Command::new("fzf");
+        configure_separator_mode(&mut live, false);
+        let live_args = live
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert!(
+            !live_args.iter().any(|arg| arg.contains("result:best")),
+            "{live_args:?}"
+        );
+
+        let mut fixed = Command::new("fzf");
+        configure_separator_mode(&mut fixed, true);
+        assert!(
+            fixed
+                .get_args()
+                .any(|arg| arg.to_string_lossy().contains("result:best"))
         );
     }
 
