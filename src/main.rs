@@ -18,6 +18,7 @@ mod game;
 mod keyhelp;
 mod launch;
 mod menu;
+// Public so the reusable dialog API is not reported as dead code in this binary.
 pub mod menu_utils;
 mod notify;
 mod open;

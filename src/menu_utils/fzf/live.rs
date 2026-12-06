@@ -38,6 +38,10 @@ impl<T> ChoiceRow<T> {
     pub fn id(&self) -> &str {
         &self.id
     }
+
+    pub fn item(&self) -> &T {
+        &self.item
+    }
 }
 
 impl<T> Clone for ChoiceRow<T> {
@@ -53,6 +57,15 @@ impl<T> Clone for ChoiceRow<T> {
 pub struct ChoiceFrame<T> {
     pub rows: Vec<ChoiceRow<T>>,
     pub status: Option<String>,
+}
+
+impl<T> Clone for ChoiceFrame<T> {
+    fn clone(&self) -> Self {
+        Self {
+            rows: self.rows.clone(),
+            status: self.status.clone(),
+        }
+    }
 }
 
 impl<T> ChoiceFrame<T> {
@@ -510,7 +523,7 @@ fn post_action(mut stream: UnixStream, action: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::menu_utils::{FzfWrapper, MockQueue};
+    use crate::menu_utils::{FzfWrapper, MenuKey, MockQueue};
 
     #[test]
     fn invalid_edits_do_not_publish_partial_changes() -> Result<()> {
@@ -530,6 +543,26 @@ mod tests {
         let _mock = MockQueue::new().select_index(0).guard();
         assert_eq!(choice.select_one()?, DialogOutcome::Submitted("Old"));
         assert!(updates.update_row("one", "Closed").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn live_choices_keep_typed_keybind_actions() -> Result<()> {
+        let (choice, _updates): (LiveSelection<String>, ChoiceUpdates<String>) =
+            FzfWrapper::builder().live_items(ChoiceFrame::new(vec![ChoiceRow::new(
+                "one",
+                "Game".to_string(),
+            )]))?;
+        let binds = [MenuKeybind::new(MenuKey::new("ctrl-e")?, "edit", 7u8)];
+        let _mock = MockQueue::new().keybind_action("ctrl-e", vec![0]).guard();
+
+        assert_eq!(
+            choice.keybinds(&binds).select()?,
+            DialogOutcome::Submitted(MenuSelection {
+                items: vec!["Game".to_string()],
+                action: Some(7),
+            })
+        );
         Ok(())
     }
 
