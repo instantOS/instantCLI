@@ -9,6 +9,11 @@ pub struct ResticWrapper {
     repository: String,
     password: String,
     logger: ResticCommandLogger,
+    /// Run restic in its own process group so its rclone/sftp backend cannot
+    /// hand the controlling terminal's foreground group to a child while a
+    /// menu such as fzf is drawing. Used for repository listings started in
+    /// the background; interactive commands stay in the caller's group.
+    isolate_process_group: bool,
 }
 
 impl ResticWrapper {
@@ -18,7 +23,20 @@ impl ResticWrapper {
             password,
             logger: ResticCommandLogger::new()
                 .map_err(|e| ResticError::CommandFailed(format!("Failed to create logger: {e}")))?,
+            isolate_process_group: false,
         })
+    }
+
+    /// Keep restic out of the terminal's foreground process group.
+    ///
+    /// Restic's rclone and sftp backends call `tcsetpgrp` on `/dev/tty` when
+    /// they believe they own the terminal. A listing started while fzf is open
+    /// shares fzf's process group, so that handoff makes fzf a background
+    /// process and suspends the whole job with `SIGTTOU`. A separate process
+    /// group makes restic take its non-interactive fallback instead.
+    pub fn isolate_process_group(mut self) -> Self {
+        self.isolate_process_group = true;
+        self
     }
 
     fn execute_and_log_command(
@@ -26,6 +44,14 @@ impl ResticWrapper {
         mut command: Command,
         args: &[String],
     ) -> Result<std::process::Output, ResticError> {
+        #[cfg(unix)]
+        if self.isolate_process_group {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        #[cfg(not(unix))]
+        let _ = self.isolate_process_group;
+
         let output = command.output().map_err(|e| {
             ResticError::CommandFailed(format!("Failed to execute restic command: {e}"))
         })?;
@@ -37,7 +63,7 @@ impl ResticWrapper {
             &output,
             &self.repository,
         ) {
-            eprintln!("Warning: Failed to log restic command: {e}");
+            log::warn!("Failed to log restic command: {e}");
         }
 
         Ok(output)

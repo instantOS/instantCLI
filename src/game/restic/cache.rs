@@ -88,7 +88,7 @@ pub fn get_repository_snapshots(config: &InstantGameConfig) -> Result<Vec<Snapsh
         return Ok(cached);
     }
 
-    let fetched = fetch_snapshots(config)?;
+    let fetched = fetch_snapshots(config, false)?;
     store_snapshots(&repository_path, fetched.clone(), Some(generation), false)?;
     Ok(fetched)
 }
@@ -96,7 +96,7 @@ pub fn get_repository_snapshots(config: &InstantGameConfig) -> Result<Vec<Snapsh
 pub(crate) fn refresh_repository_snapshots(config: &InstantGameConfig) -> Result<Vec<Snapshot>> {
     let path = config.repo.as_path().to_string_lossy();
     let (_, generation) = get_cached_snapshots(&path)?;
-    let snapshots = fetch_snapshots(config)?;
+    let snapshots = fetch_snapshots(config, true)?;
     store_snapshots(&path, snapshots.clone(), Some(generation), true)?;
     Ok(snapshots)
 }
@@ -150,12 +150,21 @@ fn store_snapshots(
 }
 
 /// Fetch fresh snapshots for entire repository from restic (expensive operation)
-fn fetch_snapshots(config: &InstantGameConfig) -> Result<Vec<Snapshot>> {
+///
+/// Background refreshes isolate restic's process group: they run while an fzf
+/// menu owns the terminal, and restic's rclone/sftp backend would otherwise
+/// take the foreground group away from fzf and suspend the job with SIGTTOU.
+fn fetch_snapshots(config: &InstantGameConfig, background: bool) -> Result<Vec<Snapshot>> {
     let restic = crate::restic::wrapper::ResticWrapper::new(
         config.repo.as_path().to_string_lossy().to_string(),
         config.repo_password.clone(),
     )
     .context("Failed to initialize restic wrapper")?;
+    let restic = if background {
+        restic.isolate_process_group()
+    } else {
+        restic
+    };
 
     restic
         .list_snapshots()
@@ -211,7 +220,7 @@ impl SnapshotView {
 
     pub(crate) fn refresh(&mut self, config: &InstantGameConfig) -> Result<()> {
         self.invalidate();
-        let snapshots = fetch_snapshots(config)?;
+        let snapshots = fetch_snapshots(config, false)?;
         store_snapshots(
             &config.repo.as_path().to_string_lossy(),
             snapshots.clone(),
