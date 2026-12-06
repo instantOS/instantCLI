@@ -46,8 +46,15 @@ pub(super) fn apply_fzf_command_options(
     }
 }
 
-pub(super) fn run_fzf_with_input(cmd: Command, input: &[u8]) -> Result<Output> {
-    super::super::wrapper::run_fzf_with_input(cmd, input).inspect_err(|error| {
+pub(super) fn run_fzf_with_input(cmd: Command, input: &[u8], navigation: bool) -> Result<Output> {
+    super::super::wrapper::run_fzf_with_input::<()>(
+        cmd,
+        input,
+        navigation,
+        &[],
+        super::super::keybind::compact_action,
+    )
+    .inspect_err(|error| {
         if let Some(io_error) = error.downcast_ref::<std::io::Error>() {
             handle_fzf_spawn_error(io_error);
         }

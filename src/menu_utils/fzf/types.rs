@@ -555,25 +555,57 @@ impl fmt::Display for MenuKey {
 
 /// A global keybind registered on a selection menu.
 ///
-/// Pressing `key` terminates fzf and returns `action` alongside the current
+/// Invoking the shortcut terminates fzf and returns `action` alongside the current
 /// selection set; `label` is shown as a dimmed hint line in the menu header.
 /// Keybinds are always global for the whole menu (fzf has no per-item
 /// bindings); per-item semantics are the caller's dispatch on the returned
 /// `(action, items)` pair.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuKeybind<A> {
-    pub key: MenuKey,
+    keyboard: Option<MenuKey>,
+    pub(super) gamepad: Option<GamepadButton>,
     pub label: String,
     pub action: A,
+}
+
+/// Physical buttons available for custom shortcuts. The D-pad and the
+/// bottom and right face buttons are reserved for navigation, confirm, and back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GamepadButton {
+    West,
+    North,
+    LeftShoulder,
+    RightShoulder,
 }
 
 impl<A> MenuKeybind<A> {
     pub fn new(key: MenuKey, label: impl Into<String>, action: A) -> Self {
         Self {
-            key,
+            keyboard: Some(key),
+            gamepad: None,
             label: label.into(),
             action,
         }
+    }
+
+    pub fn gamepad(button: GamepadButton, label: impl Into<String>, action: A) -> Self {
+        Self {
+            keyboard: None,
+            gamepad: Some(button),
+            label: label.into(),
+            action,
+        }
+    }
+
+    pub fn with_gamepad(self, button: GamepadButton) -> Self {
+        Self {
+            keyboard: self.keyboard,
+            ..Self::gamepad(button, self.label, self.action)
+        }
+    }
+
+    pub fn keyboard_key(&self) -> Option<&MenuKey> {
+        self.keyboard.as_ref()
     }
 
     /// Keep the key and label, but report `action` when the key is pressed.
@@ -582,7 +614,8 @@ impl<A> MenuKeybind<A> {
     /// built for another action type.
     pub fn map_action<B>(self, action: B) -> MenuKeybind<B> {
         MenuKeybind {
-            key: self.key,
+            keyboard: self.keyboard,
+            gamepad: self.gamepad,
             label: self.label,
             action,
         }
@@ -888,7 +921,7 @@ mod tests {
 
         let remapped = bind.map_action("edit-entry");
 
-        assert_eq!(remapped.key.as_str(), "ctrl-e");
+        assert_eq!(remapped.keyboard_key().map(MenuKey::as_str), Some("ctrl-e"));
         assert_eq!(remapped.label, "edit");
         assert_eq!(remapped.action, "edit-entry");
     }

@@ -25,6 +25,8 @@ pub trait MenuSort: Copy + PartialEq + 'static {
     const ALL: &'static [Self];
 
     /// Title of the menu's sort chooser.
+    const GAMEPAD_NAVIGATION: bool = false;
+
     const CHOOSER_TITLE: &'static str;
 
     /// Guidance shown under the chooser title.
@@ -69,6 +71,7 @@ pub fn choose_sort<S: MenuSort>(current: S) -> Result<Option<S>> {
         .position(|choice| matches!(choice, SortChoice::Order(option) if option.current))
         .unwrap_or_default();
     let selection = FzfWrapper::builder()
+        .gamepad_navigation(S::GAMEPAD_NAVIGATION)
         .header(
             HeaderBuilder::new(NerdFont::Sliders, S::CHOOSER_TITLE)
                 .subtitle(S::CHOOSER_SUBTITLE)
@@ -236,7 +239,7 @@ mod tests {
     fn sort_is_bound_to_ctrl_s() {
         let bind = sort_keybind().unwrap();
 
-        assert_eq!(bind.key.as_str(), "ctrl-s");
+        assert_eq!(bind.keyboard_key().map(|key| key.as_str()), Some("ctrl-s"));
         assert_eq!(bind.label, "sort");
         assert_eq!(bind.action, SortRequested);
     }

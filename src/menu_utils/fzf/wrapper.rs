@@ -16,9 +16,7 @@ use super::preview::PreviewStrategy;
 use super::preview::PreviewUtils;
 use super::types::ItemDisplayData;
 use super::types::*;
-use super::utils::{
-    base_fzf_command, handle_old_fzf_error, log_fzf_failure, run_with_preview_wrap,
-};
+use super::utils::{base_fzf_command, handle_old_fzf_error, log_fzf_failure};
 use crate::menu_utils::process::{TrackedChild, tracked_spawn};
 use crate::ui::nerd_font::NerdFont;
 
@@ -404,8 +402,14 @@ pub(super) fn write_menu_input(write: impl FnOnce() -> std::io::Result<()>) -> R
     }
 }
 
-pub(super) fn run_fzf_with_input(cmd: Command, input: &[u8]) -> Result<std::process::Output> {
-    run_with_preview_wrap(cmd, |cmd| {
+pub(super) fn run_fzf_with_input<A>(
+    cmd: Command,
+    input: &[u8],
+    navigation: bool,
+    keybinds: &[MenuKeybind<A>],
+    action: fn(usize) -> String,
+) -> Result<std::process::Output> {
+    super::gamepad::run(cmd, navigation, keybinds, action, |cmd| {
         let mut child = spawn_menu_child(cmd)?;
         if let Some(stdin) = child.inner_mut().stdin.as_mut() {
             write_menu_input(|| stdin.write_all(input))?;
@@ -432,7 +436,7 @@ struct ParsedSelectionRows<A> {
 
 /// Peel the renderer-independent action envelope from fzf's line output.
 ///
-/// A leading registered key is emitted by `print(key)+accept`. An action may
+/// A leading action token is emitted by `print(token)+accept`. An action may
 /// have no following row when it is invoked against an empty filtered list.
 fn parse_selection_rows<A: Clone>(
     result: std::process::Output,
@@ -450,30 +454,19 @@ fn parse_selection_rows<A: Clone>(
         .filter(|line| !line.is_empty())
         .peekable();
 
-    let action_token = match lines.peek() {
-        Some(line) if keybinds.iter().any(|bind| bind.key.as_str() == *line) => {
-            Some((*line).to_string())
-        }
-        _ => None,
-    };
-    if action_token.is_some() {
-        lines.next();
-    }
-
-    if !keybinds.is_empty()
+    let action = if !keybinds.is_empty()
         && lines
             .peek()
             .is_some_and(|line| !line.contains(row_delimiter))
     {
-        let token = lines.next().unwrap_or_default();
-        anyhow::bail!("fzf returned unknown keybind token {token:?}");
-    }
-
+        lines
+            .next()
+            .map(|token| super::keybind::resolve_action(token, keybinds))
+            .transpose()?
+    } else {
+        None
+    };
     let rows = lines.map(str::to_owned).collect::<Vec<_>>();
-    let action = action_token
-        .as_deref()
-        .map(|token| super::keybind::resolve_action(token, keybinds))
-        .transpose()?;
 
     if action.is_none() && rows.is_empty() {
         return Ok(DialogOutcome::Cancelled);
@@ -609,7 +602,13 @@ impl FzfWrapper {
         configure_wrapper_tail(&mut cmd, &shared, cursor_position);
 
         // Execute fzf
-        let output = run_fzf_with_input(cmd, input_text.as_bytes())?;
+        let output = run_fzf_with_input(
+            cmd,
+            input_text.as_bytes(),
+            shared.gamepad_navigation,
+            keybinds,
+            super::keybind::compact_action,
+        )?;
 
         // Parse output and map back to items
         parse_fzf_output(output, &item_map, keybinds)
@@ -671,9 +670,13 @@ impl FzfWrapper {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
 
-        run_with_preview_wrap(fzf, |cmd| {
-            Self::run_command_attempt(cmd, &mut producer, initial_input)
-        })
+        super::gamepad::run(
+            fzf,
+            shared.gamepad_navigation,
+            keybinds,
+            super::keybind::compact_action,
+            |cmd| Self::run_command_attempt(cmd, &mut producer, initial_input),
+        )
     }
 
     fn run_command_attempt(
@@ -785,7 +788,7 @@ impl FzfWrapper {
         // Retain late rows in arrival order so the retry can use the same
         // channel and replay rows already taken from it.
         let mut late_keys = Vec::<String>::new();
-        let output = run_with_preview_wrap(cmd, |cmd| {
+        let run = |cmd: &mut Command| {
             let mut child = spawn_menu_child(cmd)?;
 
             let mut stdin = child
@@ -888,7 +891,14 @@ impl FzfWrapper {
                     .map_err(|_| anyhow!("fzf streaming input pump panicked"))?,
             );
             output
-        })?;
+        };
+        let output = super::gamepad::run(
+            cmd,
+            shared.gamepad_navigation,
+            keybinds,
+            super::keybind::compact_action,
+            run,
+        )?;
 
         let item_map = item_map
             .lock()
@@ -1156,7 +1166,7 @@ mod mock_tests {
 
         let output = std::process::Output {
             status: std::process::ExitStatus::from_raw(0),
-            stdout: b"ctrl-e\nlabel\x1f\x1fknown\n".to_vec(),
+            stdout: b"action-0\nlabel\x1f\x1fknown\n".to_vec(),
             stderr: Vec::new(),
         };
         let items = HashMap::from([("known".to_string(), "value".to_string())]);
@@ -1181,7 +1191,7 @@ mod mock_tests {
 
         let output = std::process::Output {
             status: std::process::ExitStatus::from_raw(0),
-            stdout: b"ctrl-e\n".to_vec(),
+            stdout: b"action-0\n".to_vec(),
             stderr: Vec::new(),
         };
         let items = HashMap::from([("known".to_string(), "value".to_string())]);
@@ -1268,7 +1278,7 @@ mod mock_tests {
             "run",
             "run",
         )];
-        let output = successful_output(format!("ctrl-r\n{row}\n"));
+        let output = successful_output(format!("action-0\n{row}\n"));
 
         let DialogOutcome::Submitted(selection) =
             parse_encoded_streaming_output::<u8, _>(output, &binds).unwrap()
@@ -1287,7 +1297,7 @@ mod mock_tests {
             9u8,
         )];
         let DialogOutcome::Submitted(selection) =
-            parse_encoded_streaming_output::<String, _>(successful_output("ctrl-r\n"), &binds)
+            parse_encoded_streaming_output::<String, _>(successful_output("action-0\n"), &binds)
                 .unwrap()
         else {
             panic!("expected submission");

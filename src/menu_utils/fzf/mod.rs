@@ -14,6 +14,7 @@
 //! settings that may contain unsupported options.
 
 mod builder;
+mod gamepad;
 mod header;
 mod keybind;
 mod preview;
@@ -28,8 +29,8 @@ pub use header::HeaderBuilder;
 pub(crate) use types::styled_separator_label;
 pub use types::{
     ChecklistAction, ChecklistResult, ConfirmResult, DecodedStreamingMenuItem, DialogOutcome,
-    FzfSelectable, Header, MenuItem, MenuKey, MenuKeybind, MenuSelection, StreamingCommand,
-    StreamingMenuItem, default_fzf_key,
+    FzfSelectable, GamepadButton, Header, MenuItem, MenuKey, MenuKeybind, MenuSelection,
+    StreamingCommand, StreamingMenuItem, default_fzf_key,
 };
 
 // Re-export main user-facing types

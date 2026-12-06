@@ -280,7 +280,7 @@ pub(crate) fn resolve_selection<T: Clone, A: Clone>(
         } => {
             let bind = keybinds
                 .iter()
-                .find(|bind| bind.key.as_str() == token)
+                .find(|bind| bind.keyboard_key().is_some_and(|key| key.as_str() == token))
                 .unwrap_or_else(|| {
                     panic!(
                         "MockResponse::KeybindAction(\"{token}\") does not match any registered menu keybind"

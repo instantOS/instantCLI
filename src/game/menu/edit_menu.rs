@@ -1,3 +1,4 @@
+use super::game_menu_message;
 use anyhow::Result;
 
 use crate::menu_utils::{ConfirmResult, FzfSelectable, FzfWrapper, Header, MenuCursor};
@@ -80,6 +81,7 @@ pub fn run_edit_menu(game_name: &str, state: &mut EditState) -> Result<()> {
         let menu_items = build_menu_items(state);
 
         let mut builder = FzfWrapper::builder()
+            .gamepad_navigation(true)
             .header(Header::fancy(&format!("Editing: {}", game_name)))
             .prompt("Select property to edit")
             .responsive_layout();
@@ -136,7 +138,7 @@ fn handle_menu_action(action: MenuAction, state: &mut EditState) -> Result<Flow>
             }
         }
         MenuAction::ShowSaveGroup => {
-            FzfWrapper::message(
+            game_menu_message(
                 "This game uses the selected shared save group. Its path and history belong to the group and are shared by all members.",
             )?;
         }
@@ -184,6 +186,7 @@ fn handle_cancel(state: &EditState) -> Result<Flow> {
 /// Confirm discarding unsaved changes
 fn confirm_discard_changes() -> Result<bool> {
     let result = FzfWrapper::builder()
+        .gamepad_navigation(true)
         .responsive_layout()
         .confirm("You have unsaved changes. Exit without saving?")
         .yes_text("Exit Without Saving")

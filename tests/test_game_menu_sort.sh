@@ -51,7 +51,7 @@ def respond():
             # Games default to smart ranking; Zeta was launched.
             assert 'Sort: Smart' in plain(header), header
             assert 'Zeta Game' in rows[6] and 'Alpha Game' in rows[7], rows
-            print('ctrl-s')
+            print(next(arg.split('print(', 1)[1].split(')', 1)[0] for arg in args if arg.startswith('ctrl-s:')))
             print(rows[6])  # Zeta is focused while Ctrl+S is pressed
         elif count == 1:
             # Alphabetical moved Alpha above Zeta; the cursor followed Zeta.

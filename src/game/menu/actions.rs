@@ -1,3 +1,4 @@
+use super::game_menu_message;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -203,7 +204,7 @@ fn ensure_launch_command(game_name: &str, state: &GameState) -> Result<Option<St
     };
     game.launch_command = Some(command.clone());
     game_config.save()?;
-    FzfWrapper::message(&format!(
+    game_menu_message(&format!(
         "{} Launch command saved.",
         char::from(NerdFont::Check)
     ))?;
@@ -214,6 +215,7 @@ fn ensure_launch_command(game_name: &str, state: &GameState) -> Result<Option<St
 fn handle_steam_action(game_name: &str, launch_cmd: &str) -> Result<()> {
     if steam::is_game_in_steam(game_name).unwrap_or(false) {
         if FzfWrapper::builder()
+            .gamepad_navigation(true)
             .confirm(format!(
                 "'{}' is already in Steam.\n\nRemove it?",
                 game_name
@@ -236,13 +238,13 @@ fn handle_steam_action(game_name: &str, launch_cmd: &str) -> Result<()> {
                     } else {
                         format!("{}\n\nRestart Steam to update your library.", base_msg)
                     };
-                    FzfWrapper::message(&msg)?;
+                    game_menu_message(&msg)?;
                 }
-                Ok((false, _)) => FzfWrapper::message(&format!(
+                Ok((false, _)) => game_menu_message(&format!(
                     "'{}' was not found in Steam (maybe already removed).",
                     game_name
                 ))?,
-                Err(e) => FzfWrapper::message(&format!("Failed to remove from Steam: {}", e))?,
+                Err(e) => game_menu_message(&format!("Failed to remove from Steam: {}", e))?,
             }
         }
     } else {
@@ -258,15 +260,15 @@ fn handle_steam_action(game_name: &str, launch_cmd: &str) -> Result<()> {
                 } else {
                     format!("{}\n\nRestart Steam to see it in your library.", base_msg)
                 };
-                FzfWrapper::message(&msg)?;
+                game_menu_message(&msg)?;
             }
             Ok((false, _)) => {
-                FzfWrapper::message(&format!(
+                game_menu_message(&format!(
                     "'{}' is already in your Steam library.",
                     game_name
                 ))?;
             }
-            Err(e) => FzfWrapper::message(&format!("Failed to add to Steam: {}", e))?,
+            Err(e) => game_menu_message(&format!("Failed to add to Steam: {}", e))?,
         }
     }
     Ok(())
@@ -275,6 +277,7 @@ fn handle_steam_action(game_name: &str, launch_cmd: &str) -> Result<()> {
 fn handle_desktop_action(game_name: &str, launch_cmd: &str) -> Result<()> {
     if desktop::is_game_on_desktop(game_name).unwrap_or(false) {
         if FzfWrapper::builder()
+            .gamepad_navigation(true)
             .confirm(format!(
                 "'{}' is already on the Desktop.\n\nRemove it?",
                 game_name
@@ -286,28 +289,28 @@ fn handle_desktop_action(game_name: &str, launch_cmd: &str) -> Result<()> {
             == ConfirmResult::Yes
         {
             match desktop::remove_game_from_desktop(game_name) {
-                Ok(true) => FzfWrapper::message(&format!("Removed '{}' from Desktop.", game_name))?,
-                Ok(false) => FzfWrapper::message(&format!(
+                Ok(true) => game_menu_message(&format!("Removed '{}' from Desktop.", game_name))?,
+                Ok(false) => game_menu_message(&format!(
                     "'{}' was not found on the Desktop (maybe already removed).",
                     game_name
                 ))?,
-                Err(e) => FzfWrapper::message(&format!("Failed to remove from Desktop: {}", e))?,
+                Err(e) => game_menu_message(&format!("Failed to remove from Desktop: {}", e))?,
             }
         }
     } else {
         match desktop::add_game_to_desktop(game_name, launch_cmd) {
-            Ok((true, Some(path))) => FzfWrapper::message(&format!(
+            Ok((true, Some(path))) => game_menu_message(&format!(
                 "Added '{}' to Desktop.\n\nLocation: {}",
                 game_name,
                 path.display()
             ))?,
             Ok((true, None)) => {
-                FzfWrapper::message(&format!("Added '{}' to Desktop.", game_name))?;
+                game_menu_message(&format!("Added '{}' to Desktop.", game_name))?;
             }
             Ok((false, _)) => {
-                FzfWrapper::message(&format!("'{}' is already on your Desktop.", game_name))?;
+                game_menu_message(&format!("'{}' is already on your Desktop.", game_name))?;
             }
-            Err(e) => FzfWrapper::message(&format!("Failed to add to Desktop: {}", e))?,
+            Err(e) => game_menu_message(&format!("Failed to add to Desktop: {}", e))?,
         }
     }
     Ok(())
@@ -317,10 +320,10 @@ fn handle_desktop_action(game_name: &str, launch_cmd: &str) -> Result<()> {
 fn handle_sync_action(game_name: &str) -> Result<()> {
     match sync_game_saves(Some(game_name.to_string()), false, &mut |_| {}) {
         Ok(report) => {
-            FzfWrapper::message(&report.dialog_summary())?;
+            game_menu_message(&report.dialog_summary())?;
         }
         Err(error) => {
-            FzfWrapper::message(&format!("Sync failed: {}", error))?;
+            game_menu_message(&format!("Sync failed: {}", error))?;
         }
     }
     Ok(())
@@ -349,7 +352,7 @@ fn handle_checkpoint_action(game_name: &str) -> Result<()> {
 
 fn handle_open_save_directory_action(game_name: &str, state: &GameState) -> Result<()> {
     if let Err(error) = run_open_save_directory_action(game_name, state) {
-        FzfWrapper::message(&format!(
+        game_menu_message(&format!(
             "{} Could not open the save directory.\n\n{error:#}",
             char::from(NerdFont::CrossCircle)
         ))?;
@@ -417,6 +420,7 @@ fn run_open_save_directory_action(game_name: &str, state: &GameState) -> Result<
     ];
 
     let selection = FzfWrapper::builder()
+        .gamepad_navigation(true)
         .header(
             HeaderBuilder::new(NerdFont::FolderOpen, "Open Save Directory")
                 .field("Game", game_name)

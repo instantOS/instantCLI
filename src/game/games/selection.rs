@@ -6,8 +6,8 @@ use crate::game::utils::save_files::{
 };
 use crate::menu::protocol::FzfPreview;
 use crate::menu_utils::{
-    DialogOutcome, FzfSelectable, FzfWrapper, HeaderBuilder, MenuCursor, MenuSort, SortRequested,
-    choose_sort, sort_keybind,
+    DialogOutcome, FzfSelectable, FzfWrapper, GamepadButton, HeaderBuilder, MenuCursor, MenuSort,
+    SortRequested, choose_sort, sort_keybind,
 };
 use crate::preview::{PreviewId, preview_command};
 use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored, format_with_color};
@@ -437,7 +437,7 @@ pub fn select_game_menu_entry(
     let installations =
         InstallationsConfig::load().context("Failed to load installations configuration")?;
     let history = LaunchHistory::load();
-    let keybinds = [sort_keybind()?];
+    let keybinds = [sort_keybind()?.with_gamepad(GamepadButton::West)];
 
     loop {
         let entries = menu_entries(&config, &installations, *sort, |name| history.score(name));

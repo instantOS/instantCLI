@@ -58,7 +58,7 @@ impl InputBuilder {
             cmd.arg("--ghost").arg(ghost);
         }
 
-        let output = run_fzf_with_input(cmd, b"")?;
+        let output = run_fzf_with_input(cmd, b"", self.shared.gamepad_navigation)?;
 
         if fzf_was_cancelled(&output)? {
             return Ok(DialogOutcome::Cancelled);
@@ -355,7 +355,7 @@ impl MessageBuilder {
         );
 
         let ok_styled = format_styled_button(&ok_text, colors::GREEN, NerdFont::Check);
-        let output = run_fzf_with_input(cmd, ok_styled.as_bytes())?;
+        let output = run_fzf_with_input(cmd, ok_styled.as_bytes(), self.shared.gamepad_navigation)?;
 
         if fzf_was_cancelled(&output)? {
             return Ok(());

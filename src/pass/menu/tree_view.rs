@@ -227,7 +227,7 @@ mod tests {
         let binds = keybinds().unwrap();
         let bind = binds
             .iter()
-            .find(|bind| bind.key.as_str() == "ctrl-a")
+            .find(|bind| bind.keyboard_key().map(|key| key.as_str()) == Some("ctrl-a"))
             .expect("tree view should bind ctrl-a");
 
         assert_eq!(bind.label, "add entry");
@@ -239,7 +239,7 @@ mod tests {
         let binds = keybinds().unwrap();
         let bind = binds
             .iter()
-            .find(|bind| bind.key.as_str() == "ctrl-g")
+            .find(|bind| bind.keyboard_key().map(|key| key.as_str()) == Some("ctrl-g"))
             .expect("tree view should bind ctrl-g");
 
         assert_eq!(bind.label, "lazygit");
@@ -251,7 +251,7 @@ mod tests {
         let binds = keybinds().unwrap();
         let bind = binds
             .iter()
-            .find(|bind| bind.key.as_str() == "ctrl-s")
+            .find(|bind| bind.keyboard_key().map(|key| key.as_str()) == Some("ctrl-s"))
             .expect("tree view should bind ctrl-s");
 
         assert_eq!(bind.label, "sort");

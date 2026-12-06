@@ -157,6 +157,7 @@ pub(super) fn maybe_prefill_from_emulators(
         }
 
         let result = FzfWrapper::builder()
+            .gamepad_navigation(true)
             .header(header.build())
             .prompt("Select")
             .responsive_layout()
@@ -250,6 +251,7 @@ fn select_from_scanned_directory(
     loop {
         let keybinds = add_menu_keybinds(*hide_existing)?;
         let result = FzfWrapper::builder()
+            .gamepad_navigation(true)
             .header(
                 HeaderBuilder::new(NerdFont::FolderOpen, "Scanned Games")
                     .field(
@@ -513,6 +515,7 @@ fn select_pcsx2_saves(
         mapping: SaveMapping::Manual,
     });
     match FzfWrapper::builder()
+        .gamepad_navigation(true)
         .header(Header::fancy(&format!("Save card for {game}")))
         .items(items)
         .select_one()?
@@ -565,7 +568,7 @@ mod tests {
         let binds = add_menu_keybinds(false).unwrap();
         let toggle = binds
             .iter()
-            .find(|bind| bind.key.as_str() == "alt-h")
+            .find(|bind| bind.keyboard_key().map(MenuKey::as_str) == Some("alt-h"))
             .expect("add menu should bind alt-h");
         assert_eq!(toggle.label, "hide added");
         assert_eq!(toggle.action, ToggleHidden);
@@ -573,7 +576,7 @@ mod tests {
         let binds = add_menu_keybinds(true).unwrap();
         let toggle = binds
             .iter()
-            .find(|bind| bind.key.as_str() == "alt-h")
+            .find(|bind| bind.keyboard_key().map(MenuKey::as_str) == Some("alt-h"))
             .expect("add menu should keep alt-h bound when hidden");
         assert_eq!(toggle.label, "show added");
     }
