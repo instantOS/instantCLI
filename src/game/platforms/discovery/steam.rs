@@ -178,6 +178,15 @@ pub fn is_steam_installed() -> bool {
     collect_steam_library_roots().is_ok_and(|roots| !roots.is_empty())
 }
 
+pub(crate) fn installed_steam_titles() -> Result<Vec<(u32, String)>> {
+    let mut titles: Vec<_> = collect_native_steam_names(&collect_steam_library_roots()?)
+        .into_iter()
+        .filter(|(id, _)| crate::game::restic::tags::is_steam_store_app(*id))
+        .collect();
+    titles.sort_by_key(|(id, _)| *id);
+    Ok(titles)
+}
+
 pub fn stream_discover_steam_games<F>(mut on_game: F) -> Result<()>
 where
     F: FnMut(SteamDiscoveredGame) -> Result<()>,

@@ -131,6 +131,31 @@ impl GameBackup {
         let modified = crate::game::save_runtime::latest_save_time(save_path_buf)?
             .context("Save path has no modification time")?;
         let mut tags = owner.id.tags();
+        if let OwnerId::Game(name) = &owner.id {
+            use crate::game::launch_command::LaunchCommandKind;
+            let local = crate::game::config::InstallationsConfig::load()?;
+            let command = local
+                .installations
+                .iter()
+                .find(|entry| &entry.game_name.0 == name)
+                .and_then(|entry| entry.launch_command.as_ref())
+                .or_else(|| {
+                    self.config
+                        .games
+                        .iter()
+                        .find(|game| &game.name.0 == name)
+                        .and_then(|game| game.launch_command.as_ref())
+                });
+            if let Some(LaunchCommandKind::Steam(steam)) = command.map(|command| &command.kind)
+                && super::tags::is_steam_store_app(steam.app_id)
+            {
+                tags.push(format!(
+                    "{}{id}",
+                    super::tags::STEAM_APP_TAG_PREFIX,
+                    id = steam.app_id
+                ));
+            }
+        }
         tags.push(format!("instantgame-content:{content}"));
         tags.push(format!("instantgame-save-time:{}", modified.to_rfc3339()));
         tags.extend_from_slice(extra_tags);

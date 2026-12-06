@@ -8,7 +8,7 @@ use crate::ui::nerd_font::NerdFont;
 
 /// How the games in the game menu are ordered.
 ///
-/// The menu's fixed actions (Add Game, Sync All, ...) always stay above the
+/// The menu's fixed actions (Set Up Games, Sync All, ...) always stay above the
 /// games; only the games move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameSort {

@@ -10,6 +10,7 @@ mod common;
 mod completions;
 mod debug;
 mod dev;
+mod diagnostics;
 mod display;
 mod doctor;
 mod dot;
@@ -289,6 +290,7 @@ fn initialize_cli(cli: &Cli) {
         eprintln!("Debug mode is on");
         crate::ui::set_debug_mode(true);
     }
+    diagnostics::init(cli.debug);
 }
 
 fn run_async<F, T>(f: F) -> Result<T>

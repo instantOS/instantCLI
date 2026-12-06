@@ -36,12 +36,11 @@ fn find_in_home(platform: EmulatorPlatform, home: &Path) -> Vec<PathBuf> {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) => {
-                    if crate::ui::is_debug_enabled() {
-                        eprintln!(
-                            "Could not scan AppImage location {}: {error}",
-                            root.display()
-                        );
-                    }
+                    log::debug!(
+                        target: "appimage",
+                        "Could not scan location {}: {error}",
+                        root.display()
+                    );
                     continue;
                 }
             };

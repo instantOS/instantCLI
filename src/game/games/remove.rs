@@ -85,6 +85,12 @@ fn remove_game_entry(
     installations
         .installations
         .retain(|inst| inst.game_name.0 != game_name);
+    installations
+        .unchecked_launches
+        .retain(|name| name != game_name);
+    installations
+        .discovery_links
+        .retain(|link| link.game_name != game_name);
     // A crash here may leave an uninstalled game, which remains valid and can
     // be removed again. Do not leave an orphaned shared override without saves.
     installations.save()?;

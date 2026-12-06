@@ -398,6 +398,19 @@ pub struct InstallationsConfig {
     pub installations: Vec<GameInstallation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub save_groups: Vec<SaveGroupBinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub discovery_links: Vec<DiscoveryLink>,
+    /// Games configured for launch while their repository status was unknown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unchecked_launches: Vec<String>,
+}
+
+/// A confirmed association on this device. The backup name remains unchanged.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoveryLink {
+    pub repository: String,
+    pub discovery_key: String,
+    pub game_name: String,
 }
 
 pub fn games_config_path() -> Result<PathBuf> {
@@ -465,6 +478,12 @@ impl InstallationsConfig {
                     installation.game_name.0
                 ));
             }
+            anyhow::ensure!(
+                installation.saves.is_none()
+                    || !self.unchecked_launches.contains(&installation.game_name.0),
+                "Check for existing backup histories in Set Up Games before configuring saves for '{}'",
+                installation.game_name.0,
+            );
         }
         let mut groups = HashSet::new();
         for group in &self.save_groups {

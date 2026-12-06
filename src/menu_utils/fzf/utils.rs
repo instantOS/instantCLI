@@ -202,6 +202,12 @@ fn is_old_fzf_error(stderr: &str) -> bool {
 pub(crate) fn handle_old_fzf_error(stderr: &[u8]) {
     let stderr_str = String::from_utf8_lossy(stderr);
     if is_old_fzf_error(&stderr_str) {
+        // Distro packages can lag behind the minimum. Mise users get the
+        // upgrade applied automatically; everyone else gets instructions.
+        if try_setup_fzf_with_mise() {
+            re_execute_current_process();
+        }
+
         eprintln!("\n{}\n", "=".repeat(70));
         eprintln!("ERROR: Your fzf version is too old");
         eprintln!("{}\n", "=".repeat(70));

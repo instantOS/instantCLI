@@ -17,7 +17,7 @@ use crate::ui::nerd_font::NerdFont;
 use crate::ui::prelude::*;
 
 use super::paths::{
-    SelectedSavePath, choose_installation_path, extract_unique_paths_from_snapshots,
+    SelectedSavePath, choose_installation_path_with_discovery, extract_unique_paths_from_snapshots,
     prompt_manual_save_path,
 };
 use super::restic::{SnapshotOverview, infer_snapshot_kind};
@@ -160,7 +160,12 @@ impl SnapshotSelection {
             }
             prompt_manual_save_path(game_name, None, false)
         } else {
-            choose_installation_path(game_name, &self.unique_paths, None)
+            choose_installation_path_with_discovery(
+                game_name,
+                &self.unique_paths,
+                None,
+                discovered_save_path,
+            )
         }
     }
 
@@ -240,88 +245,43 @@ fn finalize_game_setup(
     installations: &mut InstallationsConfig,
     snapshot_selection: &SnapshotSelection,
 ) -> Result<FinalizeOutcome> {
-    let original_selection = selected_path.display_path.clone();
-    let mut save_path = TildePath::from_str(&original_selection);
-    let snapshot_kind = snapshot_selection
-        .latest_snapshot_id()
-        .and_then(|id| infer_snapshot_kind(game_config, id).ok());
-
-    let mut save_path_kind = match detect_save_path_kind(
-        &save_path,
-        snapshot_selection.latest_snapshot_id(),
-        game_config,
-        &original_selection,
-    )? {
-        Some(kind) => kind,
-        None => {
-            emit(
-                Level::Warn,
-                "game.setup.cancelled",
-                &format!(
-                    "{} Setup cancelled for game '{game_name}'.",
-                    char::from(NerdFont::Warning)
-                ),
-                None,
-            );
-            return Ok(FinalizeOutcome::Done(SetupStepOutcome::Cancelled));
-        }
+    let Some(target) = resolve_save_target(selected_path, game_config, snapshot_selection)? else {
+        return Ok(cancel_setup(game_name));
     };
-    if save_path_kind == PathContentKind::Directory
-        && matches!(snapshot_kind, Some(PathContentKind::File))
-    {
-        save_path_kind = PathContentKind::File;
-    }
-    if save_path_kind == PathContentKind::File {
-        let snapshot_file_name = snapshot_selection.snapshot_file_name();
-        save_path = resolve_single_file_save_path(save_path, &selected_path, snapshot_file_name)?;
-    }
 
-    ensure_safe_path(save_path.as_path(), PathUsage::SaveDirectory)?;
-
-    let path_display = save_path
-        .to_tilde_string()
-        .unwrap_or_else(|_| save_path.as_path().to_string_lossy().to_string());
-
-    let mut installation =
-        GameInstallation::with_kind(game_name, save_path.clone(), save_path_kind);
-
-    let path_prep = match prepare_save_path(&save_path, save_path_kind, &path_display)? {
+    let (prior, mut installation) = installation_with_prior(game_name, &target, installations);
+    let path_prep = match prepare_save_path(&target.path, target.kind, &target.display)? {
         PathPreparationOutcome::Ready(prep) => prep,
         PathPreparationOutcome::Reselect => return Ok(FinalizeOutcome::Reselect),
-        PathPreparationOutcome::Cancelled => {
-            emit(
-                Level::Warn,
-                "game.setup.cancelled",
-                &format!(
-                    "{} Setup cancelled for game '{game_name}'.",
-                    char::from(NerdFont::Warning)
-                ),
-                None,
-            );
-            return Ok(FinalizeOutcome::Done(SetupStepOutcome::Cancelled));
-        }
+        PathPreparationOutcome::Cancelled => return Ok(cancel_setup(game_name)),
     };
-    let state = capture_path_state(&save_path, save_path_kind, &path_display)?;
+    let state = capture_path_state(&target.path, target.kind, &target.display)?;
 
-    let has_existing_snapshot = snapshot_selection.latest_snapshot_id().is_some();
-    use crate::game::reconciliation::{SaveChoice, apply_choice, choose_saves};
-    let choice = if has_existing_snapshot {
-        let snapshots = cache::get_snapshots_for_game(game_name, game_config)?;
-        match choose_saves(&installation, &snapshots)? {
-            SaveChoice::Cancel => return Ok(FinalizeOutcome::Done(SetupStepOutcome::Cancelled)),
-            SaveChoice::Reselect => return Ok(FinalizeOutcome::Reselect),
-            choice => Some(choice),
-        }
-    } else if path_prep.exists_after && state.file_count > 0 {
-        Some(SaveChoice::Upload)
-    } else {
-        None
+    let choice = match select_save_action(
+        game_name,
+        game_config,
+        &installation,
+        &path_prep,
+        &state,
+        snapshot_selection,
+    )? {
+        SetupSaveChoice::None => None,
+        SetupSaveChoice::Choice(choice) => Some(choice),
+        SetupSaveChoice::Reselect => return Ok(FinalizeOutcome::Reselect),
+        SetupSaveChoice::Cancelled => return Ok(cancel_setup(game_name)),
     };
 
     installation.owned_mut()?.sync_repository =
         Some(game_config.repo.as_path().to_string_lossy().to_string());
-    let index = installations.installations.len();
-    installations.installations.push(installation);
+    let index = prior.unwrap_or(installations.installations.len());
+    if prior.is_some() {
+        installations.installations[index] = installation;
+    } else {
+        installations.installations.push(installation);
+    }
+    game_config.validate_ownership(installations)?;
+
+    use crate::game::reconciliation::apply_choice;
     if let Some(choice) = choice {
         apply_choice(game_config, installations, index, choice)?;
     } else {
@@ -332,13 +292,138 @@ fn finalize_game_setup(
         Level::Success,
         "game.setup.success",
         &format!(
-            "{} Game '{game_name}' set up successfully with save path: {path_display}",
-            char::from(NerdFont::Check)
+            "{} Game '{game_name}' set up successfully with save path: {}",
+            char::from(NerdFont::Check),
+            target.display
         ),
         None,
     );
 
     Ok(FinalizeOutcome::Done(SetupStepOutcome::Completed))
+}
+
+struct SaveTarget {
+    path: TildePath,
+    kind: PathContentKind,
+    display: String,
+}
+
+/// Turn the selected path into the exact file or directory to own, using
+/// snapshot metadata only as a fallback when the path itself does not exist.
+fn resolve_save_target(
+    selected_path: SelectedSavePath,
+    game_config: &InstantGameConfig,
+    snapshot_selection: &SnapshotSelection,
+) -> Result<Option<SaveTarget>> {
+    let original_selection = selected_path.display_path.clone();
+    let mut path = TildePath::from_str(&original_selection);
+    let snapshot_kind = latest_snapshot_kind(game_config, snapshot_selection);
+
+    let Some(mut kind) = detect_save_path_kind(&path, snapshot_kind, &original_selection)? else {
+        return Ok(None);
+    };
+    if kind == PathContentKind::Directory && matches!(snapshot_kind, Some(PathContentKind::File)) {
+        kind = PathContentKind::File;
+    }
+    if kind == PathContentKind::File {
+        path = resolve_single_file_save_path(
+            path,
+            &selected_path,
+            snapshot_selection.snapshot_file_name(),
+        )?;
+    }
+
+    ensure_safe_path(path.as_path(), PathUsage::SaveDirectory)?;
+    let display = path
+        .to_tilde_string()
+        .unwrap_or_else(|_| path.as_path().to_string_lossy().to_string());
+    Ok(Some(SaveTarget {
+        path,
+        kind,
+        display,
+    }))
+}
+
+fn latest_snapshot_kind(
+    game_config: &InstantGameConfig,
+    snapshot_selection: &SnapshotSelection,
+) -> Option<PathContentKind> {
+    snapshot_selection.latest_snapshot_id().and_then(|id| {
+        match infer_snapshot_kind(game_config, id) {
+            Ok(kind) => Some(kind),
+            Err(error) => {
+                emit(
+                    Level::Warn,
+                    "game.setup.snapshot_inspect_failed",
+                    &format!("Could not infer save type from snapshot: {error:#}"),
+                    None,
+                );
+                None
+            }
+        }
+    })
+}
+
+fn installation_with_prior(
+    game_name: &str,
+    target: &SaveTarget,
+    installations: &InstallationsConfig,
+) -> (Option<usize>, GameInstallation) {
+    let prior = installations
+        .installations
+        .iter()
+        .position(|entry| entry.game_name.0 == game_name);
+    let mut installation = GameInstallation::with_kind(game_name, target.path.clone(), target.kind);
+    if let Some(index) = prior {
+        let current = &installations.installations[index];
+        installation.launch_command = current.launch_command.clone();
+        installation.dependencies = current.dependencies.clone();
+    }
+    (prior, installation)
+}
+
+enum SetupSaveChoice {
+    None,
+    Choice(crate::game::reconciliation::SaveChoice),
+    Reselect,
+    Cancelled,
+}
+
+fn select_save_action(
+    game_name: &str,
+    game_config: &InstantGameConfig,
+    installation: &GameInstallation,
+    path_prep: &PathPreparation,
+    state: &PathState,
+    snapshot_selection: &SnapshotSelection,
+) -> Result<SetupSaveChoice> {
+    use crate::game::reconciliation::{SaveChoice, choose_saves};
+
+    if snapshot_selection.latest_snapshot_id().is_some() {
+        let snapshots = cache::get_snapshots_for_game(game_name, game_config)?;
+        return Ok(match choose_saves(installation, &snapshots)? {
+            SaveChoice::Cancel => SetupSaveChoice::Cancelled,
+            SaveChoice::Reselect => SetupSaveChoice::Reselect,
+            choice => SetupSaveChoice::Choice(choice),
+        });
+    }
+    if path_prep.exists_after && state.file_count > 0 {
+        return Ok(SetupSaveChoice::Choice(SaveChoice::Upload));
+    }
+    Ok(SetupSaveChoice::None)
+}
+
+fn cancel_setup(game_name: &str) -> FinalizeOutcome {
+    emit(
+        Level::Warn,
+        "game.setup.cancelled",
+        &format!(
+            "{} Setup cancelled for game '{game_name}'.",
+            char::from(NerdFont::Warning)
+        ),
+        None,
+    );
+    FinalizeOutcome::Done(SetupStepOutcome::Cancelled)
 }
 
 struct PathPreparation {
@@ -613,29 +698,15 @@ fn resolve_single_file_save_path(
 
 fn detect_save_path_kind(
     save_path: &TildePath,
-    latest_snapshot_id: Option<&str>,
-    game_config: &InstantGameConfig,
+    snapshot_kind: Option<PathContentKind>,
     display: &str,
 ) -> Result<Option<PathContentKind>> {
     if let Ok(metadata) = fs::metadata(save_path.as_path()) {
         return Ok(Some(metadata.into()));
     }
 
-    if let Some(snapshot_id) = latest_snapshot_id {
-        match infer_snapshot_kind(game_config, snapshot_id) {
-            Ok(kind) => return Ok(Some(kind)),
-            Err(error) => {
-                emit(
-                    Level::Warn,
-                    "game.setup.snapshot_inspect_failed",
-                    &format!(
-                        "{} Could not infer save type from snapshot: {error}",
-                        char::from(NerdFont::Warning)
-                    ),
-                    None,
-                );
-            }
-        }
+    if let Some(kind) = snapshot_kind {
+        return Ok(Some(kind));
     }
 
     prompt_save_path_kind(display)

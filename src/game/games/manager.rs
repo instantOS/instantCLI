@@ -1,5 +1,5 @@
 use super::add::{AddGameOptions, ResolvedGameDetails};
-use super::add_discovery::{EmulatorPrefillResult, maybe_prefill_from_emulators};
+use super::add_discovery::prepare_discovered_add;
 use crate::game::config::{Game, GameInstallation, InstallationsConfig, InstantGameConfig};
 use crate::ui::nerd_font::NerdFont;
 use anyhow::{Context, Result};
@@ -22,12 +22,6 @@ impl GameCreationContext {
         self.config.games.iter().any(|g| g.name.0 == name)
     }
 
-    pub(super) fn installation_exists(&self, name: &str) -> bool {
-        self.config
-            .resolve_owner(&self.installations, &self.config.owner_id(name))
-            .is_ok()
-    }
-
     pub(super) fn save(&self) -> Result<()> {
         crate::game::config::save_pair(&self.config, &self.installations)?;
         Ok(())
@@ -47,47 +41,41 @@ impl GameManager {
         }
 
         if options.name.is_none() {
-            loop {
-                match maybe_prefill_from_emulators(options.clone(), &context)? {
-                    EmulatorPrefillResult::OpenGameMenu(game_name) => {
-                        return crate::game::menu::game_menu(Some(game_name));
-                    }
-                    EmulatorPrefillResult::SetupTrackedGame {
-                        game_name,
-                        discovered_save_path,
-                    } => {
-                        return crate::game::setup::setup_tracked_game(
-                            &game_name,
-                            discovered_save_path.as_deref(),
-                        );
-                    }
-                    EmulatorPrefillResult::OpenPrefilledSharedAddEditor { options, group } => {
-                        return crate::game::menu::open_prefilled_shared_add_editor(
-                            options, &group,
-                        );
-                    }
-                    EmulatorPrefillResult::OpenPrefilledAddEditor(new_options) => {
-                        return crate::game::menu::open_prefilled_add_editor(new_options);
-                    }
-                    EmulatorPrefillResult::Continue(new_options) => {
-                        let Some(details) =
-                            super::add::resolve_add_game_details(new_options, &context)?
-                        else {
-                            continue;
-                        };
-                        return Self::finish_add_game(&mut context, details);
-                    }
-                    EmulatorPrefillResult::Cancelled => {
-                        return Ok(());
-                    }
-                }
-            }
+            return crate::game::setup::setup_interactive(options);
         }
 
         let Some(details) = super::add::resolve_add_game_details(options, &context)? else {
             return Ok(());
         };
         Self::finish_add_game(&mut context, details)
+    }
+
+    pub(crate) fn prompt_manual_details(
+        options: AddGameOptions,
+    ) -> Result<Option<ResolvedGameDetails>> {
+        super::add::resolve_game_details(options, &GameCreationContext::load()?, true)
+    }
+
+    pub(crate) fn save_manual_details(details: ResolvedGameDetails) -> Result<()> {
+        let mut context = GameCreationContext::load()?;
+        anyhow::ensure!(
+            !context.game_exists(&details.name),
+            "Game '{}' already exists",
+            details.name
+        );
+        Self::finish_add_game(&mut context, details)
+    }
+
+    pub(crate) fn add_discovered(
+        record: super::discover::DiscoveredGameRecord,
+        reserved_names: std::collections::BTreeSet<String>,
+        no_cache: bool,
+    ) -> Result<()> {
+        let context = GameCreationContext::load()?;
+        let Some((options, group)) = prepare_discovered_add(record, &context, no_cache)? else {
+            return Ok(());
+        };
+        crate::game::menu::open_prefilled_editor(options, group.as_deref(), reserved_names)
     }
 
     fn finish_add_game(

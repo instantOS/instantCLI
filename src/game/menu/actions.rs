@@ -93,7 +93,9 @@ pub(super) fn handle_action(
                 .installations
                 .installations
                 .iter()
-                .any(|installation| installation.game_name.0 == game_name)
+                .any(|installation| {
+                    installation.game_name.0 == game_name && installation.saves.is_some()
+                })
             {
                 setup::setup_uninstalled_games()?;
             } else {

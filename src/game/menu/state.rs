@@ -11,6 +11,7 @@ pub struct EditState {
     pub installation_index: Option<usize>,
     pub dirty: bool,
     pub discovery_launch_hint: Option<crate::game::platforms::discovery::DiscoveryLaunchHint>,
+    pub(super) reserved_backup_names: std::collections::BTreeSet<String>,
 }
 
 impl EditState {
@@ -28,6 +29,7 @@ impl EditState {
             installation_index,
             dirty: false,
             discovery_launch_hint: None,
+            reserved_backup_names: Default::default(),
         }
     }
 
@@ -43,6 +45,10 @@ impl EditState {
 
     /// Save both configuration files
     pub fn save(&mut self) -> Result<()> {
+        anyhow::ensure!(
+            !self.reserved_backup_names.contains(&self.game().name.0),
+            "A backup history already uses this name. Choose that history in Set Up Games or use a different name."
+        );
         let _lock = crate::game::save_runtime::SaveLock::owner(
             &self.game_config.owner_id(&self.game().name.0),
         )?;

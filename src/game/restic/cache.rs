@@ -89,8 +89,16 @@ pub fn get_repository_snapshots(config: &InstantGameConfig) -> Result<Vec<Snapsh
     }
 
     let fetched = fetch_snapshots(config)?;
-    store_snapshots(&repository_path, fetched.clone(), Some(generation))?;
+    store_snapshots(&repository_path, fetched.clone(), Some(generation), false)?;
     Ok(fetched)
+}
+
+pub(crate) fn refresh_repository_snapshots(config: &InstantGameConfig) -> Result<Vec<Snapshot>> {
+    let path = config.repo.as_path().to_string_lossy();
+    let (_, generation) = get_cached_snapshots(&path)?;
+    let snapshots = fetch_snapshots(config)?;
+    store_snapshots(&path, snapshots.clone(), Some(generation), true)?;
+    Ok(snapshots)
 }
 
 fn get_cached_snapshots(repository_path: &str) -> Result<(Option<Vec<Snapshot>>, u64)> {
@@ -110,6 +118,7 @@ fn store_snapshots(
     repository_path: &str,
     snapshots: Vec<Snapshot>,
     observed_generation: Option<u64>,
+    replace: bool,
 ) -> Result<()> {
     let mut cache = get_cache()
         .lock()
@@ -119,10 +128,11 @@ fn store_snapshots(
     // the cache. Let its caller use the observation without republishing it.
     if let Some(generation) = observed_generation
         && (generation != cache.generation
-            || cache
-                .repositories
-                .get(repository_path)
-                .is_some_and(is_cache_valid))
+            || !replace
+                && cache
+                    .repositories
+                    .get(repository_path)
+                    .is_some_and(is_cache_valid))
     {
         return Ok(());
     }
@@ -206,6 +216,7 @@ impl SnapshotView {
             &config.repo.as_path().to_string_lossy(),
             snapshots.clone(),
             None,
+            true,
         )?;
         self.snapshots = Some(snapshots);
         Ok(())
@@ -223,11 +234,11 @@ mod tests {
         let (_, generation) = get_cached_snapshots(&path)?;
 
         invalidate_snapshot_cache();
-        store_snapshots(&path, Vec::new(), Some(generation))?;
+        store_snapshots(&path, Vec::new(), Some(generation), false)?;
         let (stale, generation) = get_cached_snapshots(&path)?;
         assert!(stale.is_none());
 
-        store_snapshots(&path, Vec::new(), Some(generation))?;
+        store_snapshots(&path, Vec::new(), Some(generation), false)?;
         assert!(get_cached_snapshots(&path)?.0.is_some());
         Ok(())
     }

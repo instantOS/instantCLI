@@ -274,7 +274,7 @@ where
     let games: Vec<LegendaryInstalled> = match serde_json::from_str(&json_output) {
         Ok(g) => g,
         Err(e) => {
-            eprintln!("Failed to parse legendary JSON: {e}");
+            log::warn!(target: "epic", "Failed to parse legendary JSON: {e}");
             return Ok(());
         }
     };

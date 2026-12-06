@@ -106,7 +106,9 @@ pub fn discover() -> Result<Vec<Pcsx2Game>> {
     for (source, root, legacy_cache) in installations {
         match discover_installation(&root, legacy_cache.as_deref(), source) {
             Ok(found) => games.extend(found),
-            Err(error) => eprintln!("PCSX2 discovery at {}: {error:#}", root.display()),
+            Err(error) => {
+                log::warn!(target: "pcsx2", "Discovery at {}: {error:#}", root.display());
+            }
         }
     }
     games.sort_by_cached_key(|game| (game.name.to_lowercase(), game.unique_key()));
@@ -133,9 +135,11 @@ fn discover_installation(
     let cache = match read_cache(&cache_path) {
         Ok(cache) => cache,
         Err(error) => {
-            if crate::ui::is_debug_enabled() {
-                eprintln!("Ignoring PCSX2 cache {}: {error:#}", cache_path.display());
-            }
+            log::debug!(
+                target: "pcsx2",
+                "Ignoring cache {}: {error:#}",
+                cache_path.display()
+            );
             HashMap::new()
         }
     };
@@ -164,7 +168,7 @@ fn discover_installation(
                 let entry = match entry {
                     Ok(entry) => entry,
                     Err(error) => {
-                        eprintln!("Scanning PCSX2 games: {error}");
+                        log::warn!(target: "pcsx2", "Scanning games: {error}");
                         continue;
                     }
                 };
