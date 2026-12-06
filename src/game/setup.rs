@@ -113,7 +113,7 @@ pub fn setup_tracked_game(game_name: &str, discovered_save_path: Option<&str>) -
         .iter()
         .any(|game| game.name.0 == game_name)
     {
-        return Err(anyhow!("Game '{}' not found in games.toml", game_name));
+        return Err(anyhow!("Game '{}' not found in the game list", game_name));
     }
 
     if installations
@@ -323,13 +323,13 @@ impl SetupCandidate {
                 "Press Enter to choose which dependency to install first."
             }
             CandidateCategory::MissingDependencies => {
-                "Press Enter to install the missing dependency."
+                "Press Enter to install the dependency."
             }
             CandidateCategory::SnapshotWithoutGame => {
-                "Press Enter to register the game, choose its save path and restore a backup."
+                "Press Enter to add the game, choose its save path, and restore a backup."
             }
             CandidateCategory::InstallationWithoutGame => {
-                "Press Enter to register the game with a description and launch command."
+                "Press Enter to add the game with a description and launch command."
             }
         }
         .to_string()
@@ -343,7 +343,7 @@ impl SetupCandidate {
                 Some(self.category.icon()),
                 &self.status_text(),
             );
-        let builder = self.add_pending_tasks(builder);
+        let builder = self.add_setup_steps(builder);
         let builder = self.add_game_details(builder);
         let builder = self.add_installation(builder);
         let builder = self.add_snapshots(builder);
@@ -351,10 +351,10 @@ impl SetupCandidate {
         builder.blank().subtext(&self.next_step()).build_string()
     }
 
-    fn add_pending_tasks(&self, mut builder: PreviewBuilder) -> PreviewBuilder {
-        let mut tasks = Vec::new();
+    fn add_setup_steps(&self, mut builder: PreviewBuilder) -> PreviewBuilder {
+        let mut steps = Vec::new();
         if self.game.is_none() {
-            tasks.push("Missing games.toml entry".to_string());
+            steps.push("Add the game to your list".to_string());
         }
         if self
             .installation
@@ -366,7 +366,7 @@ impl SetupCandidate {
                 .as_ref()
                 .is_none_or(|game| game.save_group.is_none())
         {
-            tasks.push("Save path not configured on this device".to_string());
+            steps.push("Choose the save location on this device".to_string());
         }
         if !self.missing_dependencies.is_empty() {
             let dependencies = self
@@ -377,19 +377,19 @@ impl SetupCandidate {
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            tasks.push(format!("Missing dependencies: {dependencies}"));
+            steps.push(format!("Install dependencies: {dependencies}"));
         }
-        if tasks.is_empty() {
+        if steps.is_empty() {
             return builder;
         }
 
         builder = builder
             .blank()
             .separator()
-            .line(colors::YELLOW, Some(NerdFont::Warning), "Pending Tasks")
+            .line(colors::TEAL, Some(NerdFont::Wrench), "Setup steps")
             .blank();
-        for task in &tasks {
-            builder = builder.bullet(task);
+        for step in &steps {
+            builder = builder.bullet(step);
         }
         builder
     }
@@ -510,21 +510,21 @@ impl SetupCandidate {
     fn status_text(&self) -> String {
         match self.category {
             CandidateCategory::MissingInstallation => {
-                "Game registered (needs installation on this device)".to_string()
+                "Game listed · choose where its saves live".to_string()
             }
             CandidateCategory::MissingDependencies => {
                 let missing = self.missing_dependencies.len();
                 if missing == 1 {
-                    "One dependency still needs installation".to_string()
+                    "One dependency to install".to_string()
                 } else {
-                    format!("{missing} dependencies still need installation")
+                    format!("{missing} dependencies to install")
                 }
             }
             CandidateCategory::SnapshotWithoutGame => {
-                "Backups detected (needs game entry and installation)".to_string()
+                "Backups found · set up the game to use them".to_string()
             }
             CandidateCategory::InstallationWithoutGame => {
-                "Save path mapped locally but missing games.toml entry".to_string()
+                "Save location found · add the game to your list".to_string()
             }
         }
     }
@@ -826,7 +826,7 @@ fn ensure_game_entry(
     }
 
     println!(
-        "{} Adding '{}' to games.toml...",
+        "{} Adding '{}' to your game list...",
         char::from(NerdFont::Info),
         candidate.name
     );
@@ -863,7 +863,7 @@ fn ensure_game_entry(
         Level::Success,
         "game.setup.game_added",
         &format!(
-            "{} Added '{}' to games.toml",
+            "{} Added '{}' to your game list",
             char::from(NerdFont::Check),
             candidate.name
         ),
@@ -1092,15 +1092,15 @@ mod tests {
     }
 
     #[test]
-    fn candidate_previews_are_styled_and_list_pending_tasks() {
+    fn candidate_previews_are_styled_and_list_setup_steps() {
         let text = plain_preview(&CandidateOption::candidate(candidate(
             "Celeste",
             CandidateCategory::MissingInstallation,
         )));
         assert!(text.contains('─'), "missing the styled header: {text}");
-        assert!(text.contains("Pending Tasks"));
-        assert!(text.contains("• Save path not configured on this device"));
-        assert!(text.contains("Game registered (needs installation on this device)"));
+        assert!(text.contains("Setup steps"));
+        assert!(text.contains("• Choose the save location on this device"));
+        assert!(text.contains("Game listed · choose where its saves live"));
         assert!(text.contains("Press Enter to choose where this game stores its saves."));
         assert!(!text.contains("GAME OVERVIEW"));
 
@@ -1137,12 +1137,12 @@ mod tests {
             "Game",
             "Description:",
             "A roguelike",
-            "• Missing dependencies: dxvk (directory)",
+            "• Install dependencies: dxvk (directory)",
             "This Device",
             "Save Path:",
             "Backups",
             "Snapshots: 2",
-            "Press Enter to install the missing dependency.",
+            "Press Enter to install the dependency.",
         ] {
             assert!(
                 text.contains(expected),
