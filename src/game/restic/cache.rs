@@ -20,6 +20,7 @@ pub struct CachedSnapshots {
 #[derive(Debug, Default)]
 struct SnapshotCacheState {
     repositories: HashMap<String, CachedSnapshots>,
+    generation: u64,
 }
 
 /// Global snapshot cache using OnceLock for thread safety
@@ -82,31 +83,49 @@ fn filter_owner(snapshots: &[Snapshot], owner: &OwnerId) -> Result<Vec<Snapshot>
 pub fn get_repository_snapshots(config: &InstantGameConfig) -> Result<Vec<Snapshot>> {
     let repository_path = config.repo.as_path().to_string_lossy().to_string();
 
-    if let Some(cached) = get_cached_snapshots(&repository_path)? {
+    let (cached, generation) = get_cached_snapshots(&repository_path)?;
+    if let Some(cached) = cached {
         return Ok(cached);
     }
 
     let fetched = fetch_snapshots(config)?;
-    store_snapshots(&repository_path, fetched.clone())?;
+    store_snapshots(&repository_path, fetched.clone(), Some(generation))?;
     Ok(fetched)
 }
 
-fn get_cached_snapshots(repository_path: &str) -> Result<Option<Vec<Snapshot>>> {
+fn get_cached_snapshots(repository_path: &str) -> Result<(Option<Vec<Snapshot>>, u64)> {
     let cache = get_cache()
         .lock()
         .map_err(|_| anyhow!("Snapshot cache mutex poisoned"))?;
 
-    Ok(cache
+    let snapshots = cache
         .repositories
         .get(repository_path)
         .filter(|cached| is_cache_valid(cached) && cached.repository_path == repository_path)
-        .map(|cached| cached.snapshots.clone()))
+        .map(|cached| cached.snapshots.clone());
+    Ok((snapshots, cache.generation))
 }
 
-fn store_snapshots(repository_path: &str, snapshots: Vec<Snapshot>) -> Result<()> {
+fn store_snapshots(
+    repository_path: &str,
+    snapshots: Vec<Snapshot>,
+    observed_generation: Option<u64>,
+) -> Result<()> {
     let mut cache = get_cache()
         .lock()
         .map_err(|_| anyhow!("Snapshot cache mutex poisoned"))?;
+
+    // A background listing may finish after a backup invalidates or refreshes
+    // the cache. Let its caller use the observation without republishing it.
+    if let Some(generation) = observed_generation
+        && (generation != cache.generation
+            || cache
+                .repositories
+                .get(repository_path)
+                .is_some_and(is_cache_valid))
+    {
+        return Ok(());
+    }
 
     cache.repositories.insert(
         repository_path.to_string(),
@@ -137,6 +156,7 @@ fn fetch_snapshots(config: &InstantGameConfig) -> Result<Vec<Snapshot>> {
 pub fn invalidate_snapshot_cache() {
     if let Ok(mut cache) = get_cache().lock() {
         cache.repositories.clear();
+        cache.generation = cache.generation.wrapping_add(1);
     }
 }
 
@@ -182,8 +202,33 @@ impl SnapshotView {
     pub(crate) fn refresh(&mut self, config: &InstantGameConfig) -> Result<()> {
         self.invalidate();
         let snapshots = fetch_snapshots(config)?;
-        store_snapshots(&config.repo.as_path().to_string_lossy(), snapshots.clone())?;
+        store_snapshots(
+            &config.repo.as_path().to_string_lossy(),
+            snapshots.clone(),
+            None,
+        )?;
         self.snapshots = Some(snapshots);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_flight_listing_does_not_repopulate_an_invalidated_cache() -> Result<()> {
+        let repo = tempfile::tempdir()?;
+        let path = repo.path().to_string_lossy();
+        let (_, generation) = get_cached_snapshots(&path)?;
+
+        invalidate_snapshot_cache();
+        store_snapshots(&path, Vec::new(), Some(generation))?;
+        let (stale, generation) = get_cached_snapshots(&path)?;
+        assert!(stale.is_none());
+
+        store_snapshots(&path, Vec::new(), Some(generation))?;
+        assert!(get_cached_snapshots(&path)?.0.is_some());
         Ok(())
     }
 }

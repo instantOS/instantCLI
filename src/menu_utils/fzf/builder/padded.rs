@@ -17,7 +17,6 @@ use super::shared::{
 use crate::menu_utils::fzf::types::{
     DialogOutcome, FzfPreview, FzfSelectable, InitialCursor, MenuKeybind, MenuSelection,
 };
-use crate::menu_utils::fzf::utils::run_with_preview_wrap;
 use crate::menu_utils::fzf::wrapper::{
     finish_menu_child, fzf_was_cancelled, spawn_menu_child, write_menu_input,
 };
@@ -162,7 +161,7 @@ impl FzfBuilder {
             manifest.write_all(entry.as_bytes())?;
         }
 
-        let cmd = configure_padded_cmd(
+        let mut cmd = configure_padded_cmd(
             &self.shared,
             manifest.path(),
             true,
@@ -174,15 +173,15 @@ impl FzfBuilder {
         );
 
         let pump_store = Arc::new(Mutex::new(store));
-        let output = run_with_preview_wrap(cmd, |cmd| {
-            let mut child = spawn_menu_child(cmd)?;
+        let output = 'render: {
+            let mut child = spawn_menu_child(&mut cmd)?;
 
             let mut stdin = child
                 .inner_mut()
                 .stdin
                 .take()
                 .ok_or_else(|| anyhow::anyhow!("Failed to capture fzf stdin"))?;
-            // Keep records and the manifest aligned when replaying earlier rows.
+            // Write the existing rows in manifest order before streaming more.
             let available = pump_store
                 .lock()
                 .map_err(|_| anyhow::anyhow!("padded streaming item store poisoned"))?;
@@ -196,7 +195,7 @@ impl FzfBuilder {
             drop(available);
             if !input_open {
                 drop(stdin);
-                return finish_menu_child(child);
+                break 'render finish_menu_child(child);
             }
             if let Some(on_ready) = on_ready.take() {
                 on_ready()?;
@@ -266,7 +265,7 @@ impl FzfBuilder {
             pump.join()
                 .map_err(|_| anyhow::anyhow!("padded streaming input pump panicked"))?;
             output
-        })?;
+        }?;
 
         if fzf_was_cancelled(&output)? || !output.status.success() {
             return Ok(DialogOutcome::Cancelled);

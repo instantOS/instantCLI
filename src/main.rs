@@ -18,7 +18,7 @@ mod game;
 mod keyhelp;
 mod launch;
 mod menu;
-mod menu_utils;
+pub mod menu_utils;
 mod notify;
 mod open;
 mod pass;

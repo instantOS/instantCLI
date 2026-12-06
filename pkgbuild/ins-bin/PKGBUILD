@@ -8,7 +8,7 @@ url="https://instantos.io"
 license=('GPL-2.0-only')
 provides=("ins=$pkgver" 'instantpacman' 'instantsettings' 'instantupdate' 'instantwelcome')
 conflicts=('ins' 'instantpacman' 'instantsettings' 'instantupdate' 'instantwelcome')
-depends=('glibc' 'gcc-libs' 'fzf' 'git' 'sqlite')
+depends=('glibc' 'gcc-libs' 'fzf>=0.71.0' 'git' 'sqlite')
 optdepends=(
     'instantmenu: for graphical menus and INS Open'
     'restic: for backup functionality'

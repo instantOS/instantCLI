@@ -9,7 +9,7 @@ license=('GPL-2.0-only')
 provides=('instantpacman' 'instantsettings' 'instantupdate' 'instantwelcome')
 conflicts=('instantpacman' 'instantsettings' 'instantupdate' 'instantwelcome')
 replaces=('instantpacman' 'instantsettings' 'instantupdate' 'instantwelcome')
-depends=('glibc' 'gcc-libs' 'fzf' 'git' 'sqlite')
+depends=('glibc' 'gcc-libs' 'fzf>=0.71.0' 'git' 'sqlite')
 makedepends=('rust')
 checkdepends=('ntfs-3g' 'ntfsprogs' 'ffmpeg')
 optdepends=(

@@ -1,6 +1,7 @@
 use crate::ui::prelude::*;
 use anyhow::{Context, Result, anyhow};
 use std::collections::{BTreeSet, HashMap};
+use std::io::IsTerminal;
 
 use crate::game::config::{
     Game, GameDependency, GameInstallation, InstallationsConfig, InstantGameConfig, PathContentKind,
@@ -11,7 +12,9 @@ use crate::game::games::validation::validate_game_manager_initialized;
 use crate::game::games::{AddGameOptions, GameManager};
 use crate::game::platforms::{LaunchCommandBuilderContext, build_optional_launch_command};
 use crate::menu::protocol;
-use crate::menu_utils::{DialogOutcome, FzfSelectable, FzfWrapper, HeaderBuilder, MenuCursor};
+use crate::menu_utils::{
+    ChoiceFrame, ChoiceRow, DialogOutcome, FzfSelectable, FzfWrapper, HeaderBuilder, MenuCursor,
+};
 use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored, format_with_color};
 use crate::ui::nerd_font::NerdFont;
 use install::SetupStepOutcome;
@@ -42,25 +45,29 @@ pub fn setup_uninstalled_games() -> Result<()> {
     let mut cursor = MenuCursor::new();
 
     loop {
-        let snapshot_overview = restic::collect_snapshot_overview(&game_config)?;
-        let candidates =
-            CandidateCollector::new(&game_config, &installations, &snapshot_overview).collect();
-
-        if candidates.is_empty() {
-            println!(
-                "{} No games require setup. Use `ins game add` to add a new game.",
-                char::from(NerdFont::Info)
-            );
-            if initialized_here
-                && FzfWrapper::confirm("Backup storage is ready. Add a game now?")?
-                    == crate::menu_utils::ConfirmResult::Yes
-            {
-                GameManager::add_game(AddGameOptions::default())?;
+        let selection = if !initialized_here && std::io::stderr().is_terminal() {
+            prompt_live_installation_choice(&game_config, &installations, &mut cursor)?
+        } else {
+            // First-time setup has its own add-game prompt. Keep the existing
+            // noninteractive behavior when there are no pending games.
+            let snapshots = restic::collect_snapshot_overview(&game_config)?;
+            let candidates =
+                CandidateCollector::new(&game_config, &installations, &snapshots).collect();
+            if candidates.is_empty() {
+                println!(
+                    "{} No games require setup. Use `ins game add` to add a new game.",
+                    char::from(NerdFont::Info)
+                );
+                if initialized_here
+                    && FzfWrapper::confirm("Backup storage is ready. Add a game now?")?
+                        == crate::menu_utils::ConfirmResult::Yes
+                {
+                    GameManager::add_game(AddGameOptions::default())?;
+                }
+                return Ok(());
             }
-            return Ok(());
-        }
-
-        let selection = prompt_installation_choice(&candidates, &mut cursor)?;
+            prompt_installation_choice(&candidates, &mut cursor)?
+        };
 
         match selection {
             Selection::Candidate(candidate) => {
@@ -78,6 +85,7 @@ pub fn setup_uninstalled_games() -> Result<()> {
                 installations = InstallationsConfig::load()
                     .context("Failed to reload installations configuration")?;
             }
+            Selection::Retry => continue,
             Selection::Back | Selection::Cancelled => break,
         }
     }
@@ -191,6 +199,7 @@ impl CandidateCategory {
 enum Selection {
     Candidate(SetupCandidate),
     Manual,
+    Retry,
     Back,
     Cancelled,
 }
@@ -762,14 +771,108 @@ fn prompt_installation_choice(
     Ok(match selection {
         DialogOutcome::Submitted(option) => {
             cursor.update(&option, &options);
-            match option.kind {
-                CandidateOptionKind::Candidate(candidate) => Selection::Candidate(candidate),
-                CandidateOptionKind::Manual => Selection::Manual,
-                CandidateOptionKind::Back => Selection::Back,
-            }
+            setup_selection(option)
         }
         DialogOutcome::Cancelled => Selection::Cancelled,
     })
+}
+
+fn prompt_live_installation_choice(
+    config: &InstantGameConfig,
+    installations: &InstallationsConfig,
+    cursor: &mut MenuCursor,
+) -> Result<Selection> {
+    let candidates = CandidateCollector::new(config, installations, &HashMap::new()).collect();
+    let options = candidate_options(&candidates);
+    let mut builder = FzfWrapper::builder()
+        .prompt("Select")
+        .header(HeaderBuilder::new(NerdFont::Wrench, "Set Up Games from Repository").build())
+        .responsive_layout();
+    if let Some(index) = cursor.initial_index(&options) {
+        builder = builder.initial_index(index);
+    }
+
+    let initial = setup_choice_frame(options, "Checking repository for backups…");
+    let (choice, updates) = builder.live_items(initial)?;
+    let (send_result, lookup) = crossbeam_channel::bounded(1);
+    let config = config.clone();
+    let installations = installations.clone();
+    // Let Back or Manual respond immediately even while Restic is running.
+    std::thread::Builder::new()
+        .name("game-backup-list".into())
+        .spawn(move || {
+            let result = restic::collect_snapshot_overview(&config);
+            match &result {
+                Ok(snapshots) => {
+                    let candidates =
+                        CandidateCollector::new(&config, &installations, snapshots).collect();
+                    let status = if candidates.is_empty() {
+                        "No games require setup."
+                    } else {
+                        "Repository checked."
+                    };
+                    let _ =
+                        updates.replace(setup_choice_frame(candidate_options(&candidates), status));
+                }
+                Err(_) => {
+                    let _ = updates.edit(|frame| {
+                        frame.status =
+                            Some("Could not check backups. Reopen this menu to retry.".into());
+                        Ok(())
+                    });
+                }
+            }
+            let _ = send_result.send(result);
+        })
+        .context("Failed to start repository lookup")?;
+
+    let DialogOutcome::Submitted(option) = choice.select_one()? else {
+        return Ok(Selection::Cancelled);
+    };
+    cursor.update_from_key(&option.fzf_key());
+    let selection = setup_selection(option);
+    let Selection::Candidate(mut candidate) = selection else {
+        return Ok(selection);
+    };
+    if lookup.is_empty() {
+        println!("Checking repository for backups…");
+    }
+    match lookup.recv().context("Repository lookup stopped")? {
+        Ok(snapshots) => {
+            candidate.snapshot = snapshots.get(&candidate.name).cloned();
+            Ok(Selection::Candidate(candidate))
+        }
+        Err(error) => {
+            FzfWrapper::message(&format!("Could not check backups: {error:#}"))?;
+            Ok(Selection::Retry)
+        }
+    }
+}
+
+fn setup_choice_frame(options: Vec<CandidateOption>, status: &str) -> ChoiceFrame<CandidateOption> {
+    let rows = options
+        .into_iter()
+        .map(|option| {
+            let id = match &option.kind {
+                CandidateOptionKind::Candidate(candidate) => format!("game:{:?}", candidate.name),
+                CandidateOptionKind::Manual => "manual".into(),
+                CandidateOptionKind::Back => "back".into(),
+            };
+            ChoiceRow::new(id, option)
+        })
+        .collect();
+    ChoiceFrame {
+        rows,
+        status: Some(status.into()),
+    }
+}
+
+fn setup_selection(option: CandidateOption) -> Selection {
+    match option.kind {
+        CandidateOptionKind::Candidate(candidate) => Selection::Candidate(candidate),
+        CandidateOptionKind::Manual => Selection::Manual,
+        CandidateOptionKind::Back => Selection::Back,
+    }
 }
 
 fn handle_candidate(
@@ -801,11 +904,12 @@ fn handle_candidate(
     };
 
     let outcome = match task {
-        SetupTask::ConfigureSavePath => {
-            let snapshot_map = restic::collect_snapshot_overview(game_config)?;
-            let snapshot = snapshot_map.get(&game_name).cloned();
-            install::setup_single_game(&game_name, game_config, installations, snapshot.as_ref())?
-        }
+        SetupTask::ConfigureSavePath => install::setup_single_game(
+            &game_name,
+            game_config,
+            installations,
+            candidate.snapshot.as_ref(),
+        )?,
         SetupTask::ConfigureDependency { id, .. } => {
             install_dependency(InstallDependencyOptions {
                 game_name: Some(game_name.clone()),

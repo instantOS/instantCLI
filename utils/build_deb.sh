@@ -67,7 +67,7 @@ Version: ${VERSION}
 Section: utils
 Priority: optional
 Architecture: ${ARCH}
-Depends: fzf, git, libsqlite3-0
+Depends: fzf (>= 0.71.0), git, libsqlite3-0
 Maintainer: paperbenni <paperbenni@gmail.com>
 Homepage: https://instantos.io
 Description: Instant CLI - command-line utilities
