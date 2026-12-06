@@ -3,7 +3,6 @@ use std::process::{Command, Output};
 use anyhow::Result;
 
 use super::types::{GamepadButton, MenuKeybind};
-use super::utils::run_with_preview_wrap;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -87,10 +86,10 @@ pub(super) fn run<A>(
                     .enumerate()
                     .filter_map(|(index, bind)| Some((bind.gamepad?, action(index))))
                     .collect::<Vec<_>>();
-                return run_with_preview_wrap(cmd, |cmd| {
+                return {
                     let _reader = linux::Reader::start(&socket, &bindings);
-                    run(cmd)
-                });
+                    run(&mut cmd)
+                };
             }
             Err(error) if crate::ui::is_debug_enabled() => {
                 eprintln!("Gamepad input unavailable: {error}");
@@ -102,7 +101,7 @@ pub(super) fn run<A>(
     #[cfg(not(target_os = "linux"))]
     let _ = (&mut cmd, navigation, keybinds, action, &mut run);
 
-    run_with_preview_wrap(cmd, run)
+    run(&mut cmd)
 }
 
 #[cfg(all(test, target_os = "linux"))]

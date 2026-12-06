@@ -96,6 +96,51 @@ pub fn print_streaming_menu_rows(
     )
 }
 
+pub(crate) fn stream_setup_games(
+    scan_path: Option<&str>,
+    use_cache: bool,
+    mut found: impl FnMut(DiscoveredGameRecord) -> Result<()>,
+) -> Result<()> {
+    use platform_discovery::DiscoveryLaunchHint;
+    let mut steam_with_saves = HashSet::new();
+    stream_discovered_records(
+        &[],
+        scan_path,
+        use_cache,
+        |_, _, _| Ok(()),
+        |game| {
+            if let Some(DiscoveryLaunchHint::Steam { app_id }) = game.record.launch_hint {
+                steam_with_saves.insert(app_id);
+            }
+            found(game.record)
+        },
+    )?;
+    if scan_path.is_some() {
+        return Ok(());
+    }
+    let context = GameCreationContext::load()?;
+    for (app_id, name) in platform_discovery::steam::installed_steam_titles()? {
+        if steam_with_saves.contains(&app_id) {
+            continue;
+        }
+        let hint = DiscoveryLaunchHint::Steam { app_id };
+        let tracked_name = find_existing_discovery(&name, None, None, Some(&hint), &context);
+        found(DiscoveredGameRecord {
+            name,
+            platform: "Steam".into(),
+            platform_short: "Steam".into(),
+            unique_key: format!("steam:{app_id}"),
+            save_path: None,
+            game_path: None,
+            launch_hint: Some(hint),
+            prefix_path: None,
+            existing: tracked_name.is_some(),
+            tracked_name,
+        })?;
+    }
+    Ok(())
+}
+
 fn write_discovered_menu_row(out: &mut impl Write, game: &DiscoveredGameWithPreview) -> Result<()> {
     writeln!(
         out,
@@ -748,6 +793,7 @@ fn cached_record_matches_request(
 fn record_matches_source(record: &DiscoveredGameRecord, source: DiscoverySource) -> bool {
     match source {
         DiscoverySource::Switch => record.platform_short == "Switch",
+        DiscoverySource::Lichii => record.platform_short == "Lichii",
         DiscoverySource::Ps2 => record.platform_short == "PS2",
         DiscoverySource::Ps1 => record.platform_short == "PS1",
         DiscoverySource::ThreeDs => record.platform_short == "3DS",
@@ -785,6 +831,25 @@ fn find_existing_discovery(
     hint: Option<&crate::game::platforms::discovery::DiscoveryLaunchHint>,
     context: &GameCreationContext,
 ) -> Option<String> {
+    if let Some(crate::game::platforms::discovery::DiscoveryLaunchHint::Steam { app_id }) = hint {
+        for game in &context.config.games {
+            let command = context
+                .installations
+                .installations
+                .iter()
+                .find(|entry| entry.game_name == game.name)
+                .and_then(|entry| entry.launch_command.as_ref())
+                .or(game.launch_command.as_ref());
+            if let Some(crate::game::launch_command::LaunchCommand {
+                kind: crate::game::launch_command::LaunchCommandKind::Steam(steam),
+                ..
+            }) = command
+                && steam.app_id == *app_id
+            {
+                return Some(game.name.0.clone());
+            }
+        }
+    }
     if let Some(path) = game_path {
         let wanted = crate::game::ownership::normalized_path(path).ok()?;
         for game in &context.config.games {
@@ -1239,6 +1304,30 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn steam_app_id_finds_a_renamed_game_without_a_save_path() {
+        use crate::game::launch_command::LaunchCommand;
+        use crate::game::platforms::discovery::DiscoveryLaunchHint;
+        let mut tracked = Game::new("The Witcher 3: Wild Hunt");
+        tracked.launch_command = Some(LaunchCommand::from_shell_or_manual(
+            "steam steam://rungameid/292030",
+        ));
+        let context = GameCreationContext {
+            config: InstantGameConfig {
+                games: vec![tracked],
+                ..Default::default()
+            },
+            installations: InstallationsConfig::default(),
+        };
+        let hint = DiscoveryLaunchHint::Steam { app_id: 292030 };
+        assert_eq!(
+            find_existing_discovery("Witcher 3", None, None, Some(&hint), &context).as_deref(),
+            Some("The Witcher 3: Wild Hunt")
+        );
+        let other = DiscoveryLaunchHint::Steam { app_id: 1 };
+        assert!(find_existing_discovery("Witcher 3", None, None, Some(&other), &context).is_none());
     }
 
     #[test]

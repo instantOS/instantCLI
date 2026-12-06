@@ -95,7 +95,7 @@ impl DiscoveredGame for DiscoveredMemcard {
             .bullet(&TildePath::new(self.memcard_path.clone()).display_string())
             .blank()
             .subtext(if self.is_existing() {
-                "Already tracked — press Enter to open game menu"
+                "Already tracked · press Enter to open game menu"
             } else {
                 "Track this card privately, or explicitly assign games to a shared save group"
             })

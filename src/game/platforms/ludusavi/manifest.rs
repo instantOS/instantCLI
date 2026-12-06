@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use indicatif::{ProgressBar, ProgressStyle};
 
 use super::cache::{SourceStamp, source_stamp};
 use super::types::LudusaviManifest;
@@ -173,7 +172,14 @@ fn download_manifest(
     let mut temp = tempfile::NamedTempFile::new_in(parent)
         .context("Failed to create Ludusavi manifest temp file")?;
 
-    let progress = create_download_progress(response.content_length());
+    log::debug!(
+        target: "ludusavi",
+        "Downloading manifest ({})",
+        response
+            .content_length()
+            .map(|size| format!("{size} bytes"))
+            .unwrap_or_else(|| "unknown size".into())
+    );
     let mut downloaded = 0u64;
     let mut buffer = [0u8; 16 * 1024];
 
@@ -189,12 +195,15 @@ fn download_manifest(
             .context("Failed to write Ludusavi manifest cache")?;
 
         downloaded += bytes_read as u64;
-        progress.set_position(downloaded);
     }
 
     temp.flush().context("Failed to flush Ludusavi manifest")?;
+    let bytes_read = downloaded;
     let downloaded = publish_manifest(temp, cache_path, new_etag.as_deref())?;
-    progress.finish_with_message("Download complete");
+    log::debug!(
+        target: "ludusavi",
+        "Downloaded manifest ({bytes_read} bytes read)"
+    );
 
     Ok(Some(downloaded))
 }
@@ -218,7 +227,10 @@ fn publish_manifest(
 
     // The YAML is usable even if writing the metadata fails.
     if let Err(error) = save_meta(cache_path, etag, source) {
-        eprintln!("Failed to store Ludusavi manifest metadata: {error:#}");
+        log::warn!(
+            target: "ludusavi",
+            "Failed to store manifest metadata: {error:#}"
+        );
     }
     Ok((source, manifest))
 }
@@ -238,24 +250,6 @@ fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
         .map_err(|err| err.error)
         .context("Failed to replace cache file")?;
     Ok(())
-}
-
-fn create_download_progress(total_size: Option<u64>) -> ProgressBar {
-    let pb = if let Some(size) = total_size {
-        ProgressBar::new(size)
-    } else {
-        ProgressBar::new_spinner()
-    };
-
-    pb.set_style(
-        ProgressStyle::default_bar()
-            .template("{spinner:.green} [{elapsed_precise}] [{bar:40.cyan/blue}] {bytes}/{total_bytes} ({eta})")
-            .unwrap()
-            .progress_chars("#>-"),
-    );
-
-    pb.set_message("Downloading Ludusavi manifest");
-    pb
 }
 
 fn refresh_manifest(cache_path: &Path) -> Result<Option<(SourceStamp, LudusaviManifest)>> {
@@ -286,7 +280,10 @@ fn refresh_manifest(cache_path: &Path) -> Result<Option<(SourceStamp, LudusaviMa
         && let Some(source) = source.filter(|stamp| source_stamp(cache_path) == Some(*stamp))
         && let Err(error) = save_meta(cache_path, etag, source)
     {
-        eprintln!("Failed to store Ludusavi manifest metadata: {error:#}");
+        log::warn!(
+            target: "ludusavi",
+            "Failed to store manifest metadata: {error:#}"
+        );
     }
     result
 }
@@ -316,7 +313,10 @@ pub(super) fn ensure_cached() -> Result<CachedManifest> {
     let downloaded = match result {
         Ok(downloaded) => downloaded,
         Err(error) if path.is_file() => {
-            eprintln!("Using cached Ludusavi manifest after refresh failed: {error:#}");
+            log::warn!(
+                target: "ludusavi",
+                "Using cached manifest after refresh failed: {error:#}"
+            );
             None
         }
         Err(error) => return Err(error),

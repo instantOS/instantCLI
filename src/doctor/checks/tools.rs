@@ -4,6 +4,8 @@ use async_trait::async_trait;
 use std::path::Path;
 use tokio::process::Command as TokioCommand;
 
+use crate::menu_utils::MIN_FZF_VERSION;
+
 #[derive(Default)]
 pub struct BatCheck;
 
@@ -13,12 +15,9 @@ pub struct FzfVersionCheck;
 #[derive(Default)]
 pub struct GitConfigCheck;
 
-/// Minimum required fzf version (major, minor, patch)
-const MIN_FZF_VERSION: (u32, u32, u32) = (0, 66, 0);
-
-/// Parse fzf version string like "0.66.0 (debian)" into (major, minor, patch)
+/// Parse fzf version string like "0.71.0 (debian)" into (major, minor, patch)
 fn parse_fzf_version(version_output: &str) -> Option<(u32, u32, u32)> {
-    // Version output format: "0.66.0 (debian)" or just "0.66.0"
+    // Version output format: "0.71.0 (debian)" or just "0.71.0"
     let version_part = version_output.split_whitespace().next()?;
     let parts: Vec<&str> = version_part.split('.').collect();
     if parts.len() >= 2 {

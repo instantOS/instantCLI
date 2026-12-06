@@ -96,10 +96,10 @@ impl LaunchCommandBuilderContext {
                     reason: "save path is inside a Wine prefix".to_string(),
                     data: BuilderPresetData::WinePrefix(prefix),
                 });
-            } else if is_eden_save_path(path) {
+            } else if let Some(platform) = discovery::switch::platform_for_save_path(path) {
                 context.push_preset(LaunchCommandBuilderPreset {
-                    launcher: LauncherType::Emulator(EmulatorPlatform::Eden),
-                    reason: "save path matches the Eden NAND save layout".to_string(),
+                    launcher: LauncherType::Emulator(platform),
+                    reason: format!("save path matches the {} NAND save layout", platform.name()),
                     data: BuilderPresetData::None,
                 });
             }
@@ -582,35 +582,6 @@ fn infer_steam_prefix(path: &Path) -> Option<(u32, PathBuf)> {
     None
 }
 
-fn is_eden_save_path(path: &Path) -> bool {
-    path.ancestors().any(|ancestor| {
-        ancestor
-            .strip_prefix(Path::new("/"))
-            .ok()
-            .map(is_eden_save_suffix)
-            .unwrap_or_else(|| is_eden_save_suffix(ancestor))
-    })
-}
-
-fn is_eden_save_suffix(path: &Path) -> bool {
-    let components: Vec<_> = path
-        .components()
-        .map(|component| component.as_os_str().to_string_lossy().into_owned())
-        .collect();
-
-    components.len() >= 7
-        && components[components.len() - 7..]
-            == [
-                ".local".to_string(),
-                "share".to_string(),
-                "eden".to_string(),
-                "nand".to_string(),
-                "user".to_string(),
-                "save".to_string(),
-                "0000000000000000".to_string(),
-            ]
-}
-
 fn launcher_recommendation_label(launcher: LauncherType) -> &'static str {
     match launcher {
         LauncherType::Manual => "manual entry",
@@ -748,16 +719,23 @@ mod tests {
     }
 
     #[test]
-    fn recommends_eden_from_save_path_layout() {
-        let save_path =
-            Path::new("/home/test/.local/share/eden/nand/user/save/0000000000000000/abcdef");
-
-        let context = LaunchCommandBuilderContext::from_game(Some(save_path), None);
-
-        assert_eq!(
-            context.recommended_launcher(),
-            Some(LauncherType::Emulator(EmulatorPlatform::Eden))
-        );
+    fn recommends_switch_emulators_from_save_path_layout() {
+        for (path, platform) in [
+            (
+                "/home/test/.local/share/eden/nand/user/save/0000000000000000/abcdef",
+                EmulatorPlatform::Eden,
+            ),
+            (
+                "/custom/xdg/data/lichii/nand/user/save/account/profile/0123456789ABCDEF/0",
+                EmulatorPlatform::Lichii,
+            ),
+        ] {
+            let context = LaunchCommandBuilderContext::from_game(Some(Path::new(path)), None);
+            assert_eq!(
+                context.recommended_launcher(),
+                Some(LauncherType::Emulator(platform))
+            );
+        }
     }
 
     #[test]

@@ -16,13 +16,17 @@ mod slider;
 mod sort;
 mod text_input;
 
+pub(crate) const MIN_FZF_VERSION: (u32, u32, u32) = (0, 71, 0);
+
 pub use crate::ui::preview::FzfPreview;
 pub use cursor::MenuCursor;
 pub use file_picker::{FilePickerBuilder, FilePickerScope};
+pub(crate) use fzf::styled_separator_label;
 pub use fzf::{
-    ChecklistAction, ChecklistResult, ConfirmResult, DecodedStreamingMenuItem, DialogOutcome,
-    FzfSelectable, FzfWrapper, GamepadButton, Header, HeaderBuilder, ItemSelection, MenuItem,
-    MenuKey, MenuKeybind, MenuSelection, StreamingCommand, StreamingMenuItem, default_fzf_key,
+    ChecklistAction, ChecklistResult, ChoiceFrame, ChoiceRow, ChoiceUpdates, ConfirmResult,
+    DecodedStreamingMenuItem, DialogOutcome, FzfSelectable, FzfWrapper, GamepadButton, Header,
+    HeaderBuilder, ItemSelection, LiveSelection, MenuItem, MenuKey, MenuKeybind, MenuSelection,
+    StreamingCommand, StreamingMenuItem, default_fzf_key,
 };
 pub use keychord::{KeyChord, KeyChordAction, KeyChordChild, KeyChordNode};
 pub use path_input::{PathInputBuilder, PathInputSelection, SuggestionProducer};

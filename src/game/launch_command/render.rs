@@ -100,7 +100,7 @@ fn render_emulator(emulator: &EmulatorLaunchCommand) -> Vec<String> {
             parts.push("-e".to_string());
             parts.push(shell_escape(&emulator.game.to_string_lossy()));
         }
-        EmulatorPlatform::Eden => {
+        EmulatorPlatform::Eden | EmulatorPlatform::Lichii => {
             if emulator.options.fullscreen {
                 parts.push("-f".to_string());
             }

@@ -173,7 +173,7 @@ impl DiscoveredGame for EpicDiscoveredGame {
         builder = builder.blank().separator().blank();
 
         if self.is_existing {
-            builder = builder.subtext("Already tracked — press Enter to open game menu");
+            builder = builder.subtext("Already tracked · press Enter to open game menu");
         } else {
             builder = builder.subtext("Auto-discovered from Epic Games (Legendary/Junkstore)");
         }
@@ -274,7 +274,7 @@ where
     let games: Vec<LegendaryInstalled> = match serde_json::from_str(&json_output) {
         Ok(g) => g,
         Err(e) => {
-            eprintln!("Failed to parse legendary JSON: {e}");
+            log::warn!(target: "epic", "Failed to parse legendary JSON: {e}");
             return Ok(());
         }
     };

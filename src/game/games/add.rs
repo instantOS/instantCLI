@@ -24,11 +24,11 @@ pub struct AddGameOptions {
     pub discovery_launch_hint: Option<crate::game::platforms::discovery::DiscoveryLaunchHint>,
 }
 
-pub(super) struct ResolvedGameDetails {
-    pub(super) name: String,
-    pub(super) description: Option<String>,
-    pub(super) launch_command: Option<LaunchCommand>,
-    pub(super) saves: Option<OwnedSaves>,
+pub(crate) struct ResolvedGameDetails {
+    pub(crate) name: String,
+    pub(crate) description: Option<String>,
+    pub(crate) launch_command: Option<LaunchCommand>,
+    pub(crate) saves: Option<OwnedSaves>,
 }
 
 pub(super) fn resolve_add_game_details(
@@ -36,7 +36,14 @@ pub(super) fn resolve_add_game_details(
     context: &GameCreationContext,
 ) -> Result<Option<ResolvedGameDetails>> {
     let interactive_prompts = options.name.is_none();
+    resolve_game_details(options, context, interactive_prompts)
+}
 
+pub(super) fn resolve_game_details(
+    options: AddGameOptions,
+    context: &GameCreationContext,
+    interactive_prompts: bool,
+) -> Result<Option<ResolvedGameDetails>> {
     let AddGameOptions {
         name,
         description,

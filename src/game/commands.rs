@@ -362,15 +362,10 @@ fn handle_init(
         use crate::menu_utils::{DialogOutcome, FzfWrapper};
         match FzfWrapper::builder()
             .header("Backup storage is ready. What next?")
-            .items(vec!["Finish", "Add a game", "Set up games from repository"])
+            .items(vec!["Finish", "Set up games"])
             .select_one()?
         {
-            DialogOutcome::Submitted("Add a game") => {
-                GameManager::add_game(AddGameOptions::default())?
-            }
-            DialogOutcome::Submitted("Set up games from repository") => {
-                setup::setup_uninstalled_games()?
-            }
+            DialogOutcome::Submitted("Set up games") => setup::setup_uninstalled_games()?,
             _ => {}
         }
     }
@@ -416,6 +411,7 @@ fn map_sources(sources: &[GameDiscoverySourceArg]) -> Vec<DiscoverySource> {
         .copied()
         .map(|source| match source {
             GameDiscoverySourceArg::Switch => DiscoverySource::Switch,
+            GameDiscoverySourceArg::Lichii => DiscoverySource::Lichii,
             GameDiscoverySourceArg::Ps2 => DiscoverySource::Ps2,
             GameDiscoverySourceArg::Ps1 => DiscoverySource::Ps1,
             GameDiscoverySourceArg::ThreeDs => DiscoverySource::ThreeDs,

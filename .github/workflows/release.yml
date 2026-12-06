@@ -361,7 +361,7 @@ jobs:
           VERSION: ${{ steps.vars.outputs.version }}
           ARCH: ${{ matrix.arch }}
         run: |
-          docker run --rm -v "$PWD:/work" -w /work -e ARCH -e VERSION alpine:3.22 sh -ec '
+          docker run --rm -v "$PWD:/work" -w /work -e ARCH -e VERSION alpine:3.24 sh -ec '
             apk add --no-cache abuild binutils
             SUDO= abuild-keygen -a -n -i
             ./utils/build_apk.sh "dist/ins-${ARCH}-unknown-linux-musl-v${VERSION}/ins" "$ARCH"
@@ -371,7 +371,7 @@ jobs:
         env:
           VERSION: ${{ steps.vars.outputs.version }}
         run: |
-          docker run --rm -v "$PWD/target/apk:/packages:ro" -e VERSION alpine:3.22 sh -ec '
+          docker run --rm -v "$PWD/target/apk:/packages:ro" -e VERSION alpine:3.24 sh -ec '
             cd /packages
             sha256sum -c "ins-${VERSION}-r0-x86_64.apk.sha256"
             apk add --no-cache --allow-untrusted "./ins-${VERSION}-r0-x86_64.apk"

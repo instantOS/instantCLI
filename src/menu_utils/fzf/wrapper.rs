@@ -124,27 +124,41 @@ fn calculate_separator_aware_cursor(
 
 /// Configure fzf for separator mode: raw mode + match-based navigation.
 ///
-/// Best suited for short, static menus where visual grouping aids
-/// discoverability. Avoid using separators in long, dynamically filtered
-/// lists — raw mode keeps all items visible (dimmed when non-matching)
-/// which can clutter large result sets.
-fn configure_separator_mode(cmd: &mut Command) {
+/// Raw mode keeps non-matching separator rows visible, which is what makes
+/// section headings work. While the user types, raw mode is disabled so
+/// ordinary filtering hides separators and shows only matches; clearing the
+/// query restores the marker and brings the separators back.
+///
+/// Best suited for menus where visual grouping aids discoverability. The
+/// dynamic raw toggle keeps search usable in longer lists.
+pub(super) fn configure_separator_mode(cmd: &mut Command, reset_cursor_on_result: bool) {
     cmd.arg("--raw");
     cmd.arg("--layout=reverse");
     cmd.arg(format!("--query={SELECTABLE_MARKER}"));
     cmd.arg("--gutter-raw= ");
-    cmd.arg("--bind").arg(
-        [
-            "up:up-match",
-            "down:down-match",
-            "ctrl-p:up-match",
-            "ctrl-n:down-match",
-            "ctrl-k:up-match",
-            "ctrl-j:down-match",
-            "result:best",
-        ]
-        .join(","),
-    );
+    let mut binds = vec![
+        "up:up-match",
+        "down:down-match",
+        "ctrl-p:up-match",
+        "ctrl-n:down-match",
+        "ctrl-k:up-match",
+        "ctrl-j:down-match",
+    ];
+    if reset_cursor_on_result {
+        // Static menus want the first selectable row focused on every result
+        // update. Live menus reload rows while the user is browsing, so this
+        // would reset their cursor instead.
+        binds.push("result:best");
+    }
+    cmd.arg("--bind").arg(binds.join(","));
+    cmd.arg("--bind").arg(format!(
+        "change:transform:case {{q}} in \
+         '{marker}') echo enable-raw ;; \
+         '{marker}'*) echo disable-raw ;; \
+         '') echo 'change-query({marker})+enable-raw' ;; \
+         *) echo disable-raw ;; esac",
+        marker = SELECTABLE_MARKER
+    ));
 }
 
 /// Configure fzf preview and build input text based on the preview strategy.
@@ -310,7 +324,7 @@ pub(crate) fn configure_preview_and_input(
 }
 
 /// Apply the standard arguments shared by every compact selection source.
-fn configure_menu_args<A>(
+pub(super) fn configure_menu_args<A>(
     cmd: &mut Command,
     shared: &SharedConfig,
     keybinds: &[MenuKeybind<A>],
@@ -339,7 +353,7 @@ fn configure_menu_args<A>(
 
 /// Apply caller-provided arguments, initial positioning, and terminal-aware
 /// layout consistently across static and streaming menus.
-fn configure_wrapper_tail(
+pub(super) fn configure_wrapper_tail(
     cmd: &mut Command,
     shared: &SharedConfig,
     cursor_position: Option<usize>,
@@ -364,17 +378,35 @@ fn force_mixed_preview_strategy<T: FzfSelectable>(items: &[T]) -> PreviewStrateg
 }
 
 fn format_stream_row(item: &impl FzfSelectable, key: &str, separator_mode: bool) -> String {
+    format_mixed_row(item, key, separator_mode, &[])
+}
+
+pub(super) fn format_mixed_row(
+    item: &impl FzfSelectable,
+    key: &str,
+    separator_mode: bool,
+    extra_fields: &[&str],
+) -> String {
     let (marker, content) = match item.fzf_preview() {
         FzfPreview::Text(text) => ("T", text),
         FzfPreview::Command(command) => ("C", command),
         FzfPreview::None => ("T", String::new()),
     };
     let encoded = general_purpose::STANDARD.encode(content.as_bytes());
+    let mut fields = vec![marker, &encoded];
+    fields.extend_from_slice(extra_fields);
+    let display = item
+        .fzf_display_text()
+        .replace(['\r', '\n', '\x1f', '\0'], " ");
+    let keywords = item
+        .fzf_search_keywords()
+        .join(" ")
+        .replace(['\r', '\n', '\x1f', '\0'], " ");
     format_fzf_line(
-        &item.fzf_display_text(),
+        &display,
         key,
-        &item.fzf_search_keywords().join(" "),
-        &[marker, &encoded],
+        &keywords,
+        &fields,
         &FzfLineContext { separator_mode },
         item.fzf_is_selectable(),
     )
@@ -385,15 +417,21 @@ fn format_stream_row(item: &impl FzfSelectable, key: &str, separator_mode: bool)
 /// [`TrackedChild`] unregisters (and kills, if still running) on drop, so
 /// error paths cannot leak a stale PID registration.
 pub(super) fn spawn_menu_child(cmd: &mut Command) -> Result<TrackedChild> {
-    use std::process::Stdio;
+    spawn_menu_child_with_stderr(cmd, Stdio::piped())
+}
+
+pub(super) fn spawn_menu_child_with_stderr(
+    cmd: &mut Command,
+    stderr: Stdio,
+) -> Result<TrackedChild> {
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(stderr);
     tracked_spawn(cmd).context("Failed to start fzf; ensure fzf is installed and available in PATH")
 }
 
 /// A renderer may exit before it reads stdin. Collect its status and stderr
-/// in that case so an option rejection can trigger a retry.
+/// in that case instead of reporting only the broken pipe.
 pub(super) fn write_menu_input(write: impl FnOnce() -> std::io::Result<()>) -> Result<bool> {
     match write() {
         Ok(()) => Ok(true),
@@ -484,6 +522,15 @@ fn parse_fzf_output<T: Clone, A: Clone>(
     item_map: &HashMap<String, T>,
     keybinds: &[MenuKeybind<A>],
 ) -> Result<DialogOutcome<MenuSelection<T, A>>> {
+    resolve_fzf_output(result, item_map, keybinds, 2)
+}
+
+pub(super) fn resolve_fzf_output<T: Clone, A: Clone>(
+    result: std::process::Output,
+    item_map: &HashMap<String, T>,
+    keybinds: &[MenuKeybind<A>],
+    key_field: usize,
+) -> Result<DialogOutcome<MenuSelection<T, A>>> {
     let parsed = match parse_selection_rows(result, keybinds, '\x1f')? {
         DialogOutcome::Submitted(parsed) => parsed,
         DialogOutcome::Cancelled => return Ok(DialogOutcome::Cancelled),
@@ -494,7 +541,7 @@ fn parse_fzf_output<T: Clone, A: Clone>(
         .map(|line| {
             let key = line
                 .split('\x1f')
-                .nth(2)
+                .nth(key_field)
                 .ok_or_else(|| anyhow!("fzf returned a selection without an item key"))?;
             item_map
                 .get(key)
@@ -595,7 +642,7 @@ impl FzfWrapper {
 
         // Enable raw mode with separator-skipping navigation
         if separator_mode {
-            configure_separator_mode(&mut cmd);
+            configure_separator_mode(&mut cmd, true);
         }
         // User arguments and responsive settings intentionally come last so
         // callers can tune defaults while layout retains final authority.
@@ -780,14 +827,11 @@ impl FzfWrapper {
             configure_preview_and_input(&mut cmd, preview_strategy, &display_data, separator_mode);
 
         if separator_mode {
-            configure_separator_mode(&mut cmd);
+            configure_separator_mode(&mut cmd, true);
         }
         configure_wrapper_tail(&mut cmd, &shared, cursor_position);
 
         let item_map = Arc::new(Mutex::new(item_map));
-        // Retain late rows in arrival order so the retry can use the same
-        // channel and replay rows already taken from it.
-        let mut late_keys = Vec::<String>::new();
         let run = |cmd: &mut Command| {
             let mut child = spawn_menu_child(cmd)?;
 
@@ -799,9 +843,6 @@ impl FzfWrapper {
             // `input_text` is newline-joined without a trailing newline, but the
             // pump below appends complete lines. Terminate the initial block so
             // the first streamed item cannot glue onto the last initial row.
-            let map = item_map
-                .lock()
-                .map_err(|_| anyhow!("fzf streaming item map poisoned"))?;
             let input_open = write_menu_input(|| {
                 if !input_text.is_empty() {
                     stdin.write_all(input_text.as_bytes())?;
@@ -809,16 +850,8 @@ impl FzfWrapper {
                         stdin.write_all(b"\n")?;
                     }
                 }
-                for key in &late_keys {
-                    writeln!(
-                        stdin,
-                        "{}",
-                        format_stream_row(&map[key], key, separator_mode)
-                    )?;
-                }
                 stdin.flush()
             })?;
-            drop(map);
             if !input_open {
                 drop(stdin);
                 return finish_menu_child(child);
@@ -836,7 +869,6 @@ impl FzfWrapper {
             let (cancel_tx, cancel_rx) = bounded::<()>(1);
             let pump = thread::spawn(move || {
                 let mut stdin = stdin;
-                let mut received_keys = Vec::new();
                 loop {
                     let first = select! {
                         recv(cancel_rx) -> _ => break,
@@ -866,7 +898,6 @@ impl FzfWrapper {
                         }
                         encoded_batch.push_str(&format_stream_row(&item, &key, separator_mode));
                         encoded_batch.push('\n');
-                        received_keys.push(key.clone());
                         map.insert(key, item);
                     }
 
@@ -881,15 +912,12 @@ impl FzfWrapper {
                         break;
                     }
                 }
-                received_keys
             });
 
             let output = finish_menu_child(child);
             let _ = cancel_tx.try_send(());
-            late_keys.extend(
-                pump.join()
-                    .map_err(|_| anyhow!("fzf streaming input pump panicked"))?,
-            );
+            pump.join()
+                .map_err(|_| anyhow!("fzf streaming input pump panicked"))?;
             output
         };
         let output = super::gamepad::run(
@@ -1493,6 +1521,48 @@ mod mock_tests {
         assert_eq!(
             builder.shared.header.as_ref().unwrap().to_fzf_string(),
             "hint"
+        );
+    }
+
+    #[test]
+    fn separator_mode_restores_raw_mode_when_the_search_clears() {
+        let mut cmd = Command::new("fzf");
+        configure_separator_mode(&mut cmd, true);
+        let args = cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert!(args.iter().any(|arg| arg == "--raw"));
+        assert!(args.iter().any(|arg| arg.starts_with("--query=")));
+        assert!(
+            args.iter()
+                .any(|arg| { arg.contains("change:transform") && arg.contains("disable-raw") })
+        );
+        assert!(
+            args.iter()
+                .any(|arg| arg.contains("change-query") && arg.contains("enable-raw"))
+        );
+    }
+
+    #[test]
+    fn live_separator_mode_keeps_the_cursor_across_reloads() {
+        let mut live = Command::new("fzf");
+        configure_separator_mode(&mut live, false);
+        let live_args = live
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert!(
+            !live_args.iter().any(|arg| arg.contains("result:best")),
+            "{live_args:?}"
+        );
+
+        let mut fixed = Command::new("fzf");
+        configure_separator_mode(&mut fixed, true);
+        assert!(
+            fixed
+                .get_args()
+                .any(|arg| arg.to_string_lossy().contains("result:best"))
         );
     }
 

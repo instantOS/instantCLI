@@ -186,7 +186,7 @@ impl FzfBuilder {
                 .stdin
                 .take()
                 .ok_or_else(|| anyhow::anyhow!("Failed to capture fzf stdin"))?;
-            // Keep records and the manifest aligned when replaying earlier rows.
+            // Write the existing rows in manifest order before streaming more.
             let available = pump_store
                 .lock()
                 .map_err(|_| anyhow::anyhow!("padded streaming item store poisoned"))?;

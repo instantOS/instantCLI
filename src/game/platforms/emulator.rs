@@ -152,8 +152,10 @@ pub(super) fn build_command(
     if let Some(path) = context.and_then(|ctx| ctx.executable_path.as_ref()) {
         prompt = prompt.start_path(path);
     }
-    if platform == EmulatorPlatform::Eden {
-        prompt = prompt.suggested_paths(super::discovery::eden::collect_configured_rom_files());
+    if matches!(platform, EmulatorPlatform::Eden | EmulatorPlatform::Lichii) {
+        prompt = prompt.suggested_paths(super::discovery::switch::collect_configured_rom_files(
+            platform,
+        ));
     }
     let Some(game) = select_file_with_validation(prompt, |path| {
         validate_game_file(path, platform.name(), platform.extensions())

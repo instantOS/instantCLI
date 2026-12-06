@@ -72,6 +72,7 @@ fn select_launch_command_input_method(
             .bullet("Manual Entry - Type any custom command")
             .bullet("umu-run - Wine/Proton games")
             .bullet("Eden - Nintendo Switch emulator")
+            .bullet("Lichii - Nintendo Switch / Switch 2 emulator")
             .bullet("Dolphin Flatpak - GameCube/Wii")
             .bullet("PCSX2 - PlayStation 2 (EmuDeck/Flatpak)")
             .blank()

@@ -91,12 +91,8 @@ impl FzfSelectable for &str {
 /// sections.
 /// Separators are rendered as dimmed lines and cannot be confirmed as actions.
 /// Padded menus allow focus on separators while ignoring Enter and double-click;
-/// compact menus use match-based navigation to skip them.
-///
-/// **Best suited for short, static menus** (e.g. home/action menus) where
-/// visual grouping aids discoverability. Avoid in long, dynamically filtered
-/// lists with compact presentation — raw mode keeps nonmatches visible. Padded
-/// menus use ordinary fuzzy filtering without modifying the query.
+/// compact menus use match-based navigation to skip them. While the user types,
+/// raw mode is disabled so normal filtering hides the separators.
 #[derive(Clone, Debug)]
 pub enum MenuItem<T: Clone> {
     Entry(T),

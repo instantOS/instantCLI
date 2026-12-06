@@ -8,13 +8,11 @@ mod state;
 use anyhow::{Context, Result, anyhow};
 
 use crate::common::TildePath;
-use crate::game::GameCommands;
 use crate::game::config::{
     Game, GameInstallation, InstallationsConfig, InstantGameConfig, PathContentKind,
 };
 use crate::game::games::AddGameOptions;
 use crate::game::games::selection::{GameMenuEntry, select_game_menu_entry};
-use crate::game::handle_game_command;
 use crate::game::launch_command::LaunchCommand;
 use crate::game::operations::sync::sync_game_saves;
 use crate::game::operations::{desktop, steam};
@@ -58,23 +56,6 @@ pub fn game_menu(provided_game_name: Option<String>) -> Result<()> {
         };
 
         match entry {
-            GameMenuEntry::AddGame => {
-                handle_game_command(
-                    GameCommands::Add {
-                        save_group: None,
-                        name: None,
-                        description: None,
-                        launch_command: None,
-                        save_path: None,
-                        create_save_path: false,
-                        skip_save_setup: false,
-                        no_cache: false,
-                    },
-                    crate::ui::is_debug_enabled(),
-                )?;
-                // Return to menu after adding
-                continue;
-            }
             GameMenuEntry::SetupGames => {
                 setup::setup_uninstalled_games()?;
                 // Return to menu after setup
@@ -210,19 +191,16 @@ fn run_edit_menu_for_game(
     edit_menu::run_edit_menu(game_name, &mut state)
 }
 
-pub fn open_prefilled_add_editor(options: AddGameOptions) -> Result<()> {
-    open_prefilled_editor(options, None)
-}
-
-pub(crate) fn open_prefilled_shared_add_editor(options: AddGameOptions, group: &str) -> Result<()> {
-    open_prefilled_editor(options, Some(group))
-}
-
-fn open_prefilled_editor(options: AddGameOptions, group: Option<&str>) -> Result<()> {
+pub(crate) fn open_prefilled_editor(
+    options: AddGameOptions,
+    group: Option<&str>,
+    reserved_names: std::collections::BTreeSet<String>,
+) -> Result<()> {
     let game_config = InstantGameConfig::load().context("Failed to load game configuration")?;
     let installations =
         InstallationsConfig::load().context("Failed to load installations configuration")?;
     let mut state = prepare_prefilled_state(options, group, game_config, installations)?;
+    state.reserved_backup_names = reserved_names;
     let name = state.game().name.0.clone();
     edit_menu::run_edit_menu(&name, &mut state)
 }
@@ -259,11 +237,7 @@ fn prepare_prefilled_state(
         );
         game.save_group = Some(id.into());
         None
-    } else {
-        let path = options
-            .save_path
-            .filter(|value| !value.trim().is_empty())
-            .context("Choose a save path or shared group before adding this game")?;
+    } else if let Some(path) = options.save_path.filter(|value| !value.trim().is_empty()) {
         let path = TildePath::from_str(path.trim());
         let kind = std::fs::metadata(path.as_path())
             .map(PathContentKind::from)
@@ -272,6 +246,12 @@ fn prepare_prefilled_state(
             .installations
             .push(GameInstallation::with_kind(game_name.clone(), path, kind));
         Some(installations.installations.len() - 1)
+    } else {
+        anyhow::ensure!(
+            game.launch_command.is_some() || options.discovery_launch_hint.is_some(),
+            "Choose a launch command, save path, or shared group before adding this game"
+        );
+        None
     };
     game_config.games.push(game);
     let game_index = game_config.games.len() - 1;
@@ -420,10 +400,9 @@ mod tests {
             ));
             assert_eq!(crate::menu_utils::scripted_responses_remaining(), 0);
         }
-        // Setup, launch, edit, back: without a launch command or save binding,
-        // these are the only actions. Selecting Back has the same semantics as Escape.
+        // Setup, launch, edit, remove, back for a game without a launch command or save binding.
         for direct in [false, true] {
-            let _mock = MockQueue::new().select_index(3).guard();
+            let _mock = MockQueue::new().select_index(4).guard();
             let result = run_game_action_menu("Navigation test", direct)?;
             assert!(matches!(
                 (direct, result),
@@ -442,6 +421,74 @@ mod tests {
             ActionResult::Back
         ));
         assert_eq!(crate::menu_utils::scripted_responses_remaining(), 0);
+        Ok(())
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn action_menu_removes_tracking_only_after_confirmation() -> Result<()> {
+        use crate::dot::test_util::EnvGuard;
+        use crate::game::menu::action_menu::GameAction;
+        use crate::menu_utils::MockQueue;
+
+        let temp = tempfile::tempdir()?;
+        let _config_home = EnvGuard::set("XDG_CONFIG_HOME", temp.path());
+        let game_name = "Removal test";
+        let save_path = temp.path().join("save.dat");
+        std::fs::write(&save_path, "save data")?;
+
+        for direct in [false, true] {
+            let mut config = InstantGameConfig::load()?;
+            config.games.push(Game::new(game_name));
+            config.save()?;
+            let mut installations = InstallationsConfig::load()?;
+            if direct {
+                installations
+                    .installations
+                    .push(GameInstallation::with_kind(
+                        game_name,
+                        TildePath::new(save_path.clone()),
+                        PathContentKind::File,
+                    ));
+            }
+            installations.save()?;
+
+            let state = GameState::load(game_name)?;
+            let actions = build_action_menu(game_name, &state);
+            let remove_index = actions.len() - 2;
+            assert_eq!(actions[remove_index].action, GameAction::Remove);
+
+            let _mock = MockQueue::new()
+                .select_index(remove_index)
+                .confirm_no()
+                .select_index(remove_index)
+                .confirm_cancelled()
+                .cancel_selection()
+                .guard();
+            run_game_action_menu(game_name, direct)?;
+            assert_eq!(crate::menu_utils::scripted_responses_remaining(), 0);
+            assert_eq!(InstantGameConfig::load()?.games.len(), 1);
+            assert_eq!(
+                InstallationsConfig::load()?.installations.len(),
+                usize::from(direct)
+            );
+            drop(_mock);
+
+            let _mock = MockQueue::new()
+                .select_index(remove_index)
+                .confirm_yes()
+                .message_ack()
+                .guard();
+            let result = run_game_action_menu(game_name, direct)?;
+            assert!(matches!(
+                (direct, result),
+                (true, ActionResult::Exit) | (false, ActionResult::Back)
+            ));
+            assert_eq!(crate::menu_utils::scripted_responses_remaining(), 0);
+            assert!(InstantGameConfig::load()?.games.is_empty());
+            assert!(InstallationsConfig::load()?.installations.is_empty());
+            assert_eq!(std::fs::read_to_string(&save_path)?, "save data");
+        }
         Ok(())
     }
 }

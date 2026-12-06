@@ -1,14 +1,16 @@
-use crate::game::config::{InstallationsConfig, InstantGameConfig};
+use crate::game::config::{Game, InstallationsConfig, InstantGameConfig};
 use crate::game::games::selection::select_game_interactive;
 use crate::menu_utils::{ConfirmResult, FzfWrapper};
 use crate::ui::nerd_font::NerdFont;
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
+
+pub(crate) enum RemovalOutcome {
+    Removed,
+    Cancelled,
+    NotFound,
+}
 
 pub fn remove_game(game_name: Option<String>, force: bool) -> Result<()> {
-    let mut config = InstantGameConfig::load().context("Failed to load game configuration")?;
-    let mut installations =
-        InstallationsConfig::load().context("Failed to load installations configuration")?;
-
     let game_name = match game_name {
         Some(name) => name,
         None => match select_game_interactive(Some("Select a game to remove:"))? {
@@ -17,34 +19,43 @@ pub fn remove_game(game_name: Option<String>, force: bool) -> Result<()> {
         },
     };
 
-    let _lock = crate::game::save_runtime::SaveLock::owner(&config.owner_id(&game_name))?;
-    let game_index = config.games.iter().position(|g| g.name.0 == game_name);
-
-    if game_index.is_none() {
-        eprintln!("Game '{game_name}' not found in configuration.");
-        return Ok(());
-    }
-
-    let game_index = game_index.unwrap();
-
-    if force {
-        remove_game_entry(&mut config, &mut installations, game_index, &game_name)?;
-        println!(
+    match remove_tracked_game(&game_name, force)? {
+        RemovalOutcome::Removed => println!(
             "{} Game '{game_name}' removed successfully!",
             NerdFont::Check
-        );
-        return Ok(());
+        ),
+        RemovalOutcome::Cancelled => println!("Game removal cancelled."),
+        RemovalOutcome::NotFound => eprintln!("Game '{game_name}' not found in configuration."),
     }
+    Ok(())
+}
 
-    let game = &config.games[game_index];
+pub(crate) fn remove_tracked_game(game_name: &str, force: bool) -> Result<RemovalOutcome> {
+    let mut config = InstantGameConfig::load().context("Failed to load game configuration")?;
+    let mut installations =
+        InstallationsConfig::load().context("Failed to load installations configuration")?;
+    let _lock = crate::game::save_runtime::SaveLock::owner(&config.owner_id(game_name))?;
+    let Some(game_index) = config.games.iter().position(|g| g.name.0 == game_name) else {
+        return Ok(RemovalOutcome::NotFound);
+    };
 
-    match FzfWrapper::builder()
+    if !force && !confirm_removal(&config.games[game_index])? {
+        return Ok(RemovalOutcome::Cancelled);
+    }
+    remove_game_entry(&mut config, &mut installations, game_index, game_name)?;
+    Ok(RemovalOutcome::Removed)
+}
+
+fn confirm_removal(game: &Game) -> Result<bool> {
+    let result = FzfWrapper::builder()
+        .gamepad_navigation(true)
         .confirm(format!(
-            "Are you sure you want to remove the following game?\n\n\
+            "Remove this game from tracking?\n\n\
              Game: {}\n\
              Description: {}\n\
              Launch command: {}\n\n\
-            This will remove the game from your configuration and save path mapping.",
+             This removes the game entry and its save-path mapping.\n\
+             Installed game files, local saves, backups, and shortcuts are kept.",
             game.name.0,
             game.description.as_deref().unwrap_or("None"),
             game.launch_command
@@ -53,25 +64,12 @@ pub fn remove_game(game_name: Option<String>, force: bool) -> Result<()> {
                 .as_deref()
                 .unwrap_or("None")
         ))
-        .yes_text("Remove Game")
+        .yes_text("Remove from tracking")
         .no_text("Keep Game")
         .default_no()
         .confirm_dialog()
-        .map_err(|e| anyhow!("Failed to get confirmation: {}", e))?
-    {
-        ConfirmResult::Yes => {
-            remove_game_entry(&mut config, &mut installations, game_index, &game_name)?;
-            println!(
-                "{} Game '{game_name}' removed successfully!",
-                NerdFont::Check
-            );
-        }
-        ConfirmResult::No | ConfirmResult::Cancelled => {
-            println!("Game removal cancelled.");
-        }
-    }
-
-    Ok(())
+        .context("Failed to get confirmation")?;
+    Ok(matches!(result, ConfirmResult::Yes))
 }
 
 fn remove_game_entry(
@@ -85,6 +83,12 @@ fn remove_game_entry(
     installations
         .installations
         .retain(|inst| inst.game_name.0 != game_name);
+    installations
+        .unchecked_launches
+        .retain(|name| name != game_name);
+    installations
+        .discovery_links
+        .retain(|link| link.game_name != game_name);
     // A crash here may leave an uninstalled game, which remains valid and can
     // be removed again. Do not leave an orphaned shared override without saves.
     installations.save()?;

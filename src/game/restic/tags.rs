@@ -39,6 +39,12 @@ use base64::{Engine as _, engine::general_purpose};
 pub const INSTANT_GAME_TAG: &str = "instantgame";
 /// Tag used for dependency snapshots
 pub const INSTANT_GAME_DEPENDENCY_TAG: &str = "instantgame-dep";
+pub(crate) const STEAM_APP_TAG_PREFIX: &str = "instantgame-steam:";
+
+pub(crate) fn is_steam_store_app(app_id: u32) -> bool {
+    // Steam's non-store shortcut IDs set the high bit and are device-specific.
+    (1..(1 << 31)).contains(&app_id)
+}
 
 /// Encode a game name for use as a restic tag
 ///

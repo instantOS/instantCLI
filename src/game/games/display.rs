@@ -229,7 +229,7 @@ impl GameDetails {
 
             for dependency in &self.dependencies {
                 text.push_str(&format!(
-                    "  • {} ({}) — {}\n",
+                    "  • {} ({}) · {}\n",
                     dependency.id,
                     dependency.kind_label(),
                     dependency.status_text()

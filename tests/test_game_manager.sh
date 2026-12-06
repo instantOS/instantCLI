@@ -76,7 +76,9 @@ main() {
 
 	ins game restic snapshots >/dev/null
 	ins game launch "${game_name}"
-	ins game setup
+	local setup_output
+	setup_output="$(ins game setup 2>&1)"
+	assert_output_contains "${setup_output}" "No games require setup"
 	ins game remove "${game_name}" --force
 
 	# Ensure the game is no longer listed

@@ -45,24 +45,24 @@ def respond():
         count = int(open(count_path).read()) if os.path.exists(count_path) else 0
         open(count_path, 'w').write(str(count + 1))
         rows = text.split('\n')
-        assert len(rows) == 8, rows  # six actions, two games
+        assert len(rows) == 7, rows  # five actions, two games
         assert 'Ctrl S' in plain(header) and 'sort' in plain(header), header
         if count == 0:
             # Games default to smart ranking; Zeta was launched.
             assert 'Sort: Smart' in plain(header), header
-            assert 'Zeta Game' in rows[6] and 'Alpha Game' in rows[7], rows
+            assert 'Zeta Game' in rows[5] and 'Alpha Game' in rows[6], rows
             print(next(arg.split('print(', 1)[1].split(')', 1)[0] for arg in args if arg.startswith('ctrl-s:')))
-            print(rows[6])  # Zeta is focused while Ctrl+S is pressed
+            print(rows[5])  # Zeta is focused while Ctrl+S is pressed
         elif count == 1:
             # Alphabetical moved Alpha above Zeta; the cursor followed Zeta.
             assert 'Sort: Alphabetical' in plain(header), header
-            assert 'Alpha Game' in rows[6] and 'Zeta Game' in rows[7], rows
-            assert [arg for arg in args if arg.startswith('load:pos(')] == ['load:pos(8)'], args
-            print(rows[6])  # open Alpha Game
+            assert 'Alpha Game' in rows[5] and 'Zeta Game' in rows[6], rows
+            assert [arg for arg in args if arg.startswith('load:pos(')] == ['load:pos(7)'], args
+            print(rows[5])  # open Alpha Game
         else:
             # The chosen order survives returning from a game's action menu.
             assert 'Sort: Alphabetical' in plain(header), header
-            assert 'Alpha Game' in rows[6] and 'Zeta Game' in rows[7], rows
+            assert 'Alpha Game' in rows[5] and 'Zeta Game' in rows[6], rows
             sys.exit(130)
     elif '--read0' in args:
         if 'Sort Games' in plain(header):

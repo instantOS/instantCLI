@@ -20,6 +20,7 @@ pub(super) enum GameAction {
     Checkpoint,
     AddToSteam,
     AddToDesktop,
+    Remove,
     Back,
 }
 
@@ -35,6 +36,7 @@ impl std::fmt::Display for GameAction {
             GameAction::Checkpoint => write!(f, "checkpoint"),
             GameAction::AddToSteam => write!(f, "add-to-steam"),
             GameAction::AddToDesktop => write!(f, "add-to-desktop"),
+            GameAction::Remove => write!(f, "remove"),
             GameAction::Back => write!(f, "back"),
         }
     }
@@ -91,6 +93,14 @@ pub(super) fn build_action_menu(game_name: &str, state: &GameState) -> Vec<GameA
         actions.push(action_desktop_item(game_name));
     }
 
+    if state
+        .game_config
+        .games
+        .iter()
+        .any(|game| game.name.0 == game_name)
+    {
+        actions.push(action_remove_item(game_name));
+    }
     actions.push(action_back_item());
     actions
 }
@@ -376,6 +386,25 @@ fn action_desktop_item(game_name: &str) -> GameActionItem {
         action: GameAction::AddToDesktop,
         preview,
         keywords: vec!["shortcut", "launcher"],
+    }
+}
+
+fn action_remove_item(game_name: &str) -> GameActionItem {
+    GameActionItem {
+        display: format!(
+            "{} Remove from tracking",
+            format_icon_colored(NerdFont::Trash, colors::RED)
+        ),
+        action: GameAction::Remove,
+        preview: PreviewBuilder::new()
+            .header(NerdFont::Trash, "Remove from tracking")
+            .text(&format!(
+                "Remove '{game_name}' and its save-path mapping from ins."
+            ))
+            .blank()
+            .text("Installed game files, local saves, backups, and shortcuts are kept.")
+            .build(),
+        keywords: vec!["delete", "untrack"],
     }
 }
 

@@ -1,0 +1,222 @@
+use std::collections::BTreeSet;
+
+use anyhow::Result;
+
+use crate::game::config::{DiscoveryLink, Game, InstallationsConfig, InstantGameConfig};
+use crate::game::games::discover::DiscoveredGameRecord;
+use crate::game::platforms::discovery::DiscoveryLaunchHint;
+use crate::game::setup::catalog::{Histories, discovery_key};
+use crate::game::setup::restic::SnapshotOverview;
+use crate::menu_utils::{FzfSelectable, MockQueue};
+use crate::ui::nerd_font::NerdFont;
+
+use super::model::{Action, FrameInput, LocalScan, frame, matches, trusted_match};
+use super::view::{HistoryChoice, choose_history};
+
+fn witcher() -> DiscoveredGameRecord {
+    DiscoveredGameRecord {
+        name: "Witcher 3".into(),
+        platform: "Steam".into(),
+        platform_short: "Steam".into(),
+        unique_key: "steam:292030".into(),
+        launch_hint: Some(DiscoveryLaunchHint::Steam { app_id: 292030 }),
+        save_path: None,
+        game_path: None,
+        prefix_path: None,
+        existing: false,
+        tracked_name: None,
+    }
+}
+
+#[test]
+fn setup_frame_groups_games_and_labels_actions() -> Result<()> {
+    let config = InstantGameConfig::default();
+    let installations = InstallationsConfig::default();
+    let local = LocalScan::idle();
+    let histories = Histories::new();
+    let repo_result = Ok(histories);
+    let frame = frame(FrameInput {
+        config: &config,
+        installations: &installations,
+        local: &local,
+        repo_result: Some(&repo_result),
+        cached: None,
+        repo_key: "repo",
+        scanning_directory: false,
+        hide_existing: false,
+        discovery_finished: true,
+    });
+    let rows: Vec<_> = frame.rows.iter().map(|row| row.item()).collect();
+    let row = |id: &str| {
+        rows.iter()
+            .find(|row| row.id == id)
+            .unwrap_or_else(|| panic!("missing row {id}"))
+    };
+
+    assert_eq!(row("section:games").action, Action::Heading);
+    assert!(!row("section:games").fzf_is_selectable());
+    assert!(row("scan").label.contains(char::from(NerdFont::FolderOpen)));
+    assert!(row("manual").label.contains(char::from(NerdFont::Edit)));
+    assert!(row("back").label.contains(char::from(NerdFont::ArrowLeft)));
+    let status = frame.status.as_deref().expect("missing status line");
+    assert!(status.contains(char::from(NerdFont::CheckCircle)));
+    assert!(status.contains("Repository checked"));
+    Ok(())
+}
+
+#[test]
+fn local_rows_put_platform_and_backup_icons_after_the_name() -> Result<()> {
+    let local = LocalScan::with_records(vec![witcher()]);
+    let histories = Histories::from([(
+        "The Witcher 3: Wild Hunt".into(),
+        SnapshotOverview {
+            steam_ids: BTreeSet::from([292030]),
+            ..Default::default()
+        },
+    )]);
+    let repo_result = Ok(histories);
+    let config = InstantGameConfig::default();
+    let installations = InstallationsConfig::default();
+    let frame = frame(FrameInput {
+        config: &config,
+        installations: &installations,
+        local: &local,
+        repo_result: Some(&repo_result),
+        cached: None,
+        repo_key: "repo",
+        scanning_directory: false,
+        hide_existing: false,
+        discovery_finished: true,
+    });
+    let row = frame
+        .rows
+        .iter()
+        .map(|row| row.item())
+        .find(|row| matches!(row.action, Action::Local(ref key) if key == "steam:292030"))
+        .expect("missing discovered game row");
+    let label = crate::ui::text::strip_ansi(&row.label);
+    assert!(label.contains(char::from(NerdFont::Steam)), "{label:?}");
+    assert!(
+        label.contains(char::from(NerdFont::BackupRestore)),
+        "{label:?}"
+    );
+    assert!(label.contains("Witcher 3"), "{label:?}");
+    assert!(!label.contains('—'), "{label:?}");
+    Ok(())
+}
+
+#[test]
+fn hide_tracked_keeps_the_pending_setup_entry() {
+    let mut tracked = witcher();
+    tracked.existing = true;
+    tracked.tracked_name = Some(tracked.name.clone());
+    let config = InstantGameConfig {
+        games: vec![Game::new(tracked.name.as_str())],
+        ..Default::default()
+    };
+    let local_action = Action::Local(tracked.unique_key.clone());
+    let setup_action = Action::Existing(tracked.name.clone());
+    let local = LocalScan::with_records(vec![tracked]);
+    let installations = InstallationsConfig::default();
+    let repo_result = Ok(Histories::new());
+
+    for (hide_existing, expected, absent) in [
+        (false, &local_action, &setup_action),
+        (true, &setup_action, &local_action),
+    ] {
+        let frame = frame(FrameInput {
+            config: &config,
+            installations: &installations,
+            local: &local,
+            repo_result: Some(&repo_result),
+            cached: None,
+            repo_key: "repo",
+            scanning_directory: false,
+            hide_existing,
+            discovery_finished: true,
+        });
+        assert!(frame.rows.iter().any(|row| &row.item().action == expected));
+        assert!(!frame.rows.iter().any(|row| &row.item().action == absent));
+    }
+}
+
+#[test]
+fn ambiguous_title_match_requires_a_choice_and_back_is_first() -> Result<()> {
+    let local = witcher();
+    let histories = Histories::from([
+        (
+            "The Witcher 3: Wild Hunt".into(),
+            SnapshotOverview::default(),
+        ),
+        (
+            "Witcher 3 Complete Edition".into(),
+            SnapshotOverview::default(),
+        ),
+    ]);
+    let installations = InstallationsConfig::default();
+    let matched = matches(
+        &local.name,
+        Some(&local),
+        &installations,
+        "repo",
+        &histories,
+    );
+    assert_eq!(matched.len(), 2);
+    assert_eq!(trusted_match(&matched), None);
+    let _menu = MockQueue::new().select_index(0).select_index(1).guard();
+    assert!(matches!(
+        choose_history(
+            &local.name,
+            Some(&local),
+            &installations,
+            "repo",
+            &histories
+        )?,
+        HistoryChoice::Back
+    ));
+    assert!(matches!(
+        choose_history(&local.name, Some(&local), &installations, "repo", &histories)?,
+        HistoryChoice::Use(name) if name == "The Witcher 3: Wild Hunt"
+    ));
+    Ok(())
+}
+
+#[test]
+fn steam_identity_must_be_unique_and_confirmed_choice_is_repository_scoped() {
+    let local = witcher();
+    let tagged = SnapshotOverview {
+        steam_ids: BTreeSet::from([292030]),
+        ..Default::default()
+    };
+    let mut histories = Histories::from([("An old name".into(), tagged.clone())]);
+    let mut installations = InstallationsConfig::default();
+    let trusted = |installations: &InstallationsConfig, repo: &str, histories: &Histories| {
+        trusted_match(&matches(
+            &local.name,
+            Some(&local),
+            installations,
+            repo,
+            histories,
+        ))
+        .map(str::to_owned)
+    };
+    assert_eq!(
+        trusted(&installations, "repo", &histories).as_deref(),
+        Some("An old name")
+    );
+    histories.insert("Another history".into(), tagged);
+    assert_eq!(trusted(&installations, "repo", &histories), None);
+    installations.discovery_links.push(DiscoveryLink {
+        repository: "repo".into(),
+        discovery_key: discovery_key(&local),
+        game_name: "Another history".into(),
+    });
+    assert_eq!(
+        trusted(&installations, "repo", &histories).as_deref(),
+        Some("Another history")
+    );
+    assert_eq!(
+        trusted(&installations, "different-repository", &histories),
+        None
+    );
+}

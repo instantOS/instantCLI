@@ -153,13 +153,19 @@ pub(super) fn prompt_manual_save_path(
     }))
 }
 
-pub(super) fn choose_installation_path(
+pub(super) fn choose_installation_path_with_discovery(
     game_name: &str,
     paths: &[PathInfo],
     original_save_path: Option<&str>,
+    discovered: Option<&str>,
 ) -> Result<Option<SelectedSavePath>> {
-    let mut options = vec![SavePathOption::custom()];
-
+    let mut options = Vec::new();
+    if let Some(path) = discovered {
+        options.push(SavePathOption {
+            kind: SavePathOptionKind::Discovered(path.to_owned()),
+        });
+    }
+    options.push(SavePathOption::custom());
     for path_info in paths {
         options.push(SavePathOption::snapshot(path_info.clone()));
     }
@@ -171,7 +177,7 @@ pub(super) fn choose_installation_path(
                 NerdFont::Folder,
                 format!("Choose the save path for '{game_name}'"),
             )
-            .subtitle("Pick a path from the backups or enter your own.")
+            .subtitle("Choose where this device should read and write saves.")
             .build(),
         )
         .responsive_layout()
@@ -202,6 +208,10 @@ pub(super) fn choose_installation_path(
             SavePathOptionKind::Snapshot(path_info) => {
                 Ok(Some(SelectedSavePath::from_path_info(&path_info)))
             }
+            SavePathOptionKind::Discovered(display_path) => Ok(Some(SelectedSavePath {
+                display_path,
+                snapshot_path: None,
+            })),
         },
         DialogOutcome::Cancelled => {
             println!(
@@ -213,7 +223,7 @@ pub(super) fn choose_installation_path(
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct PathInfo {
     pub display_path: String,
     pub snapshot_paths: BTreeSet<String>,
@@ -346,6 +356,7 @@ struct SavePathOption {
 #[derive(Clone)]
 enum SavePathOptionKind {
     Custom,
+    Discovered(String),
     Snapshot(PathInfo),
 }
 
@@ -371,6 +382,7 @@ impl FzfSelectable for SavePathOption {
                 format_icon_colored(NerdFont::Edit, colors::BLUE)
             ),
             SavePathOptionKind::Snapshot(info) => info.fzf_display_text(),
+            SavePathOptionKind::Discovered(path) => format!("Use detected save path: {path}"),
         }
     }
 
@@ -383,6 +395,11 @@ impl FzfSelectable for SavePathOption {
                 .text("Browse for the save data or type its exact path.")
                 .build(),
             SavePathOptionKind::Snapshot(info) => info.fzf_preview(),
+            SavePathOptionKind::Discovered(path) => PreviewBuilder::new()
+                .header(NerdFont::Folder, "Detected on this device")
+                .field("Save path", path)
+                .text("You'll choose whether to use your local saves or restore a backup next.")
+                .build(),
         }
     }
 
@@ -390,6 +407,7 @@ impl FzfSelectable for SavePathOption {
         match &self.kind {
             SavePathOptionKind::Custom => "CUSTOM".to_string(),
             SavePathOptionKind::Snapshot(info) => info.fzf_key(),
+            SavePathOptionKind::Discovered(_) => "!discovered".into(),
         }
     }
 }

@@ -1,6 +1,6 @@
 //! FZF wrapper for modern fzf versions
 //!
-//! This module targets fzf 0.66 or newer. Preview word wrapping is enabled when supported.
+//! This module targets fzf 0.71 or newer.
 //!
 //! ## Version Requirements
 //!
@@ -17,6 +17,7 @@ mod builder;
 mod gamepad;
 mod header;
 mod keybind;
+mod live;
 mod preview;
 mod theme;
 mod types;
@@ -26,6 +27,7 @@ mod wrapper;
 // Re-export public API
 pub use builder::ItemSelection;
 pub use header::HeaderBuilder;
+pub use live::{ChoiceFrame, ChoiceRow, ChoiceUpdates, LiveSelection};
 pub(crate) use types::styled_separator_label;
 pub use types::{
     ChecklistAction, ChecklistResult, ConfirmResult, DecodedStreamingMenuItem, DialogOutcome,

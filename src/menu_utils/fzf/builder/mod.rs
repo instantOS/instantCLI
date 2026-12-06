@@ -9,7 +9,7 @@
 //! like `.message(...).confirm_dialog()` impossible to express.
 //!
 //! Selection follows the same staged design. First choose exactly one source
-//! with `items`, `stream`, or `command`; then compose applicable options
+//! with `items`, `live_items`, `stream`, or `command`; then compose applicable options
 //! such as initial rows, keybinds, and the `.padded()` presentation; finally
 //! choose `select`, `select_many`, or `select_one`. Adding an option
 //! therefore does not require another cross-product terminal method.

@@ -18,7 +18,6 @@ use anyhow::{Context, Result};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GameMenuEntry {
     Game(String, bool), // name, is_installed (has local installation)
-    AddGame,
     SetupGames,
     SyncAll,
     AddMenuToSteam,
@@ -45,15 +44,9 @@ impl FzfSelectable for GameMenuEntry {
                     badge
                 )
             }
-            GameMenuEntry::AddGame => {
-                format!(
-                    "{} Add Game",
-                    format_icon_colored(NerdFont::Plus, colors::GREEN)
-                )
-            }
             GameMenuEntry::SetupGames => {
                 format!(
-                    "{} Set Up Games from Repository",
+                    "{} Set Up Games",
                     format_icon_colored(NerdFont::Wrench, colors::PEACH)
                 )
             }
@@ -82,7 +75,6 @@ impl FzfSelectable for GameMenuEntry {
     fn fzf_key(&self) -> String {
         match self {
             GameMenuEntry::Game(name, _) => name.clone(),
-            GameMenuEntry::AddGame => "!__add_game__".to_string(),
             GameMenuEntry::SetupGames => "!__setup_games__".to_string(),
             GameMenuEntry::SyncAll => "!__sync_all__".to_string(),
             GameMenuEntry::AddMenuToSteam => "!__add_menu_to_steam__".to_string(),
@@ -98,23 +90,15 @@ impl FzfSelectable for GameMenuEntry {
             // fzf runs this only for the highlighted game. Preparing the list
             // must not load both configs and walk every game's save directory.
             GameMenuEntry::Game(_, _) => FzfPreview::Command(preview_command(PreviewId::GameInfo)),
-            GameMenuEntry::AddGame => PreviewBuilder::new()
-                .header(NerdFont::Plus, "Add Game")
-                .text("Add a new game to track.")
-                .blank()
-                .text("This will guide you through:")
-                .bullet("Setting a game name and description")
-                .bullet("Configuring the launch command")
-                .bullet("Selecting the save data location")
-                .build(),
             GameMenuEntry::SetupGames => PreviewBuilder::new()
-                .header(NerdFont::Wrench, "Set Up Games from Repository")
-                .text("Configure games that need setup.")
+                .header(NerdFont::Wrench, "Set Up Games")
+                .text("Find games on this device and in your backup repository.")
                 .blank()
                 .text("This helps with:")
+                .bullet("Adding a game found on this device")
+                .bullet("Reusing backups from another machine")
                 .bullet("Games registered but missing save paths")
                 .bullet("Games with pending dependencies")
-                .bullet("Restoring games from backups")
                 .build(),
             GameMenuEntry::SyncAll => PreviewBuilder::new()
                 .header(NerdFont::CloudSync, "Sync All Games")
@@ -401,7 +385,6 @@ pub(crate) fn menu_entries(
     score: impl Fn(&str) -> f64,
 ) -> Vec<GameMenuEntry> {
     let mut entries = vec![
-        GameMenuEntry::AddGame,
         GameMenuEntry::SetupGames,
         GameMenuEntry::SyncAll,
         GameMenuEntry::AddMenuToSteam,
@@ -551,12 +534,12 @@ mod tests {
 
         let entries = current_entries(GameSort::Alphabetical)?;
 
-        assert_eq!(entries.len(), 8);
-        assert!(matches!(entries[0], GameMenuEntry::AddGame));
-        assert!(matches!(entries[5], GameMenuEntry::CloseMenu));
+        assert_eq!(entries.len(), 7);
+        assert!(matches!(entries[0], GameMenuEntry::SetupGames));
+        assert!(matches!(entries[4], GameMenuEntry::CloseMenu));
         assert_eq!(game_names(&entries), ["Alpha", "Zeta"]);
         assert_eq!(
-            entries[6],
+            entries[5],
             GameMenuEntry::Game("Alpha".into(), true),
             "installation status is kept for the installed order"
         );
@@ -583,13 +566,13 @@ mod tests {
         record_launch("Zeta");
         let mut cursor = MenuCursor::new();
         let mut sort = GameSort::default();
-        // Rows: six actions, then Zeta (played) and Alpha. Zeta is focused
+        // Rows: five actions, then Zeta (played) and Alpha. Zeta is focused
         // when the sort key is pressed; Alphabetical is the fourth row of the
         // sort chooser, after Back.
         let _mock = MockQueue::new()
-            .keybind_action("ctrl-s", vec![6])
+            .keybind_action("ctrl-s", vec![5])
             .select_index(3)
-            .select_index(6)
+            .select_index(5)
             .guard();
 
         let entry = select_game_menu_entry(&mut cursor, &mut sort)?;
@@ -608,9 +591,9 @@ mod tests {
         let mut cursor = MenuCursor::new();
         let mut sort = GameSort::default();
         // Installed is the third row of the sort chooser, after Back. It puts
-        // Alpha first, so Zeta moves from row 6 to row 7.
+        // Alpha first, so Zeta moves from index 5 to index 6.
         let _mock = MockQueue::new()
-            .keybind_action("ctrl-s", vec![6])
+            .keybind_action("ctrl-s", vec![5])
             .select_index(2)
             .cancel_selection()
             .guard();
@@ -620,7 +603,7 @@ mod tests {
         assert_eq!(sort, GameSort::Installed);
         let entries = current_entries(sort)?;
         assert_eq!(game_names(&entries), ["Alpha", "Zeta"]);
-        assert_eq!(cursor.initial_index(&entries), Some(7));
+        assert_eq!(cursor.initial_index(&entries), Some(6));
         assert_eq!(scripted_responses_remaining(), 0);
         Ok(())
     }
@@ -633,9 +616,9 @@ mod tests {
         let mut cursor = MenuCursor::new();
         let mut sort = GameSort::default();
         let _mock = MockQueue::new()
-            .keybind_action("ctrl-s", vec![6])
+            .keybind_action("ctrl-s", vec![5])
             .cancel_selection()
-            .select_index(6)
+            .select_index(5)
             .guard();
 
         let entry = select_game_menu_entry(&mut cursor, &mut sort)?;

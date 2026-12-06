@@ -160,7 +160,7 @@ enum Choice {
 impl FzfSelectable for Choice {
     fn fzf_display_text(&self) -> String {
         match self {
-            Self::Remote(name) => format!("{name}: — configured remote/account"),
+            Self::Remote(name) => format!("{name} · configured remote/account"),
             Self::Manage => "Create or manage remotes (rclone config)".into(),
             Self::Retry => "Retry".into(),
             Self::Back => "Back".into(),

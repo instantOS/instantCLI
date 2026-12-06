@@ -87,7 +87,7 @@ impl InstantGameConfig {
                     "Game '{}' belongs to save group '{id}' but still has private save fields. Choose a group baseline explicitly, then remove its private save fields; old snapshots are retained.",
                     installation.game_name
                 ),
-                (OwnerId::Game(_), None) => bail!(
+                (OwnerId::Game(_), None) if installation.launch_command.is_none() => bail!(
                     "Private game '{}' requires a save_path",
                     installation.game_name
                 ),

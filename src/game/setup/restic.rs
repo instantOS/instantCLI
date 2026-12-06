@@ -8,7 +8,7 @@ use crate::restic::wrapper::{ResticWrapper, Snapshot};
 
 use super::paths::{PathInfo, extract_unique_paths_from_snapshots};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct SnapshotOverview {
     pub snapshot_count: usize,
     pub hosts: BTreeSet<String>,
@@ -16,6 +16,8 @@ pub(super) struct SnapshotOverview {
     pub latest_snapshot_time: Option<String>,
     pub latest_snapshot_host: Option<String>,
     pub unique_paths: Vec<PathInfo>,
+    #[serde(default)]
+    pub steam_ids: BTreeSet<u32>,
 }
 
 pub(super) fn collect_snapshot_overview(
@@ -23,7 +25,16 @@ pub(super) fn collect_snapshot_overview(
 ) -> Result<HashMap<String, SnapshotOverview>> {
     let snapshots =
         cache::get_repository_snapshots(game_config).context("Failed to list restic snapshots")?;
+    summarize(snapshots)
+}
 
+pub(super) fn refresh_snapshot_overview(
+    game_config: &InstantGameConfig,
+) -> Result<HashMap<String, SnapshotOverview>> {
+    summarize(cache::refresh_repository_snapshots(game_config)?)
+}
+
+fn summarize(snapshots: Vec<Snapshot>) -> Result<HashMap<String, SnapshotOverview>> {
     let mut grouped: HashMap<String, Vec<Snapshot>> = HashMap::new();
 
     for snapshot in snapshots {
@@ -63,6 +74,11 @@ pub(super) fn collect_snapshot_overview(
             latest_snapshot_time: latest_time,
             latest_snapshot_host: latest_host,
             unique_paths,
+            steam_ids: snaps
+                .iter()
+                .flat_map(|snapshot| &snapshot.tags)
+                .filter_map(|tag| tag.strip_prefix(tags::STEAM_APP_TAG_PREFIX)?.parse().ok())
+                .collect(),
         };
 
         overview.insert(name, entry);
@@ -87,15 +103,14 @@ pub(super) fn infer_snapshot_kind(
     game_config: &InstantGameConfig,
     snapshot_id: &str,
 ) -> Result<PathContentKind> {
-    let file_count = count_snapshot_files(game_config, snapshot_id)?;
-    if file_count == 1 {
-        Ok(PathContentKind::File)
-    } else {
-        Ok(PathContentKind::Directory)
-    }
-}
-
-fn count_snapshot_files(game_config: &InstantGameConfig, snapshot_id: &str) -> Result<usize> {
+    let snapshots = cache::get_repository_snapshots(game_config)?;
+    let snapshot = snapshots
+        .iter()
+        .find(|snapshot| snapshot.matches_id(snapshot_id))
+        .context("Snapshot is no longer listed")?;
+    let [path] = snapshot.paths.as_slice() else {
+        return Ok(PathContentKind::Directory);
+    };
     let restic = ResticWrapper::new(
         game_config.repo.as_path().to_string_lossy().to_string(),
         game_config.repo_password.clone(),
@@ -106,7 +121,15 @@ fn count_snapshot_files(game_config: &InstantGameConfig, snapshot_id: &str) -> R
         .list_snapshot_nodes(snapshot_id)
         .context("Failed to inspect snapshot contents")?;
 
-    Ok(nodes.iter().filter(|node| node.node_type == "file").count())
+    let node = nodes
+        .iter()
+        .find(|node| node.path == *path.trim_end_matches('/'))
+        .context("Could not identify the backed-up save path in the snapshot")?;
+    match node.node_type.as_str() {
+        "file" => Ok(PathContentKind::File),
+        "dir" => Ok(PathContentKind::Directory),
+        kind => anyhow::bail!("Unsupported snapshot save path type: {kind}"),
+    }
 }
 
 #[cfg(test)]
@@ -196,7 +219,6 @@ mod tests {
         let save_dir = temp_dir.path().join("SaveData");
         std::fs::create_dir_all(&save_dir)?;
         std::fs::write(save_dir.join("slot1.dat"), b"slot")?;
-        std::fs::write(save_dir.join("slot2.dat"), b"slot")?;
         restic.backup(&[&save_dir], vec!["game:test".to_string()], None)?;
 
         let snapshot_id = latest_snapshot_id(&config);

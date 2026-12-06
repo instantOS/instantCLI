@@ -1,5 +1,6 @@
 pub mod add;
 mod add_discovery;
+pub(crate) use add_discovery::prompt_scan_directory;
 pub mod discover;
 pub mod display;
 pub mod manager;
