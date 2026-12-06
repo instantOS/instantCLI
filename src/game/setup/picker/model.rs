@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, bounded};
 
-use crate::game::config::{InstallationsConfig, InstantGameConfig};
+use crate::game::config::{DiscoveryLink, InstallationsConfig, InstantGameConfig};
 use crate::game::games::discover::{DiscoveredGameRecord, stream_setup_games};
 use crate::menu_utils::{ChoiceFrame, ChoiceRow, FzfSelectable, styled_separator_label};
 use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored, format_with_color};
@@ -86,7 +86,7 @@ fn meta_icon_count(icon: NerdFont, color: &str, count: usize) -> String {
     format_with_color(&format!("{} {count}", char::from(icon)), color)
 }
 
-fn platform_icon(platform: &str) -> (NerdFont, &'static str) {
+pub(super) fn platform_icon(platform: &str) -> (NerdFont, &'static str) {
     match platform.to_ascii_lowercase().as_str() {
         "steam" => (NerdFont::Steam, colors::SAPPHIRE),
         "wine" | "proton" | "faugus" => (NerdFont::Wine, colors::MAUVE),
@@ -199,12 +199,11 @@ impl LocalScan {
 
 pub(super) fn linked_name<'a>(
     local: &DiscoveredGameRecord,
-    installations: &'a InstallationsConfig,
+    links: &'a [DiscoveryLink],
     repository: &str,
 ) -> Option<&'a str> {
     let key = discovery_key(local);
-    installations
-        .discovery_links
+    links
         .iter()
         .find(|link| link.repository == repository && link.discovery_key == key)
         .map(|link| link.game_name.as_str())
@@ -220,7 +219,7 @@ pub(super) fn matches<'a>(
     let words = title_words(name);
     let steam = local.and_then(steam_id);
     let linked = if let Some(local) = local {
-        linked_name(local, installations, repository)
+        linked_name(local, &installations.discovery_links, repository)
     } else {
         // Manual entry has no discovered unique key. A confirmed manual link
         // remembers the normalized title, which is the same identity later.

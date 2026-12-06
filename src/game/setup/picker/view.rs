@@ -3,19 +3,22 @@
 use anyhow::Result;
 use crossbeam_channel::{never, select_biased};
 
-use crate::game::config::{InstallationsConfig, InstantGameConfig};
+use crate::game::config::{DiscoveryLink, InstallationsConfig, InstantGameConfig};
 use crate::game::games::discover::DiscoveredGameRecord;
 use crate::game::setup::catalog::{
     Evidence, Histories, RepositoryLookup, evidence, steam_id, title_words,
 };
 use crate::game::setup::restic::{SnapshotOverview, format_snapshot_timestamp};
 use crate::menu_utils::{
-    DialogOutcome, FzfSelectable, FzfWrapper, HeaderBuilder, MenuKey, MenuKeybind,
+    ChoiceFrame, DialogOutcome, FzfSelectable, FzfWrapper, HeaderBuilder, MenuKey, MenuKeybind,
 };
+use crate::ui::catppuccin::{colors, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
 use crate::ui::preview::{FzfPreview, PreviewBuilder};
 
-use super::model::{Action, FrameInput, LocalScan, frame, linked_name, matches, trusted_match};
+use super::model::{
+    Action, FrameInput, LocalScan, frame, linked_name, matches, platform_icon, trusted_match,
+};
 
 pub(super) fn browse(
     config: &InstantGameConfig,
@@ -310,28 +313,241 @@ pub(super) fn separate_name(name: &str, histories: &Histories) -> Result<Option<
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) enum LocalChoice {
     Use(Box<DiscoveredGameRecord>),
     Browse,
-    Wait,
     Manual,
     Back,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct LocalRow {
     label: String,
     preview: FzfPreview,
     choice: LocalChoice,
 }
 
+impl LocalRow {
+    fn action(icon: NerdFont, color: &str, label: &str, detail: &str, choice: LocalChoice) -> Self {
+        Self {
+            label: format!("{} {label}", format_icon_colored(icon, color)),
+            preview: PreviewBuilder::new()
+                .header(icon, label)
+                .text(detail)
+                .build(),
+            choice,
+        }
+    }
+}
+
 impl FzfSelectable for LocalRow {
     fn fzf_display_text(&self) -> String {
         self.label.clone()
     }
+    fn fzf_key(&self) -> String {
+        match &self.choice {
+            LocalChoice::Use(record) => format!("local:{:?}", record.unique_key),
+            LocalChoice::Browse => "browse".into(),
+            LocalChoice::Manual => "manual".into(),
+            LocalChoice::Back => "back".into(),
+        }
+    }
+
     fn fzf_preview(&self) -> FzfPreview {
         self.preview.clone()
+    }
+}
+
+struct LocalPicker<'a> {
+    name: &'a str,
+    history: &'a SnapshotOverview,
+    history_words: Vec<String>,
+    local: &'a LocalScan,
+    links: &'a [DiscoveryLink],
+    repo_key: &'a str,
+}
+
+impl LocalPicker<'_> {
+    fn matches<'a>(
+        &self,
+        found: &'a [DiscoveredGameRecord],
+        browse_all: bool,
+    ) -> Vec<(&'a DiscoveredGameRecord, Option<Evidence>)> {
+        let mut matches: Vec<_> = found
+            .iter()
+            .filter_map(|record| {
+                let matched = evidence(
+                    &title_words(&record.name),
+                    steam_id(record),
+                    linked_name(record, self.links, self.repo_key),
+                    self.name,
+                    &self.history_words,
+                    self.history,
+                );
+                (browse_all || matched.is_some()).then_some((record, matched))
+            })
+            .collect();
+        matches.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.name.cmp(&b.0.name)));
+        matches
+    }
+
+    fn frame(&self, scanning: bool, browse_all: bool) -> ChoiceFrame<LocalRow> {
+        let found = self.local.records();
+        let matches = self.matches(&found, browse_all);
+        let status = if scanning {
+            "Looking for local games…"
+        } else if self.local.error.get().is_some() {
+            "Local discovery could not finish."
+        } else if found.is_empty() {
+            "No local games detected."
+        } else if matches.is_empty() {
+            "No matching installation found."
+        } else if browse_all {
+            "Choose the installation that belongs to this backup."
+        } else {
+            "Confirm which installation belongs to this backup."
+        };
+        let name = self.name;
+        let mut rows: Vec<_> = matches
+            .into_iter()
+            .map(|(record, evidence)| {
+                let (icon, color) = platform_icon(&record.platform_short);
+                let mut preview = PreviewBuilder::new()
+                    .header(icon, &record.name)
+                    .field("Platform", &record.platform);
+                if let Some(reason) = match evidence {
+                    Some(Evidence::Linked) => Some("Previously linked"),
+                    Some(Evidence::Steam) => Some("Same Steam app ID"),
+                    Some(Evidence::Title) => Some("Possible match"),
+                    None => None,
+                } {
+                    preview = preview.field("Match", reason);
+                }
+                if let Some(path) = &record.save_path {
+                    preview = preview.field("Detected saves", path);
+                }
+                if let Some(path) = &record.game_path {
+                    preview = preview.field("Local game", path);
+                }
+                LocalRow {
+                    label: format!(
+                        "{} {} ({})",
+                        format_icon_colored(icon, color),
+                        record.name,
+                        record.platform_short
+                    ),
+                    preview: preview
+                        .blank()
+                        .text(&format!(
+                            "Use this installation's detected details to set up backups for {name}."
+                        ))
+                        .build(),
+                    choice: LocalChoice::Use(Box::new(record.clone())),
+                }
+            })
+            .collect();
+        rows.push(LocalRow::action(
+            NerdFont::Edit,
+            colors::BLUE,
+            "Continue with manual setup",
+            "Set a launch command if needed, then choose where the saves belong on this device.",
+            LocalChoice::Manual,
+        ));
+        if !browse_all && !found.is_empty() {
+            rows.push(LocalRow::action(
+                NerdFont::Search,
+                colors::TEAL,
+                "Search all detected games…",
+                "Look here if the local installation uses a different name from the backup.",
+                LocalChoice::Browse,
+            ));
+        }
+        rows.push(LocalRow::action(
+            NerdFont::ArrowLeft,
+            colors::OVERLAY1,
+            "Back",
+            if browse_all {
+                "Return to the setup options for this backup."
+            } else {
+                "Return to the previous menu."
+            },
+            LocalChoice::Back,
+        ));
+
+        ChoiceFrame::from_items(rows).with_status(status)
+    }
+
+    fn scanning(&self) -> bool {
+        !matches!(
+            self.local.finished.try_recv(),
+            Err(crossbeam_channel::TryRecvError::Disconnected)
+        )
+    }
+
+    fn select(&self, browse_all: bool) -> Result<LocalChoice> {
+        let scanning = self.scanning();
+        let (choice, updates) = FzfWrapper::builder()
+            .gamepad_navigation(true)
+            .header(
+                HeaderBuilder::new(
+                    NerdFont::Desktop,
+                    format!("Local installation for {}", self.name),
+                )
+                .subtitle("Use a detected game to fill in launcher and save details.")
+                .build(),
+            )
+            .prompt(if browse_all {
+                "Find a local game"
+            } else {
+                "Choose how to continue"
+            })
+            .args([
+                "--layout=reverse",
+                "--gap=2",
+                "--highlight-line",
+                "--info=inline-right",
+            ])
+            .responsive_layout()
+            .live_items(self.frame(scanning, browse_all))?;
+        let selection = if scanning {
+            updates.with_producer(
+                |updates, dismissed| {
+                    loop {
+                        select_biased! {
+                            recv(dismissed) -> _ => return Ok(()),
+                            recv(self.local.finished) -> _ => break,
+                            recv(self.local.changed) -> changed => {
+                                if changed.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                        // Batch discoveries so a burst doesn't repeatedly reload fzf.
+                        select_biased! {
+                            recv(dismissed) -> _ => return Ok(()),
+                            recv(self.local.finished) -> _ => break,
+                            default(std::time::Duration::from_millis(90)) => {}
+                        }
+                        let _ = self.local.changed.try_recv();
+                        updates.replace_if_changed(self.frame(true, browse_all))?;
+                    }
+                    updates.replace_if_changed(self.frame(false, browse_all))?;
+                    Ok(())
+                },
+                || choice.select(),
+            )?
+        } else {
+            choice.select()?
+        };
+        Ok(match selection {
+            DialogOutcome::Submitted(selection) => selection
+                .items
+                .into_iter()
+                .next()
+                .map_or(LocalChoice::Back, |row| row.choice),
+            DialogOutcome::Cancelled => LocalChoice::Back,
+        })
     }
 }
 
@@ -342,105 +558,33 @@ pub(super) fn choose_local(
     installations: &InstallationsConfig,
     repo_key: &str,
 ) -> Result<LocalChoice> {
-    let mut browse_all = false;
-    let history_words = title_words(name);
-    loop {
+    let picker = LocalPicker {
+        name,
+        history,
+        history_words: title_words(name),
+        local,
+        links: &installations.discovery_links,
+        repo_key,
+    };
+    // Only skip the chooser before it opens. The scan can publish new
+    // options while the chooser is open, but only the user can pick one.
+    if !picker.scanning() && local.error.get().is_none() {
         let found = local.records();
-        let mut matches: Vec<_> = found
-            .iter()
-            .filter_map(|record| {
-                let matched = evidence(
-                    &title_words(&record.name),
-                    steam_id(record),
-                    linked_name(record, installations, repo_key),
-                    name,
-                    &history_words,
-                    history,
-                );
-                (browse_all || matched.is_some()).then_some((record, matched))
-            })
-            .collect();
-        matches.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.name.cmp(&b.0.name)));
-        if let [(record, Some(Evidence::Linked | Evidence::Steam))] = &matches[..] {
+        if found.is_empty() {
+            return Ok(LocalChoice::Manual);
+        }
+        if let [(record, Some(Evidence::Linked | Evidence::Steam))] =
+            picker.matches(&found, false).as_slice()
+        {
             return Ok(LocalChoice::Use(Box::new((*record).clone())));
         }
-        let mut rows: Vec<_> = matches
-            .into_iter()
-            .map(|(record, _)| {
-                let mut preview = PreviewBuilder::new()
-                    .header(NerdFont::Gamepad, &record.name)
-                    .field("Platform", &record.platform);
-                if let Some(path) = &record.save_path {
-                    preview = preview.field("Detected saves", path);
-                }
-                if let Some(path) = &record.game_path {
-                    preview = preview.field("Local game", path);
-                }
-                LocalRow {
-                    label: format!("Use {} ({})", record.name, record.platform_short),
-                    preview: preview
-                        .text("Use this installation with the selected backup history.")
-                        .build(),
-                    choice: LocalChoice::Use(Box::new(record.clone())),
-                }
-            })
-            .collect();
-        if !matches!(
-            local.finished.try_recv(),
-            Err(crossbeam_channel::TryRecvError::Disconnected)
-        ) {
-            rows.push(LocalRow {
-                label: "Wait for local discovery…".into(),
-                preview: FzfPreview::Text(
-                    "Look for local launch commands and save paths before continuing.".into(),
-                ),
-                choice: LocalChoice::Wait,
-            });
-        }
-        if !browse_all && !found.is_empty() {
-            rows.push(LocalRow {
-                label: "Browse all games found locally…".into(),
-                preview: FzfPreview::Text(
-                    "Find the local installation if it uses an unrelated title.".into(),
-                ),
-                choice: LocalChoice::Browse,
-            });
-        }
-        rows.extend([
-            LocalRow {
-                label: "Enter local details manually".into(),
-                preview: FzfPreview::None,
-                choice: LocalChoice::Manual,
-            },
-            LocalRow {
-                label: "Back".into(),
-                preview: FzfPreview::None,
-                choice: LocalChoice::Back,
-            },
-        ]);
-        match FzfWrapper::builder()
-            .gamepad_navigation(true)
-            .header(
-                HeaderBuilder::new(NerdFont::Desktop, format!("Set up {name} on this device"))
-                    .build(),
-            )
-            .responsive_layout()
-            .items(rows)
-            .select_one()?
-        {
-            DialogOutcome::Submitted(LocalRow {
-                choice: LocalChoice::Wait,
-                ..
-            }) => {
-                println!("Looking for local games…");
-                let _ = local.finished.recv();
-            }
-            DialogOutcome::Submitted(LocalRow {
-                choice: LocalChoice::Browse,
-                ..
-            }) => browse_all = true,
-            DialogOutcome::Submitted(row) => return Ok(row.choice),
-            DialogOutcome::Cancelled => return Ok(LocalChoice::Back),
+    }
+    let mut browse_all = false;
+    loop {
+        match picker.select(browse_all)? {
+            LocalChoice::Browse => browse_all = true,
+            LocalChoice::Back if browse_all => browse_all = false,
+            choice => return Ok(choice),
         }
     }
 }

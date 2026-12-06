@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+use std::path::Path;
 use std::process::{Command, Output};
 
 use anyhow::Result;
@@ -67,6 +69,25 @@ fn socket_directory() -> std::io::Result<tempfile::TempDir> {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn listen<A>(
+    socket: &Path,
+    navigation: bool,
+    keybinds: &[MenuKeybind<A>],
+    action: fn(usize) -> String,
+) -> Option<linux::Reader> {
+    let bindings: Vec<_> = keybinds
+        .iter()
+        .enumerate()
+        .filter_map(|(index, bind)| Some((bind.gamepad?, action(index))))
+        .collect();
+    if navigation || !bindings.is_empty() {
+        linux::Reader::start(socket, &bindings)
+    } else {
+        None
+    }
+}
+
 pub(super) fn run<A>(
     mut cmd: Command,
     navigation: bool,
@@ -81,13 +102,8 @@ pub(super) fn run<A>(
                 let socket = dir.path().join("input.sock");
                 // fzf's socket is private to this process' temporary directory.
                 cmd.arg("--listen").arg(&socket).env_remove("FZF_API_KEY");
-                let bindings = keybinds
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, bind)| Some((bind.gamepad?, action(index))))
-                    .collect::<Vec<_>>();
                 return {
-                    let _reader = linux::Reader::start(&socket, &bindings);
+                    let _reader = listen(&socket, navigation, keybinds, action);
                     run(&mut cmd)
                 };
             }

@@ -410,6 +410,13 @@ impl<T: FzfSelectable + Clone + Send + Sync, A: Clone> LiveSelection<T, A> {
         // menu even when fzf's control socket itself is broken. Use a file for
         // stderr so only stdout needs a drain worker.
         let mut child = spawn_menu_child_with_stderr(&mut cmd, stderr.try_clone()?.into())?;
+        #[cfg(target_os = "linux")]
+        let _gamepad = super::gamepad::listen(
+            &socket,
+            shared.gamepad_navigation,
+            &self.keybinds,
+            super::keybind::compact_action,
+        );
         let initial = self
             .frame
             .lock()

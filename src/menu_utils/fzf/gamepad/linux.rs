@@ -147,7 +147,7 @@ pub(super) fn label_layout() -> LabelLayout {
     }
 }
 
-pub(super) struct Reader {
+pub(in crate::menu_utils::fzf) struct Reader {
     cancel: Option<UnixStream>,
     worker: Option<JoinHandle<()>>,
 }

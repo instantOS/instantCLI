@@ -7,11 +7,11 @@ use crate::game::games::discover::DiscoveredGameRecord;
 use crate::game::platforms::discovery::DiscoveryLaunchHint;
 use crate::game::setup::catalog::{Histories, discovery_key};
 use crate::game::setup::restic::SnapshotOverview;
-use crate::menu_utils::{FzfSelectable, MockQueue};
+use crate::menu_utils::{FzfSelectable, MockQueue, scripted_responses_remaining};
 use crate::ui::nerd_font::NerdFont;
 
 use super::model::{Action, FrameInput, LocalScan, frame, matches, trusted_match};
-use super::view::{HistoryChoice, choose_history};
+use super::view::{HistoryChoice, LocalChoice, choose_history, choose_local};
 
 fn witcher() -> DiscoveredGameRecord {
     DiscoveredGameRecord {
@@ -26,6 +26,41 @@ fn witcher() -> DiscoveredGameRecord {
         existing: false,
         tracked_name: None,
     }
+}
+
+#[test]
+fn local_chooser_skips_completed_empty_discovery() -> Result<()> {
+    let _menu = MockQueue::new().cancel_selection().guard();
+    assert!(matches!(
+        choose_local(
+            "Easy Delivery Co",
+            &SnapshotOverview::default(),
+            &LocalScan::idle(),
+            &InstallationsConfig::default(),
+            "repo",
+        )?,
+        LocalChoice::Manual
+    ));
+    assert_eq!(scripted_responses_remaining(), 1);
+    Ok(())
+}
+
+#[test]
+fn local_chooser_can_find_a_game_under_another_name() -> Result<()> {
+    let local = LocalScan::with_records(vec![witcher()]);
+    let history = SnapshotOverview::default();
+    let installations = InstallationsConfig::default();
+    let _menu = MockQueue::new()
+        .select_index(1)
+        .cancel_selection()
+        .select_index(1)
+        .select_index(0)
+        .guard();
+
+    let choice = choose_local("Different Title", &history, &local, &installations, "repo")?;
+    assert!(matches!(choice, LocalChoice::Use(record) if record.unique_key == "steam:292030"));
+    assert_eq!(scripted_responses_remaining(), 0);
+    Ok(())
 }
 
 #[test]

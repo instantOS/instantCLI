@@ -313,7 +313,7 @@ impl Session {
             LocalChoice::Manual => {
                 setup_existing(name, histories.get(name), None, None, &self.repo.key)?
             }
-            LocalChoice::Browse | LocalChoice::Wait | LocalChoice::Back => {
+            LocalChoice::Browse | LocalChoice::Back => {
                 return Ok(Flow::Continue);
             }
         }
@@ -391,6 +391,6 @@ pub(crate) fn resolve_launch_only(name: &str) -> Result<()> {
             Some((name, &options)),
             &repo.key,
         ),
-        LocalChoice::Browse | LocalChoice::Wait | LocalChoice::Back => Ok(()),
+        LocalChoice::Browse | LocalChoice::Back => Ok(()),
     }
 }

@@ -1,4 +1,5 @@
-"""Exercise the game menu -> Set Up Games path and assert the terminal stays clean."""
+"""Exercise background repository and local discovery updates in the game menus."""
+import base64
 import errno
 import fcntl
 import os
@@ -196,3 +197,78 @@ finally:
     os.close(terminal)
 
 print("Game setup menu opened, stayed responsive, and wrote nothing to the terminal")
+
+
+def verify_live_local_chooser():
+    # Hold discovery inside a fake Steam manifest read until the chooser is open.
+    # Publish a regular manifest before releasing the read so later passes can
+    # scan the same fixture without blocking.
+    manifest = steam / "appmanifest_67890.acf"
+    os.mkfifo(manifest)
+    title = b"Example Backup"
+    saves = root / "example-saves"
+    saves.mkdir()
+    (saves / "slot").write_text("fixture")
+    subprocess.run(
+        [
+            real_restic, "-r", str(repo), "backup", "--tag", "instantgame",
+            "--tag", base64.b64encode(title).decode(),
+            "--tag", "instantgame-steam:67890", str(saves),
+        ],
+        env={**os.environ, "RESTIC_PASSWORD": "testing"},
+        check=True,
+        capture_output=True,
+    )
+
+    child, terminal = pty.fork()
+    if child == 0:
+        fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 124, 0, 0))
+        os.execve(binary, [binary, "--no-color", "game", "setup"], os.environ)
+
+    try:
+        wait_for(terminal, b"Repository checked")
+        os.write(terminal, title.lower())
+        drain(terminal, 0.6)
+        os.write(terminal, b"\r")
+        screen = wait_for(terminal, b"Local installation for Example Backup")
+        screen += drain(terminal, 0.3)
+        assert b"Looking for local games" in plain(screen)
+        assert b"Continue with manual setup" in plain(screen)
+        assert b"Wait for local discovery" not in plain(screen)
+
+        payload = b'"AppState"\n{\n"appid" "67890"\n"name" "Detected Example"\n}\n'
+        deadline = time.monotonic() + 8
+        while True:
+            try:
+                writer = os.open(manifest, os.O_WRONLY | os.O_NONBLOCK)
+                break
+            except OSError as error:
+                if error.errno != errno.ENXIO or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
+        try:
+            manifest.unlink()
+            manifest.write_bytes(payload)
+            os.write(writer, payload)
+        finally:
+            os.close(writer)
+
+        screen = wait_for(terminal, b"Confirm which installation belongs to this backup.")
+        screen += drain(terminal, 0.3)
+        assert b"Detected Example" in plain(screen), "late installation did not appear"
+        # A late Steam match should stay available for selection. Escape should
+        # still go back to the main picker, before any setup is performed.
+        os.write(terminal, b"\x1b")
+        wait_for(terminal, b"Set Up Games")
+    finally:
+        os.close(terminal)
+        try:
+            os.kill(child, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        os.waitpid(child, 0)
+
+    print("Local chooser kept manual setup available and displayed a late match in place")
+
+
+verify_live_local_chooser()

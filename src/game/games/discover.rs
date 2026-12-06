@@ -26,7 +26,7 @@ const DISCOVERY_CACHE_VERSION: u32 = 5;
 const DISCOVERY_CACHE_FILE: &str = "game-discovery-cache.json";
 const DISCOVERY_CACHE_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DiscoveredGameRecord {
     pub name: String,
     pub platform: String,
