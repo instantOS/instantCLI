@@ -400,10 +400,9 @@ mod tests {
             ));
             assert_eq!(crate::menu_utils::scripted_responses_remaining(), 0);
         }
-        // Setup, launch, edit, back: without a launch command or save binding,
-        // these are the only actions. Selecting Back has the same semantics as Escape.
+        // Setup, launch, edit, remove, back for a game without a launch command or save binding.
         for direct in [false, true] {
-            let _mock = MockQueue::new().select_index(3).guard();
+            let _mock = MockQueue::new().select_index(4).guard();
             let result = run_game_action_menu("Navigation test", direct)?;
             assert!(matches!(
                 (direct, result),
@@ -422,6 +421,74 @@ mod tests {
             ActionResult::Back
         ));
         assert_eq!(crate::menu_utils::scripted_responses_remaining(), 0);
+        Ok(())
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn action_menu_removes_tracking_only_after_confirmation() -> Result<()> {
+        use crate::dot::test_util::EnvGuard;
+        use crate::game::menu::action_menu::GameAction;
+        use crate::menu_utils::MockQueue;
+
+        let temp = tempfile::tempdir()?;
+        let _config_home = EnvGuard::set("XDG_CONFIG_HOME", temp.path());
+        let game_name = "Removal test";
+        let save_path = temp.path().join("save.dat");
+        std::fs::write(&save_path, "save data")?;
+
+        for direct in [false, true] {
+            let mut config = InstantGameConfig::load()?;
+            config.games.push(Game::new(game_name));
+            config.save()?;
+            let mut installations = InstallationsConfig::load()?;
+            if direct {
+                installations
+                    .installations
+                    .push(GameInstallation::with_kind(
+                        game_name,
+                        TildePath::new(save_path.clone()),
+                        PathContentKind::File,
+                    ));
+            }
+            installations.save()?;
+
+            let state = GameState::load(game_name)?;
+            let actions = build_action_menu(game_name, &state);
+            let remove_index = actions.len() - 2;
+            assert_eq!(actions[remove_index].action, GameAction::Remove);
+
+            let _mock = MockQueue::new()
+                .select_index(remove_index)
+                .confirm_no()
+                .select_index(remove_index)
+                .confirm_cancelled()
+                .cancel_selection()
+                .guard();
+            run_game_action_menu(game_name, direct)?;
+            assert_eq!(crate::menu_utils::scripted_responses_remaining(), 0);
+            assert_eq!(InstantGameConfig::load()?.games.len(), 1);
+            assert_eq!(
+                InstallationsConfig::load()?.installations.len(),
+                usize::from(direct)
+            );
+            drop(_mock);
+
+            let _mock = MockQueue::new()
+                .select_index(remove_index)
+                .confirm_yes()
+                .message_ack()
+                .guard();
+            let result = run_game_action_menu(game_name, direct)?;
+            assert!(matches!(
+                (direct, result),
+                (true, ActionResult::Exit) | (false, ActionResult::Back)
+            ));
+            assert_eq!(crate::menu_utils::scripted_responses_remaining(), 0);
+            assert!(InstantGameConfig::load()?.games.is_empty());
+            assert!(InstallationsConfig::load()?.installations.is_empty());
+            assert_eq!(std::fs::read_to_string(&save_path)?, "save data");
+        }
         Ok(())
     }
 }

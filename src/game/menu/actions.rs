@@ -7,6 +7,7 @@ use instantos_terminal::Launcher;
 
 use crate::game::config::{InstallationsConfig, PathContentKind};
 use crate::game::games::GameManager;
+use crate::game::games::remove::{RemovalOutcome, remove_tracked_game};
 use crate::game::operations::sync::sync_game_saves;
 use crate::game::operations::{desktop, launch_game, steam};
 use crate::game::platforms::LaunchCommandBuilderContext;
@@ -145,6 +146,26 @@ pub(super) fn handle_action(
             };
             handle_desktop_action(game_name, &launch_cmd)?;
             Ok(ActionResult::Stay)
+        }
+        GameAction::Remove => {
+            match remove_tracked_game(game_name, false) {
+                Ok(RemovalOutcome::Removed) => {
+                    game_menu_message(&format!("Removed '{game_name}' from tracking."))?;
+                }
+                Ok(RemovalOutcome::NotFound) => {
+                    game_menu_message(&format!("'{game_name}' is no longer tracked."))?;
+                }
+                Ok(RemovalOutcome::Cancelled) => return Ok(ActionResult::Stay),
+                Err(error) => {
+                    game_menu_message(&format!("Failed to remove '{game_name}': {error:#}"))?;
+                    return Ok(ActionResult::Stay);
+                }
+            }
+            Ok(if exit_after {
+                ActionResult::Exit
+            } else {
+                ActionResult::Back
+            })
         }
         GameAction::Back => Ok(if exit_after {
             ActionResult::Exit
