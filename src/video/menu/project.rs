@@ -111,13 +111,13 @@ impl FzfSelectable for ProjectMenuEntry {
                     builder = builder.blank().line(
                         colors::GREEN,
                         Some(NerdFont::CheckCircle),
-                        "Up to date — rendered after last markdown edit",
+                        "Up to date · rendered after last markdown edit",
                     );
                 } else {
                     builder = builder.blank().line(
                         colors::YELLOW,
                         Some(NerdFont::Warning),
-                        "Outdated — markdown has been edited since last render",
+                        "Outdated · markdown has been edited since last render",
                     );
                 }
                 builder.build()

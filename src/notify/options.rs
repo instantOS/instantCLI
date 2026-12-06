@@ -799,7 +799,7 @@ fn notification_noun(count: usize) -> &'static str {
 /// Format a notification as a single-line example for the deletion preview.
 fn example_line(notification: &Notification) -> String {
     format!(
-        "{} — {}",
+        "{} · {}",
         notification.app_name,
         truncate_example(notification_label(notification), 48)
     )
@@ -1011,7 +1011,7 @@ mod tests {
         assert!(preview.contains("matching 'hello'"));
         assert!(preview.contains("9 notifications"));
         // Examples are rendered as bullets.
-        assert!(preview.contains("Discord — Message 0"));
+        assert!(preview.contains("Discord · Message 0"));
         // Remaining count beyond the capped examples.
         assert!(preview.contains("and 5 more"));
     }

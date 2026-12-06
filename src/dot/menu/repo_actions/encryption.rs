@@ -363,7 +363,7 @@ fn handle_recipient_actions(
         ];
 
         let builder = FzfWrapper::builder()
-            .header(Header::fancy(&format!("{} — {}", type_label, short_key)))
+            .header(Header::fancy(&format!("{} · {}", type_label, short_key)))
             .prompt("Action")
             .responsive_layout();
 

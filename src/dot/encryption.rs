@@ -455,7 +455,7 @@ pub fn decrypt_file_to_bytes(cipher_path: &Path, identities: &[AgeIdentity]) -> 
         .decrypt(identities.iter().map(|i| i.as_ref() as &dyn age::Identity))
         .with_context(|| {
             format!(
-                "decrypting {} — no matching identity?",
+                "decrypting {}: no matching identity?",
                 cipher_path.display()
             )
         })?;

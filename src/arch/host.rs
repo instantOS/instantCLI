@@ -232,7 +232,7 @@ pub fn running_disk_message(disk: &str, conflict: TargetRelation) -> String {
          only way to install onto it.\n\
          \n\
          Already running from a live ISO? Pick a different disk. Running from an\n\
-         installed system? Pick a *different* disk — installing to a spare drive works\n\
+         installed system? Pick a *different* disk: installing to a spare drive works\n\
          directly from the running system.",
         conflict.label()
     )

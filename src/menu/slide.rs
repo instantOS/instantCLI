@@ -290,7 +290,7 @@ impl SliderApp {
                     .fg(Color::Magenta)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::raw(" — Slider"),
+            Span::raw(" · Slider"),
         ]))
         .alignment(Alignment::Center)
     }

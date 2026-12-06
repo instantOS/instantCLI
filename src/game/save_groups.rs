@@ -130,7 +130,7 @@ pub fn handle(command: SaveGroupCommands) -> Result<()> {
                     .iter()
                     .find(|binding| binding.id == group.id);
                 println!(
-                    "{}: {} — {}",
+                    "{}: {} · {}",
                     group.id,
                     group.name,
                     binding

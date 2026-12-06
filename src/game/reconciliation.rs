@@ -88,9 +88,9 @@ fn choose_owned_saves(
         if local.file_count > 0 {
             choices.push(Choice {
                 label: if installation.pending_restore.is_some() {
-                    "Accept current local files — upload now"
+                    "Accept current local files · upload now"
                 } else {
-                    "Use local saves — upload now"
+                    "Use local saves · upload now"
                 },
                 description: if installation.pending_restore.is_some() {
                     "Explicitly accept the possibly partial local restore, back it up, and clear the incomplete-restore state."
@@ -102,7 +102,7 @@ fn choose_owned_saves(
         }
         if latest.is_some() {
             choices.push(Choice {
-                label: "Use latest backup — restore locally",
+                label: "Use latest backup · restore locally",
                 description: "Replace local saves with the latest backup. Local changes that were never backed up will be lost.",
                 action: MenuAction::Latest,
             });

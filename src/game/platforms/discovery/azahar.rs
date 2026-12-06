@@ -173,7 +173,7 @@ impl DiscoveredGame for AzaharDiscoveredGame {
             .blank();
 
         if self.is_existing {
-            builder = builder.subtext("Already tracked — press Enter to open game menu");
+            builder = builder.subtext("Already tracked · press Enter to open game menu");
         } else {
             builder = builder.subtext("Auto-discovered from Azahar emulator");
         }
