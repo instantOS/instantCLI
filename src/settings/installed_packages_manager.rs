@@ -2,6 +2,8 @@
 //!
 //! Interactive package browser and uninstaller for installed system packages.
 
+mod sort;
+
 use std::collections::BTreeSet;
 
 use anyhow::{Context, Result};
@@ -11,7 +13,7 @@ use crate::common::package::{
     PackageDatabaseLocked, PackageManager, removal_cascade, uninstall_packages,
 };
 use crate::menu_utils::{
-    ConfirmResult, DecodedStreamingMenuItem, FzfWrapper, HeaderBuilder, MenuSelection,
+    ConfirmResult, DialogOutcome, FzfBuilder, FzfWrapper, HeaderBuilder, MenuKeybind, SortRequested,
 };
 use crate::settings::package_list::{self, PackageSelectionPayload};
 use crate::ui::nerd_font::NerdFont;
@@ -52,20 +54,16 @@ fn run_uninstaller(manager: PackageManager, debug: bool) -> Result<()> {
         anyhow::bail!("{} is not available on this system", manager);
     }
 
+    let mut order = sort::PackageSort::default();
     loop {
-        let result = FzfWrapper::builder()
-            .prompt("Select packages")
-            .header(
-                HeaderBuilder::new(NerdFont::Package, "Manage Installed Packages")
-                    .field("Package manager", manager.display_name())
-                    .build(),
-            )
-            .responsive_layout()
-            .command(package_list::installed_command(manager))
-            .select_many()
-            .context("Failed to run package selector")?;
+        let packages = if manager == PackageManager::Pacman {
+            sort::select_pacman_packages(&mut order)
+        } else {
+            select_streaming_packages(installed_package_picker(manager, None), manager, &[])
+        }
+        .context("Failed to run package selector")?;
 
-        match handle_uninstall_result(result, manager, debug)? {
+        match handle_uninstall_result(packages, manager, debug)? {
             UninstallResult::Done => break,
             UninstallResult::Uninstalled => {}
             UninstallResult::Cancelled => break,
@@ -75,58 +73,79 @@ fn run_uninstaller(manager: PackageManager, debug: bool) -> Result<()> {
     Ok(())
 }
 
+fn installed_package_picker(manager: PackageManager, sort: Option<&str>) -> FzfBuilder {
+    let mut header = HeaderBuilder::new(NerdFont::Package, "Manage Installed Packages")
+        .field("Package manager", manager.display_name());
+    if let Some(sort) = sort {
+        header = header.field("Sort", sort);
+    }
+    FzfWrapper::builder()
+        .prompt("Select packages")
+        .header(header.build())
+        .responsive_layout()
+}
+
+fn select_streaming_packages(
+    builder: FzfBuilder,
+    manager: PackageManager,
+    keybinds: &[MenuKeybind<SortRequested>],
+) -> Result<Vec<String>> {
+    let result = builder
+        .command::<PackageSelectionPayload, _>(package_list::installed_command(manager))
+        .keybinds(keybinds)
+        .select_many()?;
+    Ok(match result {
+        DialogOutcome::Submitted(selection) => selection
+            .items
+            .into_iter()
+            .map(|row| row.payload.package)
+            .collect(),
+        DialogOutcome::Cancelled => Vec::new(),
+    })
+}
+
 /// Handle the uninstall result.
 fn handle_uninstall_result(
-    result: crate::menu_utils::DialogOutcome<
-        MenuSelection<DecodedStreamingMenuItem<PackageSelectionPayload>>,
-    >,
+    packages: Vec<String>,
     manager: PackageManager,
     debug: bool,
 ) -> Result<UninstallResult> {
-    match result {
-        crate::menu_utils::DialogOutcome::Submitted(sel) if !sel.items.is_empty() => {
-            let packages = deduplicate_packages(
-                sel.items
-                    .into_iter()
-                    .map(|row| row.payload.package)
-                    .filter(|s| !s.is_empty()),
-            );
-
-            if packages.is_empty() {
-                println!("No valid packages selected.");
-                return Ok(UninstallResult::Done);
-            }
-
-            if debug {
-                println!("Selected packages: {:?}", packages);
-            }
-
-            let Some(packages) = prepare_uninstall_packages(manager, packages, debug)? else {
-                println!("Uninstall cancelled.");
-                return Ok(UninstallResult::Done);
-            };
-
-            let msg = uninstall_confirmation_message(manager, &packages);
-
-            if !confirm_uninstall(&msg)? {
-                println!("Uninstall cancelled.");
-                return Ok(UninstallResult::Done);
-            }
-
-            let refs: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
-            if !retry_package_operation(manager, || uninstall_packages(manager, &refs))? {
-                return Ok(UninstallResult::Cancelled);
-            }
-
-            println!(
-                "{} Package uninstallation completed successfully!",
-                NerdFont::Check
-            );
-            Ok(UninstallResult::Uninstalled)
-        }
-        crate::menu_utils::DialogOutcome::Submitted(_)
-        | crate::menu_utils::DialogOutcome::Cancelled => Ok(UninstallResult::Cancelled),
+    if packages.is_empty() {
+        return Ok(UninstallResult::Cancelled);
     }
+    let packages = deduplicate_packages(packages.into_iter().filter(|s| !s.is_empty()));
+
+    if packages.is_empty() {
+        println!("No valid packages selected.");
+        return Ok(UninstallResult::Done);
+    }
+
+    if debug {
+        println!("Selected packages: {:?}", packages);
+    }
+
+    let Some(packages) = prepare_uninstall_packages(manager, packages, debug)? else {
+        println!("Uninstall cancelled.");
+        return Ok(UninstallResult::Done);
+    };
+
+    let msg = uninstall_confirmation_message(manager, &packages);
+
+    if !confirm_uninstall(&msg)? {
+        println!("Uninstall cancelled.");
+        return Ok(UninstallResult::Done);
+    }
+
+    let refs: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
+    if !retry_package_operation(manager, || uninstall_packages(manager, &refs))? {
+        return Ok(UninstallResult::Cancelled);
+    }
+
+    println!(
+        "{} Package uninstallation completed successfully!",
+        NerdFont::Check
+    );
+    Ok(UninstallResult::Uninstalled)
 }
 
 /// Keep the confirmed selection alive while the user resolves a failure.

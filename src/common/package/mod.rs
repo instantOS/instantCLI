@@ -26,5 +26,6 @@ pub use definition::PackageDefinition;
 pub use dependency::{Dependency, InstallResult, ensure_all, ensure_all_auto};
 pub use install::{install_package_names, uninstall_packages};
 pub use manager::{PackageManager, detect_aur_helper};
+pub(crate) use pacman_local_db::pacman_installed_sizes;
 pub use removal::removal_cascade;
 pub use transaction::PackageDatabaseLocked;

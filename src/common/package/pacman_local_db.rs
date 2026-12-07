@@ -1,4 +1,4 @@
-//! Derive pacman reverse dependencies from the local package database.
+//! Read installed package metadata from the pacman local database.
 //!
 //! `pacman -Qi` computes required-by data for every installed package, which is
 //! slow on large systems. The local database stores the forward dependency and
@@ -43,6 +43,32 @@ pub(super) fn required_by_map() -> Option<BTreeMap<String, Vec<String>>> {
     }
 
     Some(required_by)
+}
+
+/// Read package names and installed sizes in bytes in one pass.
+pub(crate) fn pacman_installed_sizes() -> Result<Vec<(String, u64)>> {
+    let path = pacman_local_db_path().context("Could not locate the pacman local database")?;
+    read_local_descriptions(&path)?
+        .map(|desc| parse_installed_size(&desc?))
+        .collect()
+}
+
+fn parse_installed_size(desc: &str) -> Result<(String, u64)> {
+    let mut name = None;
+    // Pacman omits %SIZE% for packages whose installed size is zero.
+    let mut size = 0;
+    for (field, value) in description_fields(desc) {
+        match field {
+            "NAME" => name = Some(value),
+            "SIZE" => size = value.parse().context("Invalid pacman installed size")?,
+            _ => {}
+        }
+    }
+
+    Ok((
+        name.context("Missing pacman package name")?.to_owned(),
+        size,
+    ))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,30 +198,15 @@ fn pacman_local_db_path() -> Option<PathBuf> {
             (!path.is_empty()).then(|| Path::new(&path).join("local"))
         });
 
-    configured.filter(|path| path.is_dir()).or_else(|| {
-        let fallback = PathBuf::from(PACMAN_LOCAL_DB_PATH);
-        fallback.is_dir().then_some(fallback)
-    })
+    let path = configured.unwrap_or_else(|| PathBuf::from(PACMAN_LOCAL_DB_PATH));
+    path.is_dir().then_some(path)
 }
 
 fn read_pacman_local_packages(db_path: &Path) -> Result<Option<Vec<LocalPackage>>> {
     let mut packages = Vec::new();
 
-    for entry in fs::read_dir(db_path).with_context(|| {
-        format!(
-            "Failed to read pacman local database at {}",
-            db_path.display()
-        )
-    })? {
-        let entry = entry.context("Failed to read pacman local database entry")?;
-        if !entry.file_type()?.is_dir() {
-            continue;
-        }
-
-        let desc_path = entry.path().join("desc");
-        let desc = fs::read_to_string(&desc_path)
-            .with_context(|| format!("Failed to read {}", desc_path.display()))?;
-        let Some(package) = parse_local_package(&desc) else {
+    for desc in read_local_descriptions(db_path)? {
+        let Some(package) = parse_local_package(&desc?) else {
             // A malformed database entry means we cannot trust the derived map.
             return Ok(None);
         };
@@ -203,6 +214,28 @@ fn read_pacman_local_packages(db_path: &Path) -> Result<Option<Vec<LocalPackage>
     }
 
     Ok((!packages.is_empty()).then_some(packages))
+}
+
+fn read_local_descriptions(db_path: &Path) -> Result<impl Iterator<Item = Result<String>>> {
+    let entries = fs::read_dir(db_path).with_context(|| {
+        format!(
+            "Failed to read pacman local database at {}",
+            db_path.display()
+        )
+    })?;
+    Ok(entries.filter_map(|entry| {
+        match entry.and_then(|entry| Ok((entry.file_type()?, entry.path()))) {
+            Ok((kind, path)) if kind.is_dir() => {
+                let desc = path.join("desc");
+                Some(
+                    fs::read_to_string(&desc)
+                        .with_context(|| format!("Failed to read {}", desc.display())),
+                )
+            }
+            Ok(_) => None,
+            Err(error) => Some(Err(error).context("Failed to read pacman local database entry")),
+        }
+    }))
 }
 
 #[derive(Debug)]
@@ -239,31 +272,16 @@ fn parse_local_package(desc: &str) -> Option<LocalPackage> {
     let mut version = None;
     let mut depends = Vec::new();
     let mut provides = Vec::new();
-    let mut field = None;
-
-    for line in desc.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-
-        if let Some(field_name) = line
-            .strip_prefix('%')
-            .and_then(|line| line.strip_suffix('%'))
-        {
-            field = Some(field_name);
-            continue;
-        }
-
+    for (field, line) in description_fields(desc) {
         match field {
-            Some("NAME") => name = Some(line.to_string()),
-            Some("VERSION") => version = Some(line.to_string()),
-            Some("DEPENDS") => {
+            "NAME" => name = Some(line.to_string()),
+            "VERSION" => version = Some(line.to_string()),
+            "DEPENDS" => {
                 if let Some(dependency) = parse_dependency(line) {
                     depends.push(dependency);
                 }
             }
-            Some("PROVIDES") => {
+            "PROVIDES" => {
                 if let Some(provide) = parse_provide(line) {
                     provides.push(provide);
                 }
@@ -277,6 +295,22 @@ fn parse_local_package(desc: &str) -> Option<LocalPackage> {
         version: version?,
         depends,
         provides,
+    })
+}
+
+fn description_fields(desc: &str) -> impl Iterator<Item = (&str, &str)> {
+    let mut field = None;
+    desc.lines().map(str::trim).filter_map(move |line| {
+        if let Some(name) = line
+            .strip_prefix('%')
+            .and_then(|line| line.strip_suffix('%'))
+        {
+            field = Some(name);
+            return None;
+        }
+        field
+            .filter(|_| !line.is_empty())
+            .map(|field| (field, line))
     })
 }
 

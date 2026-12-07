@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use super::builder::SharedConfig;
+use super::handoff::Restore;
 use super::preview::MixedPreviewContent;
 use super::preview::PreviewStrategy;
 use super::preview::PreviewUtils;
@@ -710,6 +711,10 @@ impl FzfWrapper {
             .as_ref()
             .map(|InitialCursor::Index(index)| *index);
         configure_wrapper_tail(&mut fzf, &shared, cursor_position);
+        let restore = shared
+            .handoff
+            .as_ref()
+            .and_then(|handoff| handoff.configure(&mut fzf, 2));
 
         let mut producer = producer.into().into_command();
         producer
@@ -722,7 +727,7 @@ impl FzfWrapper {
             shared.gamepad_navigation,
             keybinds,
             super::keybind::compact_action,
-            |cmd| Self::run_command_attempt(cmd, &mut producer, initial_input),
+            |cmd| Self::run_command_attempt(cmd, &mut producer, initial_input, restore.cloned()),
         )
     }
 
@@ -730,6 +735,7 @@ impl FzfWrapper {
         cmd: &mut Command,
         producer: &mut Command,
         initial_input: &str,
+        mut restore: Option<Restore>,
     ) -> Result<std::process::Output> {
         let mut fzf_child = spawn_menu_child(cmd)?;
         let mut producer_child = producer
@@ -747,14 +753,24 @@ impl FzfWrapper {
             return Err(anyhow!("Failed to capture fzf stdin"));
         };
         let initial = initial_input.to_string();
+        let restoring = restore.is_some();
 
         let pump = thread::spawn(move || -> Result<()> {
-            if !initial.is_empty() {
-                fzf_stdin.write_all(initial.as_bytes())?;
-                if !initial.ends_with('\n') {
-                    fzf_stdin.write_all(b"\n")?;
+            if let Some(restore) = &mut restore {
+                for line in initial.lines() {
+                    restore.record_row(line.split('\t').nth(1).unwrap_or_default());
                 }
-                fzf_stdin.flush()?;
+            }
+            if !initial.is_empty()
+                && !write_menu_input(|| {
+                    fzf_stdin.write_all(initial.as_bytes())?;
+                    if !initial.ends_with('\n') {
+                        fzf_stdin.write_all(b"\n")?;
+                    }
+                    fzf_stdin.flush()
+                })?
+            {
+                return Ok(());
             }
 
             let mut reader = BufReader::new(&mut producer_stdout);
@@ -765,19 +781,28 @@ impl FzfWrapper {
                 if bytes == 0 {
                     break;
                 }
+                if let Some(restore) = &mut restore {
+                    restore.record_row(line.split('\t').nth(1).unwrap_or_default());
+                }
 
-                if fzf_stdin.write_all(line.as_bytes()).is_err() {
-                    break;
+                if !write_menu_input(|| fzf_stdin.write_all(line.as_bytes()))? {
+                    return Ok(());
                 }
             }
 
+            if let Some(restore) = restore {
+                restore.prepare()?;
+            }
             Ok(())
         });
 
         let result = finish_menu_child(fzf_child);
         let _ = producer_child.kill();
         let _ = producer_child.wait();
-        let _ = pump.join();
+        let pumped = pump.join();
+        if restoring && result.is_ok() {
+            pumped.map_err(|_| anyhow!("fzf input pump panicked"))??;
+        }
         result
     }
 

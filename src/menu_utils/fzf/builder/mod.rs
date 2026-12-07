@@ -47,6 +47,7 @@ pub(crate) struct SharedConfig {
     pub responsive_layout: bool,
     pub gamepad_navigation: bool,
     pub hints: Vec<MenuHint>,
+    pub(crate) handoff: Option<super::handoff::SelectionHandoffConfig>,
 }
 
 impl SharedConfig {
@@ -61,6 +62,7 @@ impl SharedConfig {
             responsive_layout: false,
             gamepad_navigation: false,
             hints: Vec::new(),
+            handoff: None,
         }
     }
 

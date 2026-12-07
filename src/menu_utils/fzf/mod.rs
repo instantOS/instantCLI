@@ -15,6 +15,7 @@
 
 mod builder;
 mod gamepad;
+mod handoff;
 mod header;
 mod keybind;
 mod live;
@@ -25,7 +26,9 @@ mod utils;
 mod wrapper;
 
 // Re-export public API
+pub(crate) use builder::FzfBuilder;
 pub use builder::ItemSelection;
+pub(crate) use handoff::SelectionHandoff;
 pub use header::HeaderBuilder;
 pub use live::{ChoiceFrame, ChoiceRow, ChoiceUpdates, LiveSelection};
 pub(crate) use types::styled_separator_label;

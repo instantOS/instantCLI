@@ -400,6 +400,10 @@ impl<T: FzfSelectable + Clone + Send + Sync, A: Clone> LiveSelection<T, A> {
                 index.saturating_add(1)
             ));
         }
+        let restore = shared
+            .handoff
+            .as_ref()
+            .and_then(|handoff| handoff.configure(&mut cmd, 3));
 
         let mut rendered = RenderedChoices {
             separator_mode: self.separator_mode,
@@ -422,6 +426,12 @@ impl<T: FzfSelectable + Clone + Send + Sync, A: Clone> LiveSelection<T, A> {
             .lock()
             .map_err(|_| anyhow::anyhow!("Choice frame lock poisoned"))?
             .clone();
+        if let Some(mut restore) = restore.cloned() {
+            for row in &initial.rows {
+                restore.record_row(row.id());
+            }
+            restore.prepare()?;
+        }
         let input = rendered.encode(&initial);
         let mut stdin = child
             .inner_mut()
