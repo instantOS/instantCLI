@@ -433,6 +433,7 @@ fn render_installed_pacman_impl(package: &str, preview: &mut PreviewWriter) -> R
 
     render_pacman_fields(&output, preview);
     preview.blank();
+    render_pacman_install_state(&output, preview);
     render_removal_cascade_with_package_info(
         PackageManager::Pacman,
         package,
@@ -441,6 +442,77 @@ fn render_installed_pacman_impl(package: &str, preview: &mut PreviewWriter) -> R
     )?;
 
     Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum PacmanInstallState {
+    Orphaned,
+    OptionalOnly(Vec<String>),
+    Normal,
+}
+
+fn pacman_install_state(output: &str) -> PacmanInstallState {
+    let mut install_reason = None;
+    let mut required_by = Vec::new();
+    let mut optional_for = Vec::new();
+
+    for line in output.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        match key.trim() {
+            "Install Reason" => install_reason = Some(value),
+            "Required By" => required_by = pacman_package_list(value),
+            "Optional For" => optional_for = pacman_package_list(value),
+            _ => {}
+        }
+    }
+
+    let installed_as_dependency =
+        install_reason.is_some_and(|reason| reason.starts_with("Installed as a dependency"));
+    if !installed_as_dependency || !required_by.is_empty() {
+        return PacmanInstallState::Normal;
+    }
+
+    if optional_for.is_empty() {
+        PacmanInstallState::Orphaned
+    } else {
+        PacmanInstallState::OptionalOnly(optional_for)
+    }
+}
+
+fn pacman_package_list(value: &str) -> Vec<String> {
+    value
+        .split_whitespace()
+        .filter(|package| *package != "None")
+        .map(ToString::to_string)
+        .collect()
+}
+
+fn render_pacman_install_state(output: &str, preview: &mut PreviewWriter) {
+    match pacman_install_state(output) {
+        PacmanInstallState::Orphaned => {
+            preview
+                .line(
+                    colors::YELLOW,
+                    Some(NerdFont::Warning),
+                    "Orphaned: installed as a dependency, but nothing requires it.",
+                )
+                .blank();
+        }
+        PacmanInstallState::OptionalOnly(optional_for) => {
+            preview
+                .line(
+                    colors::OVERLAY1,
+                    Some(NerdFont::Info),
+                    "Not required by any package.",
+                )
+                .field("Optional For", &optional_for.join(" "))
+                .blank();
+        }
+        PacmanInstallState::Normal => {}
+    }
 }
 
 fn render_pacman_fields(output: &str, preview: &mut PreviewWriter) {
@@ -933,4 +1005,61 @@ pub(crate) fn render_apk_impl(package: &str, preview: &mut PreviewWriter) -> Res
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PacmanInstallState, pacman_install_state};
+
+    fn pacman_info(install_reason: &str, required_by: &str, optional_for: &str) -> String {
+        format!(
+            "Name            : example\n\
+             Install Reason  : {install_reason}\n\
+             Required By     : {required_by}\n\
+             Optional For    : {optional_for}\n"
+        )
+    }
+
+    #[test]
+    fn detects_orphaned_dependency() {
+        let output = pacman_info(
+            "Installed as a dependency for another package",
+            "None",
+            "None",
+        );
+
+        assert_eq!(pacman_install_state(&output), PacmanInstallState::Orphaned);
+    }
+
+    #[test]
+    fn explicitly_installed_package_without_dependents_is_not_orphaned() {
+        let output = pacman_info("Explicitly installed", "None", "None");
+
+        assert_eq!(pacman_install_state(&output), PacmanInstallState::Normal);
+    }
+
+    #[test]
+    fn required_dependency_is_not_orphaned() {
+        let output = pacman_info(
+            "Installed as a dependency for another package",
+            "app",
+            "None",
+        );
+
+        assert_eq!(pacman_install_state(&output), PacmanInstallState::Normal);
+    }
+
+    #[test]
+    fn optionally_required_dependency_is_reported_separately() {
+        let output = pacman_info(
+            "Installed as a dependency for another package",
+            "None",
+            "app other",
+        );
+
+        assert_eq!(
+            pacman_install_state(&output),
+            PacmanInstallState::OptionalOnly(vec!["app".to_string(), "other".to_string()])
+        );
+    }
 }
