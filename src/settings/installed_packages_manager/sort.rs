@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 
-use crate::common::package::{PackageManager, pacman_installed_sizes};
+use crate::common::package::{PackageManager, PacmanInstalledPackage, pacman_installed_packages};
 use crate::common::shell::shell_quote;
 use crate::menu_utils::{
     ChoiceFrame, DialogOutcome, FzfPreview, FzfSelectable, FzfWrapper, MenuSort, SelectionHandoff,
@@ -15,25 +15,46 @@ use super::{installed_package_picker, select_streaming_packages};
 pub(super) enum PackageSort {
     #[default]
     Default,
+    Name,
     InstalledSize,
+    RecentlyInstalled,
+}
+
+impl PackageSort {
+    fn metadata_key(self) -> Option<fn(&PacmanInstalledPackage) -> Option<u64>> {
+        match self {
+            Self::Default | Self::Name => None,
+            Self::InstalledSize => Some(|package| Some(package.size_bytes)),
+            Self::RecentlyInstalled => Some(|package| package.installed_at),
+        }
+    }
 }
 
 impl MenuSort for PackageSort {
-    const ALL: &'static [Self] = &[Self::Default, Self::InstalledSize];
+    const ALL: &'static [Self] = &[
+        Self::Default,
+        Self::Name,
+        Self::InstalledSize,
+        Self::RecentlyInstalled,
+    ];
     const CHOOSER_TITLE: &'static str = "Sort Installed Packages";
     const CHOOSER_SUBTITLE: &'static str = "Choose how to order the installed package list.";
 
     fn label(self) -> &'static str {
         match self {
             Self::Default => "Default",
+            Self::Name => "Name (A–Z)",
             Self::InstalledSize => "Installed size",
+            Self::RecentlyInstalled => "Recently installed or upgraded",
         }
     }
 
     fn icon(self) -> NerdFont {
         match self {
-            Self::Default => NerdFont::List,
+            Self::Default => NerdFont::Search,
+            Self::Name => NerdFont::List,
             Self::InstalledSize => NerdFont::HardDrive,
+            Self::RecentlyInstalled => NerdFont::Clock,
         }
     }
 
@@ -42,8 +63,12 @@ impl MenuSort for PackageSort {
             Self::Default => {
                 "List packages in Pacman's order and rank search results by relevance."
             }
+            Self::Name => "Keep alphabetical order while filtering.",
             Self::InstalledSize => {
                 "List the largest installed packages first, even while filtering."
+            }
+            Self::RecentlyInstalled => {
+                "List packages by when their current version was installed, newest first."
             }
         }
     }
@@ -51,7 +76,11 @@ impl MenuSort for PackageSort {
     fn note(self) -> &'static str {
         match self {
             Self::Default => "Browse packages as Pacman lists them.",
+            Self::Name => "Uses Pacman's package name order.",
             Self::InstalledSize => "Packages with equal sizes are ordered by name.",
+            Self::RecentlyInstalled => {
+                "Dates that match are ordered by name. Packages without a date come last."
+            }
         }
     }
 }
@@ -80,29 +109,37 @@ pub(super) fn select_pacman_packages(sort: &mut PackageSort) -> Result<Vec<Strin
     let binds = [sort_keybind()?];
     let key = binds[0].keyboard_key().context("Missing sort key")?;
     let mut previous = None;
-    let mut by_size = None;
+    let mut metadata = None;
+    let mut sorted = None;
 
     loop {
-        if *sort == PackageSort::InstalledSize && by_size.is_none() {
-            match size_frame() {
-                Ok(frame) => by_size = Some(frame),
+        if let Some(metadata_key) = sort.metadata_key()
+            && !sorted.as_ref().is_some_and(|(order, _)| order == sort)
+        {
+            match metadata_frame(&mut metadata, metadata_key) {
+                Ok(frame) => sorted = Some((*sort, frame)),
                 Err(error) => {
                     FzfWrapper::message(&format!(
-                        "Could not sort by installed size.\n\n{error:#}"
+                        "Could not load package metadata for {}.\n\n{error:#}",
+                        sort.label()
                     ))?;
                     *sort = PackageSort::Default;
                 }
             }
         }
 
-        let builder = handoff.configure(
+        let mut builder = handoff.configure(
             installed_package_picker(PackageManager::Pacman, Some(sort.label())),
             key,
             previous.as_ref(),
         )?;
-        let packages = match (*sort, &by_size) {
-            (PackageSort::InstalledSize, Some(frame)) => match builder
-                .args(["--no-sort"])
+        // Pacman already streams names in order. Disabling fuzzy ranking is
+        // sufficient to keep alphabetical order when a query is entered.
+        if *sort != PackageSort::Default {
+            builder = builder.args(["--no-sort"]);
+        }
+        let packages = match &sorted {
+            Some((order, frame)) if order == sort => match builder
                 .live_items(frame.clone())?
                 .0
                 .keybinds(&binds)
@@ -128,18 +165,29 @@ pub(super) fn select_pacman_packages(sort: &mut PackageSort) -> Result<Vec<Strin
     }
 }
 
-fn size_frame() -> Result<ChoiceFrame<PacmanPackage>> {
-    let mut packages = pacman_installed_sizes()?;
-    ensure!(
-        !packages.is_empty(),
-        "No installed packages found in the pacman database"
-    );
-    packages.sort_unstable_by(|(left_name, left_size), (right_name, right_size)| {
-        right_size
-            .cmp(left_size)
-            .then_with(|| left_name.cmp(right_name))
+fn metadata_frame(
+    metadata: &mut Option<Vec<PacmanInstalledPackage>>,
+    key: fn(&PacmanInstalledPackage) -> Option<u64>,
+) -> Result<ChoiceFrame<PacmanPackage>> {
+    let packages = match metadata {
+        Some(packages) => packages,
+        None => {
+            let packages = pacman_installed_packages()?;
+            ensure!(
+                !packages.is_empty(),
+                "No installed packages found in the pacman database"
+            );
+            metadata.insert(packages)
+        }
+    };
+    packages.sort_unstable_by(|left, right| {
+        key(right)
+            .cmp(&key(left))
+            .then_with(|| left.name.cmp(&right.name))
     });
     Ok(ChoiceFrame::from_items(
-        packages.into_iter().map(|(name, _)| PacmanPackage(name)),
+        packages
+            .iter()
+            .map(|package| PacmanPackage(package.name.clone())),
     ))
 }

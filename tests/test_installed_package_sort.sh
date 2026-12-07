@@ -55,18 +55,20 @@ for name, script in {
     path.write_text(f"#!/bin/sh\n{script}\n")
     path.chmod(0o755)
 
-for name, size in {
-    "app-alpha": 10,
-    "app-middle": 9000,
-    "app-zeta": 5000000,
-    "utility": 5000000,
-    "zero-meta": None,
+for name, (size, installed_at) in {
+    "app-alpha": (10, 300),
+    "app-middle": (9000, 500),
+    "app-zeta": (5000000, 300),
+    "utility": (5000000, 600),
+    "zero-meta": (None, None),
 }.items():
     package_dir = root / "db" / "local" / f"{name}-1-1"
     package_dir.mkdir(parents=True)
     desc = f"%NAME%\n{name}\n\n%VERSION%\n1-1\n\n"
     if size is not None:
         desc += f"%SIZE%\n{size}\n\n"
+    if installed_at is not None:
+        desc += f"%INSTALLDATE%\n{installed_at}\n\n"
     (package_dir / "desc").write_text(desc)
 
 fzf = tools / "fzf"
@@ -82,7 +84,7 @@ header = args[args.index("--header") + 1] if "--header" in args else ""
 if "Manage Installed Packages" in header or "Sort Installed Packages" in header:
     existing = next((arg.split("=", 1)[1] for arg in args if arg.startswith("--listen=")), None)
     if existing:
-        path, kind = existing, "size"
+        path, kind = existing, "live"
         assert "--no-sort" in args
     else:
         index = len(log.read_text().splitlines()) if log.exists() else 0
@@ -159,7 +161,7 @@ def focus(state):
 
 
 def choose(index, text):
-    chooser, _ = wait_menu(index, "chooser", lambda state: len(state["matches"]) == 3)
+    chooser, _ = wait_menu(index, "chooser", lambda state: len(state["matches"]) == 5)
     request(chooser, f"change-query({text})")
     wait_menu(index, "chooser", lambda state: len(state["matches"]) == 1)
     os.write(terminal, b"\r")
@@ -172,32 +174,55 @@ try:
     wait_menu(0, "stream", lambda state: len(state["matches"]) == 3)
     request(menu, "pos(1)")
     wait_menu(0, "stream", lambda state: focus(state) == "app-alpha")
-    os.write(terminal, b"\x13")  # Ctrl+S
-    choose(1, "Installed size")
 
     def restored(state):
         return state["query"] == "app" and focus(state) == "app-alpha" and len(state["selected"]) == 2
 
-    menu, state = wait_menu(2, "size", restored)
+    os.write(terminal, b"\x13")  # Ctrl+S
+    choose(1, "Name")
+    menu, state = wait_menu(2, "stream", restored)
+    assert not state["sort"], state
+    assert names(state) == ["app-alpha", "app-middle", "app-zeta"], state
+    assert set(names(state, "selected")) == {"app-middle", "utility"}, state
+    assert not (root / "metadata-reads").exists()
+
+    os.write(terminal, b"\x13")
+    choose(3, "Installed size")
+    menu, state = wait_menu(4, "live", restored)
     assert names(state) == ["app-zeta", "app-middle", "app-alpha"], state
     assert set(names(state, "selected")) == {"app-middle", "utility"}, state
     request(menu, "clear-query")
-    _, state = wait_menu(2, "size", lambda state: len(state["matches"]) == 5)
+    _, state = wait_menu(4, "live", lambda state: len(state["matches"]) == 5)
     assert names(state) == ["app-zeta", "utility", "app-middle", "app-alpha", "zero-meta"], state
     request(menu, "change-query(app)")
-    wait_menu(2, "size", lambda state: len(state["matches"]) == 3)
+    wait_menu(4, "live", lambda state: len(state["matches"]) == 3)
     request(menu, "pos(3)")
-    wait_menu(2, "size", restored)
+    wait_menu(4, "live", restored)
 
     os.write(terminal, b"\x13")
-    chooser, _ = wait_menu(3, "chooser", lambda state: len(state["matches"]) == 3)
+    chooser, _ = wait_menu(5, "chooser", lambda state: len(state["matches"]) == 5)
     request(chooser, "abort")
-    menu, _ = wait_menu(4, "size", restored)
+    menu, _ = wait_menu(6, "live", restored)
     assert (root / "metadata-reads").read_text().splitlines() == ["read"]
 
     os.write(terminal, b"\x13")
-    choose(5, "Default")
-    menu, state = wait_menu(6, "stream", restored)
+    choose(7, "upgraded")
+    menu, state = wait_menu(8, "live", restored)
+    assert names(state) == ["app-middle", "app-alpha", "app-zeta"], state
+    assert set(names(state, "selected")) == {"app-middle", "utility"}, state
+    request(menu, "clear-query")
+    _, state = wait_menu(8, "live", lambda state: len(state["matches"]) == 5)
+    assert names(state) == ["utility", "app-middle", "app-alpha", "app-zeta", "zero-meta"], state
+    request(menu, "change-query(app)")
+    wait_menu(8, "live", lambda state: len(state["matches"]) == 3)
+    request(menu, "pos(2)")
+    wait_menu(8, "live", restored)
+    assert (root / "metadata-reads").read_text().splitlines() == ["read"]
+
+    os.write(terminal, b"\x13")
+    choose(9, "Default")
+    menu, state = wait_menu(10, "stream", restored)
+    assert state["sort"], state
     assert set(names(state, "selected")) == {"app-middle", "utility"}, state
     assert (root / "metadata-reads").read_text().splitlines() == ["read"]
 
@@ -205,12 +230,12 @@ try:
         return state["query"] == "no-such-package" and not state["matches"] and not state["selected"]
 
     request(menu, "clear-query")
-    wait_menu(6, "stream", lambda state: len(state["matches"]) == 5)
+    wait_menu(10, "stream", lambda state: len(state["matches"]) == 5)
     request(menu, "deselect-all+change-query(no-such-package)")
-    wait_menu(6, "stream", no_matches)
+    wait_menu(10, "stream", no_matches)
     os.write(terminal, b"\x13")
-    choose(7, "Installed size")
-    menu, _ = wait_menu(8, "size", no_matches)
+    choose(11, "Installed size")
+    menu, _ = wait_menu(12, "live", no_matches)
     assert (root / "metadata-reads").read_text().splitlines() == ["read"]
     request(menu, "abort")
     deadline = time.monotonic() + 5

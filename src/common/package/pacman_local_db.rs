@@ -45,30 +45,39 @@ pub(super) fn required_by_map() -> Option<BTreeMap<String, Vec<String>>> {
     Some(required_by)
 }
 
-/// Read package names and installed sizes in bytes in one pass.
-pub(crate) fn pacman_installed_sizes() -> Result<Vec<(String, u64)>> {
+pub(crate) struct PacmanInstalledPackage {
+    pub(crate) name: String,
+    pub(crate) size_bytes: u64,
+    pub(crate) installed_at: Option<u64>,
+}
+
+/// Read installed package metadata for the package picker in one pass.
+pub(crate) fn pacman_installed_packages() -> Result<Vec<PacmanInstalledPackage>> {
     let path = pacman_local_db_path().context("Could not locate the pacman local database")?;
     read_local_descriptions(&path)?
-        .map(|desc| parse_installed_size(&desc?))
+        .map(|desc| parse_installed_package(&desc?))
         .collect()
 }
 
-fn parse_installed_size(desc: &str) -> Result<(String, u64)> {
+fn parse_installed_package(desc: &str) -> Result<PacmanInstalledPackage> {
     let mut name = None;
     // Pacman omits %SIZE% for packages whose installed size is zero.
-    let mut size = 0;
+    let mut size_bytes = 0;
+    let mut installed_at = None;
     for (field, value) in description_fields(desc) {
         match field {
             "NAME" => name = Some(value),
-            "SIZE" => size = value.parse().context("Invalid pacman installed size")?,
+            "SIZE" => size_bytes = value.parse().context("Invalid pacman installed size")?,
+            "INSTALLDATE" => installed_at = value.parse().ok(),
             _ => {}
         }
     }
 
-    Ok((
-        name.context("Missing pacman package name")?.to_owned(),
-        size,
-    ))
+    Ok(PacmanInstalledPackage {
+        name: name.context("Missing pacman package name")?.to_owned(),
+        size_bytes,
+        installed_at,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
