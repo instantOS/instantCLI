@@ -18,6 +18,7 @@ mod dependency;
 mod install;
 mod macros;
 mod manager;
+mod pacman_local_db;
 mod removal;
 mod transaction;
 

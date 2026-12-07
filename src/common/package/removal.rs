@@ -3,7 +3,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-use super::PackageManager;
+use super::{PackageManager, pacman_local_db};
 
 /// Return installed packages that must be removed with the selected packages.
 ///
@@ -53,6 +53,26 @@ fn pacman_removal_cascade(
         return Ok(Vec::new());
     }
 
+    // `pacman -Qi` computes reverse dependencies for every installed package,
+    // which takes over a second on a typical Arch system. The local database
+    // already contains the forward dependency data needed to derive the same
+    // map, so prefer that and only fall back to pacman when it is unavailable.
+    let required_by = match pacman_local_db::required_by_map() {
+        Some(required_by)
+            if packages
+                .iter()
+                .all(|package| required_by.contains_key(package))
+                && direct_dependents_match(packages, &selected_required_by, &required_by) =>
+        {
+            required_by
+        }
+        _ => pacman_required_by_map_from_pacman()?,
+    };
+
+    Ok(dependent_closure(packages, &required_by))
+}
+
+fn pacman_required_by_map_from_pacman() -> Result<BTreeMap<String, Vec<String>>> {
     let all_output = Command::new("pacman")
         .arg("-Qi")
         .output()
@@ -62,11 +82,31 @@ fn pacman_removal_cascade(
         bail!("Failed to inspect installed pacman packages");
     }
 
-    let all_package_info = String::from_utf8_lossy(&all_output.stdout);
-    Ok(dependent_closure(
-        packages,
-        &parse_pacman_required_by_map(&all_package_info),
-    ))
+    Ok(parse_pacman_required_by_map(&String::from_utf8_lossy(
+        &all_output.stdout,
+    )))
+}
+
+fn direct_dependents_match(
+    packages: &[String],
+    selected: &BTreeMap<String, Vec<String>>,
+    all: &BTreeMap<String, Vec<String>>,
+) -> bool {
+    packages.iter().all(|package| {
+        let expected: BTreeSet<&str> = selected
+            .get(package)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        let actual: BTreeSet<&str> = all
+            .get(package)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        expected == actual
+    })
 }
 
 fn has_selected_dependents(
