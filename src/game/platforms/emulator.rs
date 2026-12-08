@@ -17,7 +17,9 @@ use super::flatpak::is_flatpak_app_installed;
 use super::prompts::{
     FileSelectionPrompt, ask_fullscreen, confirm_value, select_file_with_validation,
 };
-use super::validation::{format_valid_extensions, validate_game_file};
+use super::validation::{
+    format_valid_extensions, has_valid_extension, validate_chd, validate_game_file,
+};
 
 /// Deterministic preference: known AppImages, native command, then Flatpak.
 /// Callers doing discovery can provide an installation hint to avoid switching
@@ -256,7 +258,11 @@ fn build_with_launcher(
         prompt = prompt.suggested_paths(switch::collect_configured_rom_files(platform));
     }
     let Some(game) = select_file_with_validation(prompt, |path| {
-        validate_game_file(path, platform.name(), platform.extensions())
+        validate_game_file(path, platform.name(), platform.extensions())?;
+        if platform == EmulatorPlatform::Pcsx2 && has_valid_extension(path, &["chd"]) {
+            validate_chd(path)?;
+        }
+        Ok(())
     })?
     else {
         return Ok(None);

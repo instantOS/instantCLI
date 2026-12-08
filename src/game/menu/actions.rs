@@ -703,14 +703,14 @@ mod tests {
         std::fs::create_dir(&cards)?;
         let card = cards.join("Shared.ps2");
         std::fs::write(&card, "")?;
-        let manual = home.join("Manual.chd");
+        let manual = home.join("Manual.iso");
         std::fs::write(&manual, "")?;
         for (root, rom_dir, filename) in [
             (".config/PCSX2", "native-games", "Native.iso"),
             (
                 ".var/app/net.pcsx2.PCSX2/config/PCSX2",
                 "flatpak-games",
-                "Flatpak.chd",
+                "Flatpak.iso",
             ),
         ] {
             let ini = home.join(root).join("inis");
@@ -727,6 +727,13 @@ mod tests {
                 ),
             )?;
         }
+        let incomplete_chd = home.join("flatpak-games/Flatpak.chd");
+        let mut header = [0; 124];
+        header[..8].copy_from_slice(b"MComprHD");
+        header[8..12].copy_from_slice(&124_u32.to_be_bytes());
+        header[12..16].copy_from_slice(&5_u32.to_be_bytes());
+        header[16..20].copy_from_slice(b"lzma");
+        std::fs::write(incomplete_chd, header)?;
 
         let name = "Tracked PS2 game";
         let mut game = Game::new(name);
@@ -760,6 +767,8 @@ mod tests {
             let _mock = MockQueue::new()
                 .select_index(1)
                 .select_index(0)
+                .message_ack()
+                .select_index(1)
                 .confirm_yes()
                 .confirm_no()
                 .confirm_yes()
@@ -778,7 +787,7 @@ mod tests {
             &command.kind,
             LaunchCommandKind::Emulator(emulator)
                 if matches!(emulator.launcher, EmulatorLauncher::Flatpak { .. })
-                    && emulator.game == home.join("flatpak-games/Flatpak.chd")
+                    && emulator.game == home.join("flatpak-games/Flatpak.iso")
         ));
         assert!(installation.saves.is_none());
         assert_eq!(local.save_groups[0].saves.save_path.as_path(), card);
