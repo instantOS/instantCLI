@@ -1,7 +1,6 @@
 //! FZF wrapper and selection logic
 
 use anyhow::{Context, Result, anyhow};
-use base64::{Engine as _, engine::general_purpose};
 use crossbeam_channel::{Receiver, TryRecvError, bounded, select};
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
@@ -12,10 +11,7 @@ use std::thread;
 
 use super::builder::SharedConfig;
 use super::handoff::Restore;
-use super::preview::MixedPreviewContent;
-use super::preview::PreviewStrategy;
-use super::preview::PreviewUtils;
-use super::types::ItemDisplayData;
+use super::row::{self, SELECTABLE_MARKER};
 use super::types::*;
 use super::utils::{base_fzf_command, handle_old_fzf_error, log_fzf_failure};
 use crate::menu_utils::process::{TrackedChild, tracked_spawn};
@@ -55,34 +51,13 @@ pub(crate) fn fzf_was_cancelled(result: &std::process::Output) -> Result<bool> {
 // Helper functions for FzfWrapper::select
 // ============================================================================
 
-/// Build a lookup map from fzf_key to item, and collect display lines with keys and search keywords.
-/// All items (including non-selectable separators) are included in item_map so that
-/// `parse_fzf_output` can return them — callers like `select_menu` handle separator
-/// selections by re-launching the menu.
-fn build_item_map<T: FzfSelectable + Clone>(
-    items: &[T],
-) -> (HashMap<String, T>, Vec<ItemDisplayData>) {
-    let mut item_map: HashMap<String, T> = HashMap::new();
-    let mut display_data = Vec::new();
-
-    for item in items {
-        let display_text = item.fzf_display_text();
-        let key = item.fzf_key();
-        let keywords = item.fzf_search_keywords().join(" ");
-        let is_selectable = item.fzf_is_selectable();
-        display_data.push(ItemDisplayData {
-            display_text,
-            key: key.clone(),
-            keywords,
-            is_selectable,
-        });
-        item_map.insert(key, item.clone());
-    }
-
-    (item_map, display_data)
+fn build_item_map<T: FzfSelectable + Clone>(items: &[T]) -> HashMap<String, T> {
+    items
+        .iter()
+        .map(|item| (item.fzf_key(), item.clone()))
+        .collect()
 }
 
-/// Calculate the initial cursor position based on configuration.
 fn calculate_cursor_position(
     initial_cursor: &Option<InitialCursor>,
     item_count: usize,
@@ -96,31 +71,31 @@ fn calculate_cursor_position(
 /// Calculate cursor position for separator mode, ensuring it never lands on a separator.
 fn calculate_separator_aware_cursor(
     initial_cursor: &Option<InitialCursor>,
-    display_data: &[ItemDisplayData],
+    items: &[impl FzfSelectable],
 ) -> Option<usize> {
-    if display_data.is_empty() {
+    if items.is_empty() {
         return None;
     }
 
     let requested = match initial_cursor {
-        Some(InitialCursor::Index(index)) => Some((*index).min(display_data.len() - 1)),
+        Some(InitialCursor::Index(index)) => Some((*index).min(items.len() - 1)),
         _ => None,
     };
 
     let pos = requested.unwrap_or(0);
 
     // If the requested position is selectable, use it
-    if display_data[pos].is_selectable {
+    if items[pos].fzf_is_selectable() {
         return Some(pos);
     }
 
     // Search forward for the nearest selectable item
-    if let Some(fwd) = display_data[pos..].iter().position(|d| d.is_selectable) {
+    if let Some(fwd) = items[pos..].iter().position(|d| d.fzf_is_selectable()) {
         return Some(pos + fwd);
     }
 
     // Search backward
-    display_data[..pos].iter().rposition(|d| d.is_selectable)
+    items[..pos].iter().rposition(|d| d.fzf_is_selectable())
 }
 
 /// Configure fzf for separator mode: raw mode + match-based navigation.
@@ -160,168 +135,6 @@ pub(super) fn configure_separator_mode(cmd: &mut Command, reset_cursor_on_result
          *) echo disable-raw ;; esac",
         marker = SELECTABLE_MARKER
     ));
-}
-
-/// Configure fzf preview and build input text based on the preview strategy.
-/// Always includes the fzf_key in field 3 so we can reliably match items.
-/// Search keywords are stored in field 2 for fuzzy matching.
-///
-/// NOTE: In practice, additional keywords only match if they are part of the
-/// *visible* line. To keep them searchable without showing them, we append
-/// "shadow keywords" to the display text after a large padding block so they
-/// sit off-screen. This is intentionally hacky, but it is the only reliable
-/// way to keep keyword matching working across fzf versions. The padding is
-/// only applied when keywords exist.
-/// Zero-width character used to mark selectable items in raw/separator mode.
-/// Selectable items contain this in their display text so they match the
-/// pre-set query, while separators do not and are therefore "non-matching"
-/// (dimmed, skipped by up-match/down-match navigation).
-const SELECTABLE_MARKER: &str = "\u{2060}";
-
-struct FzfLineContext {
-    separator_mode: bool,
-}
-
-fn format_fzf_line(
-    display: &str,
-    key: &str,
-    keywords: &str,
-    extra_fields: &[&str],
-    ctx: &FzfLineContext,
-    is_selectable: bool,
-) -> String {
-    // Shadow keywords: keep them in the visible line but push them off-screen.
-    // Only apply the padding when keywords exist.
-    const HIDDEN_PADDING: &str = "                                                                                                    ";
-
-    let mut display_with_shadow = if keywords.is_empty() {
-        display.to_string()
-    } else {
-        format!("{display}{HIDDEN_PADDING}{keywords}")
-    };
-
-    if ctx.separator_mode && is_selectable {
-        display_with_shadow = format!("{SELECTABLE_MARKER}{display_with_shadow}");
-    }
-
-    let mut fields = Vec::with_capacity(3 + extra_fields.len());
-    fields.push(display_with_shadow);
-    fields.push(keywords.to_string());
-    fields.push(key.to_string());
-    for field in extra_fields {
-        fields.push((*field).to_string());
-    }
-    fields.join("\x1f")
-}
-
-pub(crate) fn configure_preview_and_input(
-    cmd: &mut Command,
-    strategy: PreviewStrategy,
-    display_data: &[ItemDisplayData],
-    separator_mode: bool,
-) -> String {
-    // Check if any item has keywords
-    let has_keywords = display_data.iter().any(|d| !d.keywords.is_empty());
-
-    // Always hide extra fields (keywords, key, preview data) from display.
-    // Field 1 remains the visible label (and contains any shadow keywords).
-    cmd.arg("--delimiter=\x1f").arg("--with-nth=1");
-    if has_keywords {
-        cmd.arg("--no-hscroll");
-    }
-
-    let ctx = FzfLineContext { separator_mode };
-    let fmt =
-        |display_text: &str, key: &str, keywords: &str, is_selectable: bool, extra: &[&str]| {
-            format_fzf_line(display_text, key, keywords, extra, &ctx, is_selectable)
-        };
-
-    match strategy {
-        PreviewStrategy::None => display_data
-            .iter()
-            .map(|d| fmt(&d.display_text, &d.key, &d.keywords, d.is_selectable, &[]))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        PreviewStrategy::Command(command) => {
-            let encoded = general_purpose::STANDARD.encode(command.as_bytes());
-            cmd.arg("--preview").arg(format!(
-                "key=$(echo {{}} | cut -d'\x1f' -f3); printf '%s' '{encoded}' | base64 -d | bash -s -- \"$key\""
-            ));
-
-            display_data
-                .iter()
-                .map(|d| fmt(&d.display_text, &d.key, &d.keywords, d.is_selectable, &[]))
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-        PreviewStrategy::CommandPerItem(command_map) => {
-            cmd.arg("--preview")
-                .arg("key=$(echo {} | cut -d'\x1f' -f3); echo {} | cut -d'\x1f' -f4 | base64 -d | bash -s -- \"$key\"");
-
-            display_data
-                .iter()
-                .map(|d| {
-                    let command = command_map.get(&d.key).cloned().unwrap_or_default();
-                    let encoded = general_purpose::STANDARD.encode(command.as_bytes());
-                    fmt(
-                        &d.display_text,
-                        &d.key,
-                        &d.keywords,
-                        d.is_selectable,
-                        &[&encoded],
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-        PreviewStrategy::Text(preview_map) => {
-            cmd.arg("--preview")
-                .arg("echo {} | cut -d'\x1f' -f4 | base64 -d");
-
-            display_data
-                .iter()
-                .map(|d| {
-                    let preview = preview_map.get(&d.key).cloned().unwrap_or_default();
-                    let encoded = general_purpose::STANDARD.encode(preview.as_bytes());
-                    fmt(
-                        &d.display_text,
-                        &d.key,
-                        &d.keywords,
-                        d.is_selectable,
-                        &[&encoded],
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-        PreviewStrategy::Mixed(mixed_map) => {
-            cmd.arg("--preview").arg(
-                "type=$(echo {} | cut -d'\x1f' -f4); content=$(echo {} | cut -d'\x1f' -f5 | base64 -d); \
-                 key=$(echo {} | cut -d'\x1f' -f3); \
-                 if [ \"$type\" = 'C' ]; then echo \"$content\" | bash -s -- \"$key\"; else echo \"$content\"; fi",
-            );
-
-            display_data
-                .iter()
-                .map(|d| {
-                    let (type_marker, content) = match mixed_map.get(&d.key) {
-                        Some(MixedPreviewContent::Text(text)) => ("T", text.clone()),
-                        Some(MixedPreviewContent::Command(cmd)) => ("C", cmd.clone()),
-                        None => ("T", String::new()),
-                    };
-                    let encoded = general_purpose::STANDARD.encode(content.as_bytes());
-                    fmt(
-                        &d.display_text,
-                        &d.key,
-                        &d.keywords,
-                        d.is_selectable,
-                        &[type_marker, &encoded],
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-    }
 }
 
 /// Apply the standard arguments shared by every compact selection source.
@@ -370,47 +183,6 @@ pub(super) fn configure_wrapper_tail(
         cmd.arg(layout.preview_window);
         cmd.arg("--margin").arg(layout.margin);
     }
-}
-
-/// Force every item's preview through the `Mixed` strategy so items
-/// streamed in later can carry either text or command previews.
-fn force_mixed_preview_strategy<T: FzfSelectable>(items: &[T]) -> PreviewStrategy {
-    PreviewUtils::force_mixed_preview_strategy(items)
-}
-
-fn format_stream_row(item: &impl FzfSelectable, key: &str, separator_mode: bool) -> String {
-    format_mixed_row(item, key, separator_mode, &[])
-}
-
-pub(super) fn format_mixed_row(
-    item: &impl FzfSelectable,
-    key: &str,
-    separator_mode: bool,
-    extra_fields: &[&str],
-) -> String {
-    let (marker, content) = match item.fzf_preview() {
-        FzfPreview::Text(text) => ("T", text),
-        FzfPreview::Command(command) => ("C", command),
-        FzfPreview::None => ("T", String::new()),
-    };
-    let encoded = general_purpose::STANDARD.encode(content.as_bytes());
-    let mut fields = vec![marker, &encoded];
-    fields.extend_from_slice(extra_fields);
-    let display = item
-        .fzf_display_text()
-        .replace(['\r', '\n', '\x1f', '\0'], " ");
-    let keywords = item
-        .fzf_search_keywords()
-        .join(" ")
-        .replace(['\r', '\n', '\x1f', '\0'], " ");
-    format_fzf_line(
-        &display,
-        key,
-        &keywords,
-        &fields,
-        &FzfLineContext { separator_mode },
-        item.fzf_is_selectable(),
-    )
 }
 
 /// Spawn fzf with piped stdio, registered with the menu server for
@@ -488,7 +260,7 @@ fn parse_selection_rows<A: Clone>(
 
     let stdout = String::from_utf8_lossy(&result.stdout);
     let mut lines = stdout
-        .trim_end()
+        .trim_end_matches('\n')
         .split('\n')
         .filter(|line| !line.is_empty())
         .peekable();
@@ -517,22 +289,13 @@ fn parse_selection_rows<A: Clone>(
     }))
 }
 
-/// Parse compact rows and resolve their stable item keys.
-fn parse_fzf_output<T: Clone, A: Clone>(
+/// Parse compact rows and resolve their selection keys.
+pub(super) fn parse_fzf_output<T: Clone, A: Clone>(
     result: std::process::Output,
     item_map: &HashMap<String, T>,
     keybinds: &[MenuKeybind<A>],
 ) -> Result<DialogOutcome<MenuSelection<T, A>>> {
-    resolve_fzf_output(result, item_map, keybinds, 2)
-}
-
-pub(super) fn resolve_fzf_output<T: Clone, A: Clone>(
-    result: std::process::Output,
-    item_map: &HashMap<String, T>,
-    keybinds: &[MenuKeybind<A>],
-    key_field: usize,
-) -> Result<DialogOutcome<MenuSelection<T, A>>> {
-    let parsed = match parse_selection_rows(result, keybinds, '\x1f')? {
+    let parsed = match parse_selection_rows(result, keybinds, row::DELIMITER)? {
         DialogOutcome::Submitted(parsed) => parsed,
         DialogOutcome::Cancelled => return Ok(DialogOutcome::Cancelled),
     };
@@ -540,12 +303,9 @@ pub(super) fn resolve_fzf_output<T: Clone, A: Clone>(
         .rows
         .iter()
         .map(|line| {
-            let key = line
-                .split('\x1f')
-                .nth(key_field)
-                .ok_or_else(|| anyhow!("fzf returned a selection without an item key"))?;
+            let key = row::selection_key(line)?;
             item_map
-                .get(key)
+                .get(&key)
                 .cloned()
                 .ok_or_else(|| anyhow!("fzf returned unknown item key {key:?}"))
         })
@@ -611,35 +371,24 @@ impl FzfWrapper {
             return Ok(DialogOutcome::Cancelled);
         }
 
-        // Build item lookup map (keyed by fzf_key) and display data with search keywords
-        let (item_map, display_data) = build_item_map(&items);
-
-        // Detect separator mode: any non-selectable items present
-        let separator_mode = display_data.iter().any(|d| !d.is_selectable);
-
-        // Calculate initial cursor position, adjusting for separators
+        let item_map = build_item_map(&items);
+        let separator_mode = items.iter().any(|item| !item.fzf_is_selectable());
         let cursor_position = if separator_mode {
-            calculate_separator_aware_cursor(&shared.initial_cursor, &display_data)
+            calculate_separator_aware_cursor(&shared.initial_cursor, &items)
         } else {
-            calculate_cursor_position(&shared.initial_cursor, display_data.len())
+            calculate_cursor_position(&shared.initial_cursor, items.len())
         };
+        let input = row::input(&items, separator_mode);
 
-        // Analyze preview strategy and build input text
-        let preview_strategy = PreviewUtils::analyze_preview_strategy(&items)?;
-
-        // Configure fzf command
         let mut cmd = base_fzf_command();
         configure_menu_args(
             &mut cmd,
             &shared,
             keybinds,
             allow_multiple,
-            !matches!(preview_strategy, PreviewStrategy::None),
+            input.has_preview,
         );
-
-        // Build input text and configure preview
-        let input_text =
-            configure_preview_and_input(&mut cmd, preview_strategy, &display_data, separator_mode);
+        row::configure(&mut cmd, input.has_preview, input.has_keywords);
 
         // Enable raw mode with separator-skipping navigation
         if separator_mode {
@@ -652,7 +401,7 @@ impl FzfWrapper {
         // Execute fzf
         let output = run_fzf_with_input(
             cmd,
-            input_text.as_bytes(),
+            input.text.as_bytes(),
             shared.gamepad_navigation,
             keybinds,
             super::keybind::compact_action,
@@ -811,8 +560,7 @@ impl FzfWrapper {
     ///
     /// `initial_items` are shown immediately; additional items are pulled
     /// from `late_items` and appended live until the channel closes. The
-    /// preview strategy is forced to `Mixed` because the preview kind of
-    /// late items is not known when fzf is spawned.
+    /// preview window can display either preview kind for late items.
     pub(crate) fn run_stream<'a, T: FzfSelectable + Clone + Send + 'static, A: Clone>(
         shared: SharedConfig,
         initial_items: Vec<T>,
@@ -836,20 +584,18 @@ impl FzfWrapper {
             ));
         }
 
-        let (item_map, display_data) = build_item_map(&initial_items);
-        let separator_mode = display_data.iter().any(|d| !d.is_selectable);
+        let item_map = build_item_map(&initial_items);
+        let separator_mode = initial_items.iter().any(|item| !item.fzf_is_selectable());
         let cursor_position = if separator_mode {
-            calculate_separator_aware_cursor(&shared.initial_cursor, &display_data)
+            calculate_separator_aware_cursor(&shared.initial_cursor, &initial_items)
         } else {
-            calculate_cursor_position(&shared.initial_cursor, display_data.len())
+            calculate_cursor_position(&shared.initial_cursor, initial_items.len())
         };
-        let preview_strategy = force_mixed_preview_strategy(&initial_items);
-
-        // Configure fzf command
+        let input = row::input(&initial_items, separator_mode);
         let mut cmd = base_fzf_command();
         configure_menu_args(&mut cmd, &shared, keybinds, allow_multiple, true);
-        let input_text =
-            configure_preview_and_input(&mut cmd, preview_strategy, &display_data, separator_mode);
+        row::configure(&mut cmd, true, input.has_keywords);
+        let input_text = input.text;
 
         if separator_mode {
             configure_separator_mode(&mut cmd, true);
@@ -921,7 +667,7 @@ impl FzfWrapper {
                         if map.contains_key(&key) {
                             continue;
                         }
-                        encoded_batch.push_str(&format_stream_row(&item, &key, separator_mode));
+                        encoded_batch.push_str(&row::encode(&item, &key, None, separator_mode));
                         encoded_batch.push('\n');
                         map.insert(key, item);
                     }
@@ -1214,12 +960,35 @@ mod mock_tests {
     }
 
     #[test]
+    fn compact_rows_keep_original_keys_when_labels_contain_record_characters() -> Result<()> {
+        let items = ["alpha\x1fbeta\nnext\rline\0end", "alpha beta next line end"];
+        let item_map = build_item_map(&items);
+        let input = row::input(&items, false);
+        let rows: Vec<_> = input.text.lines().collect();
+
+        assert_eq!(rows.len(), 2);
+        for (row, item) in rows.into_iter().zip(items) {
+            assert_eq!(row.split(super::row::DELIMITER).next(), Some(items[1]));
+            let outcome = parse_fzf_output::<_, ()>(successful_output(row), &item_map, &[])?;
+            let DialogOutcome::Submitted(selection) = outcome else {
+                panic!("expected a selection");
+            };
+            assert_eq!(selection.items, vec![item]);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn keybind_token_is_peeled_and_mapped_to_action() {
         use std::os::unix::process::ExitStatusExt;
 
         let output = std::process::Output {
             status: std::process::ExitStatus::from_raw(0),
-            stdout: b"action-0\nlabel\x1f\x1fknown\n".to_vec(),
+            stdout: format!(
+                "action-0\n{}\n",
+                row::encode(&"label", "known", None, false)
+            )
+            .into_bytes(),
             stderr: Vec::new(),
         };
         let items = HashMap::from([("known".to_string(), "value".to_string())]);
@@ -1269,7 +1038,7 @@ mod mock_tests {
 
         let output = std::process::Output {
             status: std::process::ExitStatus::from_raw(0),
-            stdout: b"label\x1f\x1fknown\n".to_vec(),
+            stdout: format!("{}\n", row::encode(&"label", "known", None, false)).into_bytes(),
             stderr: Vec::new(),
         };
         let items = HashMap::from([("known".to_string(), "value".to_string())]);
@@ -1294,7 +1063,8 @@ mod mock_tests {
 
         let output = std::process::Output {
             status: std::process::ExitStatus::from_raw(0),
-            stdout: b"ctrl-z\nlabel\x1f\x1fknown\n".to_vec(),
+            stdout: format!("ctrl-z\n{}\n", row::encode(&"label", "known", None, false))
+                .into_bytes(),
             stderr: Vec::new(),
         };
         let items = HashMap::from([("known".to_string(), "value".to_string())]);

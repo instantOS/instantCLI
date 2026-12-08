@@ -20,6 +20,7 @@ mod header;
 mod keybind;
 mod live;
 mod preview;
+mod row;
 mod theme;
 mod types;
 mod utils;

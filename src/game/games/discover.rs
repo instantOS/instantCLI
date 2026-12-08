@@ -1017,10 +1017,10 @@ mod tests {
 
     #[test]
     fn menu_fields_are_sanitized() {
-        let row = StreamingMenuItem::new("a\tb\nc\rd", "key", "display", serde_json::json!({}))
+        let row = StreamingMenuItem::new("a\tb\nc\rd\0e", "key", "display", serde_json::json!({}))
             .encode()
             .unwrap();
-        assert!(row.starts_with("a b c d\t"));
+        assert!(row.starts_with("a b c d e\t"));
     }
 
     #[test]

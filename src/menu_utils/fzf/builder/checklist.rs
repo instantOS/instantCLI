@@ -6,12 +6,12 @@ use super::shared::{
     FzfCommandOptions, apply_fzf_command_options, base_fzf_command, run_fzf_with_input,
 };
 use super::{ChecklistBuilder, ChecklistEntry};
-use crate::menu_utils::fzf::preview::PreviewUtils;
+use crate::menu_utils::fzf::row;
 use crate::menu_utils::fzf::types::{
     ChecklistAction, ChecklistConfirm, ChecklistItem, ChecklistResult, ChecklistSelection,
-    ConfirmResult, FzfSelectable, ItemDisplayData,
+    ConfirmResult, FzfSelectable,
 };
-use crate::menu_utils::fzf::wrapper::{FzfWrapper, configure_preview_and_input, fzf_was_cancelled};
+use crate::menu_utils::fzf::wrapper::{FzfWrapper, fzf_was_cancelled};
 
 impl ChecklistBuilder {
     //BOZO: should this function be refactored? It is quite long
@@ -174,12 +174,8 @@ impl ChecklistBuilder {
         cmd.arg("--tiebreak=index");
         cmd.arg("--layout=reverse");
         cmd.arg("--print-query");
-        let preview_strategy = PreviewUtils::analyze_preview_strategy(entries)?;
-        let has_preview = !matches!(
-            preview_strategy,
-            crate::menu_utils::fzf::preview::PreviewStrategy::None
-        );
-        super::super::preview::configure_controls(&mut cmd, has_preview);
+        let input = row::input(entries, false);
+        super::super::preview::configure_controls(&mut cmd, input.has_preview);
         apply_fzf_command_options(
             &mut cmd,
             &self.shared,
@@ -192,20 +188,10 @@ impl ChecklistBuilder {
             },
         );
 
-        let display_data: Vec<ItemDisplayData> = entries
-            .iter()
-            .map(|entry| ItemDisplayData {
-                display_text: entry.fzf_display_text(),
-                key: entry.fzf_key(),
-                keywords: entry.fzf_search_keywords().join(" "),
-                is_selectable: true,
-            })
-            .collect();
-        let input_text =
-            configure_preview_and_input(&mut cmd, preview_strategy, &display_data, false);
+        row::configure(&mut cmd, input.has_preview, input.has_keywords);
 
         let output =
-            run_fzf_with_input(cmd, input_text.as_bytes(), self.shared.gamepad_navigation)?;
+            run_fzf_with_input(cmd, input.text.as_bytes(), self.shared.gamepad_navigation)?;
 
         parse_checklist_output(output, key_to_index, action_map)
     }
@@ -221,10 +207,10 @@ fn parse_checklist_output(
     }
 
     let stdout = String::from_utf8_lossy(&result.stdout);
-    let lines: Vec<&str> = stdout.trim_end().split('\n').collect();
+    let lines: Vec<&str> = stdout.trim_end_matches('\n').split('\n').collect();
 
     let query = lines.first().map(|s| s.trim()).unwrap_or("");
-    let selected = lines.get(1).map(|s| s.trim()).unwrap_or("");
+    let selected = lines.get(1).copied().unwrap_or("");
 
     if selected.is_empty() {
         if query.is_empty() {
@@ -234,18 +220,17 @@ fn parse_checklist_output(
         }
     }
 
-    if let Some(key) = selected.split('\x1f').nth(2) {
-        if key == ChecklistConfirm::confirm_key() {
-            return Ok(ChecklistSelection::Confirmed);
-        }
+    let key = row::selection_key(selected)?;
+    if key == ChecklistConfirm::confirm_key() {
+        return Ok(ChecklistSelection::Confirmed);
+    }
 
-        if action_map.contains_key(key) {
-            return Ok(ChecklistSelection::Action(key.to_string()));
-        }
+    if action_map.contains_key(&key) {
+        return Ok(ChecklistSelection::Action(key));
+    }
 
-        if let Some(&index) = key_to_index.get(key) {
-            return Ok(ChecklistSelection::Toggled(index));
-        }
+    if let Some(&index) = key_to_index.get(&key) {
+        return Ok(ChecklistSelection::Toggled(index));
     }
 
     Ok(ChecklistSelection::NotFound)
