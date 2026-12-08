@@ -25,14 +25,14 @@ pub struct TranscriptCue {
 }
 
 #[derive(Debug, Deserialize)]
-struct WhisperOutput {
-    segments: Vec<WhisperSegment>,
+struct TranscriptJson {
+    segments: Vec<TranscriptSegmentJson>,
 }
 
 #[derive(Debug, Deserialize)]
-struct WhisperSegment {
+struct TranscriptSegmentJson {
     #[serde(default)]
-    words: Vec<WhisperWord>,
+    words: Vec<TranscriptWordJson>,
     // Fallback if words are missing (e.g. no alignment)
     #[serde(default)]
     start: f64,
@@ -43,7 +43,7 @@ struct WhisperSegment {
 }
 
 #[derive(Debug, Deserialize)]
-struct WhisperWord {
+struct TranscriptWordJson {
     word: String,
     start: f64,
     end: f64,
@@ -63,12 +63,12 @@ pub(crate) fn is_transcriber_control_text(text: &str) -> bool {
     !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-pub fn parse_whisper_json(json_str: &str) -> Result<Vec<TranscriptCue>> {
-    let output: WhisperOutput =
-        serde_json::from_str(json_str).context("Failed to parse WhisperX JSON output")?;
+pub fn parse_transcript_json(json_str: &str) -> Result<Vec<TranscriptCue>> {
+    let output: TranscriptJson =
+        serde_json::from_str(json_str).context("Failed to parse timestamped transcript JSON")?;
 
     let mut cues = Vec::new();
-    let mut current_cluster: Vec<WhisperWord> = Vec::new();
+    let mut current_cluster: Vec<TranscriptWordJson> = Vec::new();
 
     // Flatten all words from all segments
     // If a segment has no words, we treat the whole segment as a "word" for fallback
@@ -78,7 +78,7 @@ pub fn parse_whisper_json(json_str: &str) -> Result<Vec<TranscriptCue>> {
             all_words.extend(segment.words);
         } else if !segment.text.trim().is_empty() {
             // Fallback for segments without word alignment
-            all_words.push(WhisperWord {
+            all_words.push(TranscriptWordJson {
                 word: segment.text.trim().to_string(),
                 start: segment.start,
                 end: segment.end,
@@ -119,7 +119,7 @@ pub fn parse_whisper_json(json_str: &str) -> Result<Vec<TranscriptCue>> {
     Ok(cues)
 }
 
-fn create_cue_from_cluster(cluster: &[WhisperWord]) -> TranscriptCue {
+fn create_cue_from_cluster(cluster: &[TranscriptWordJson]) -> TranscriptCue {
     let start = cluster.first().map(|w| w.start).unwrap_or(0.0);
     let end = cluster.last().map(|w| w.end).unwrap_or(0.0);
 
@@ -153,7 +153,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_whisper_json_clustering() {
+    fn test_parse_transcript_json_clustering() {
         let json = r#"
         {
             "segments": [
@@ -179,7 +179,7 @@ mod tests {
         }
         "#;
 
-        let cues = parse_whisper_json(json).expect("parse json");
+        let cues = parse_transcript_json(json).expect("parse json");
 
         // With default threshold (0.6s) and max cluster size (10):
         // "Hello" (0.0-0.5)
@@ -217,7 +217,7 @@ mod tests {
         // Word2 end=2.5, Word3 start=3.0 -> gap 0.5 < 0.6 -> Cluster
         // Cluster 2: Word2 Word3
 
-        let cues = parse_whisper_json(json).expect("parse json");
+        let cues = parse_transcript_json(json).expect("parse json");
         assert_eq!(cues.len(), 2);
         assert_eq!(cues[0].text, "Word1");
         assert_eq!(cues[1].text, "Word2 Word3");
@@ -249,7 +249,7 @@ mod tests {
             words.join(",")
         );
 
-        let cues = parse_whisper_json(&json).expect("parse json");
+        let cues = parse_transcript_json(&json).expect("parse json");
         // Should split after 10 words
         assert_eq!(cues.len(), 2);
         assert_eq!(cues[0].text.matches(' ').count() + 1, 10); // 10 words

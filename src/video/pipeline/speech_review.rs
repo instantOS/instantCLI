@@ -10,7 +10,7 @@ use crate::ui::prelude::{Level, emit};
 use crate::video::support::ffmpeg::{AudioExtractSpec, extract_audio};
 use crate::video::support::speech_activity::SpeechActivity;
 
-use super::transcribe::{GRANITE_DRIVER_PYTHON, TRANSCRIBE_CPP_PACKAGE, download_file};
+use super::transcribe::{GRANITE_TRANSCRIBE_CPP_PACKAGE, TRANSCRIBE_DRIVER_PYTHON, download_file};
 
 // Bump the cache suffix when the model or detector settings change. The
 // caller's cache directory is keyed by the original recording's content hash.
@@ -92,9 +92,9 @@ fn compute_review(
             "run",
             "--no-project",
             "--python",
-            GRANITE_DRIVER_PYTHON,
+            TRANSCRIBE_DRIVER_PYTHON,
             "--with",
-            TRANSCRIBE_CPP_PACKAGE,
+            GRANITE_TRANSCRIBE_CPP_PACKAGE,
             "--with",
             "numpy",
             "python",

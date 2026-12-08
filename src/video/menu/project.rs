@@ -75,7 +75,7 @@ impl FzfSelectable for ProjectMenuEntry {
                 format_icon_colored(NerdFont::PlayCircle, colors::GREEN)
             ),
             ProjectMenuEntry::Preview => format!(
-                "{} Preview with ffplay",
+                "{} Preview with mpv",
                 format_icon_colored(NerdFont::Play, colors::BLUE)
             ),
             ProjectMenuEntry::AddRecording => format!(
@@ -133,13 +133,7 @@ impl FzfSelectable for ProjectMenuEntry {
                 .build(),
             ProjectMenuEntry::Preview => PreviewBuilder::new()
                 .header(NerdFont::Play, "Preview")
-                .text("Preview the video with ffplay instead of rendering.")
-                .blank()
-                .text("Features:")
-                .bullet("Real-time playback without encoding")
-                .bullet("Scrub with arrow keys (←/→ 10s, ↑/↓ 10m)")
-                .bullet("Press q to quit")
-                .bullet("Same filter graph as final render")
+                .text("Play the edited timeline with mpv.")
                 .build(),
             ProjectMenuEntry::AddRecording => PreviewBuilder::new()
                 .header(NerdFont::SourceMerge, "Add Recording")
@@ -168,13 +162,12 @@ impl FzfSelectable for ProjectMenuEntry {
                 .build(),
             ProjectMenuEntry::ClearCache => PreviewBuilder::new()
                 .header(NerdFont::Trash, "Clear Cache")
-                .text("Delete cached files for this project.")
+                .text("Delete cached files for this project’s recordings.")
                 .blank()
                 .text("This includes:")
                 .bullet("Enhanced voice audio")
                 .bullet("Audio cut measurements")
                 .bullet("Transcript cache")
-                .bullet("Generated slides")
                 .build(),
             ProjectMenuEntry::Back => PreviewBuilder::new()
                 .header(NerdFont::Cross, "Back")
@@ -196,6 +189,8 @@ pub async fn run_project_menu() -> Result<()> {
 /// Open the project menu for a specific markdown path.
 /// This is used when we already know the path (e.g., after creating a new project).
 pub async fn open_project_for_path(markdown_path: &Path) -> Result<()> {
+    let markdown_path = crate::video::support::utils::canonicalize_existing(markdown_path)?;
+    let markdown_path = markdown_path.as_path();
     loop {
         let mut entries = Vec::new();
 
@@ -301,21 +296,18 @@ async fn run_add_recording(markdown_path: &Path) -> Result<()> {
 }
 
 async fn run_render_for_project(markdown_path: &Path) -> Result<()> {
-    let render_options = match select_render_options()? {
+    let render_options = match select_render_options(false)? {
         Some(options) => options,
         None => return Ok(()),
     };
 
-    let reels = render_options.reels;
-    let subtitles = render_options.subtitles;
-
-    let render_mode = if reels {
+    let render_mode = if render_options.common.reels {
         render::RenderMode::Reels
     } else {
         render::RenderMode::Standard
     };
 
-    let mut out_file = if render_options.precache_slides {
+    let mut out_file = if render_options.common.precache_slides {
         None
     } else {
         match prompt_optional_path(
@@ -328,7 +320,7 @@ async fn run_render_for_project(markdown_path: &Path) -> Result<()> {
     };
 
     let mut force = render_options.force;
-    if !render_options.precache_slides && !force {
+    if !render_options.common.precache_slides && !render_options.dry_run && !force {
         let project_dir = markdown_path.parent().unwrap_or_else(|| Path::new("."));
         let default_source = resolve_default_source_path(markdown_path, project_dir)?;
         loop {
@@ -366,12 +358,7 @@ async fn run_render_for_project(markdown_path: &Path) -> Result<()> {
         out_file,
         force,
         dry_run: render_options.dry_run,
-        common: crate::video::cli::VideoProcessArgs {
-            precache_slides: render_options.precache_slides,
-            reels,
-            subtitles,
-            verbose: false,
-        },
+        common: render_options.common,
     })
     .await?;
 
@@ -384,24 +371,16 @@ async fn run_render_for_project(markdown_path: &Path) -> Result<()> {
 }
 
 async fn run_preview_for_project(markdown_path: &Path) -> Result<()> {
-    use crate::video::cli::{PreviewArgs, VideoProcessArgs};
+    use crate::video::cli::PreviewArgs;
 
-    let render_options = match select_render_options()? {
+    let render_options = match select_render_options(true)? {
         Some(options) => options,
         None => return Ok(()),
     };
 
-    let reels = render_options.reels;
-    let subtitles = render_options.subtitles;
-
     render::handle_preview(PreviewArgs {
         markdown: markdown_path.to_path_buf(),
-        common: VideoProcessArgs {
-            precache_slides: render_options.precache_slides,
-            reels,
-            subtitles,
-            verbose: false,
-        },
+        common: render_options.common,
         seek: None,
     })
     .await?;
@@ -411,10 +390,9 @@ async fn run_preview_for_project(markdown_path: &Path) -> Result<()> {
 
 fn run_clear_cache(markdown_path: &Path) -> Result<()> {
     use crate::video::config::VideoDirectories;
-    use crate::video::support::utils::compute_file_hash;
 
     match confirm_action(
-        "Delete all cached files for this project?",
+        "Delete cached files for this project’s recordings?",
         "Delete",
         "Cancel",
     )? {
@@ -422,32 +400,36 @@ fn run_clear_cache(markdown_path: &Path) -> Result<()> {
         _ => return Ok(()),
     }
 
-    let contents = fs::read_to_string(markdown_path)?;
-    let doc = parse_video_document(&contents, markdown_path)?;
+    let project_dir = markdown_path
+        .parent()
+        .context("Project has no parent directory")?;
+    let doc = render::load_video_document(markdown_path)?;
     let directories = VideoDirectories::new()?;
+    let mut cleared = 0;
+    let mut unavailable = Vec::new();
 
-    let mut cleared_count = 0;
     for source in &doc.metadata.sources {
-        if let Ok(hash) = compute_file_hash(&source.source) {
-            let cache_paths = directories.cache_paths(
-                &hash,
-                crate::video::transcript_language::TranscriptLanguage::En,
-            );
-            let transcript_dir = cache_paths.transcript_dir();
-
-            if transcript_dir.exists() {
-                fs::remove_dir_all(transcript_dir)?;
-                cleared_count += 1;
+        let path = project_dir.join(&source.source);
+        match crate::video::support::utils::compute_file_hash(&path) {
+            Ok(hash) => {
+                let cache_dir = directories.source_cache_dir(&hash);
+                match fs::remove_dir_all(&cache_dir) {
+                    Ok(()) => cleared += 1,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        return Err(error).with_context(|| {
+                            format!("Failed to clear recording cache at {}", cache_dir.display())
+                        });
+                    }
+                }
             }
+            Err(error) => unavailable.push(format!("{error:#}")),
         }
     }
 
-    if cleared_count > 0 {
-        FzfWrapper::message(&format!("Cleared cache for {} source(s)", cleared_count))?;
-    } else {
-        FzfWrapper::message("No cache directories found")?;
-    }
-
+    let mut lines = vec![format!("Cleared cache for {cleared} recording(s).")];
+    lines.extend(unavailable);
+    show_report_dialog("Clear Cache", lines)?;
     Ok(())
 }
 
@@ -589,13 +571,7 @@ fn resolve_default_source_path(markdown_path: &Path, project_dir: &Path) -> Resu
     let source =
         crate::video::render::find_default_source(&document.metadata, &document.metadata.sources)?;
 
-    let source_path = if source.source.is_absolute() {
-        source.source.clone()
-    } else {
-        project_dir.join(&source.source)
-    };
-
-    Ok(source_path)
+    Ok(project_dir.join(&source.source))
 }
 
 fn format_render_duration(duration: std::time::Duration) -> String {
@@ -783,4 +759,60 @@ fn run_edit_for_project(markdown_path: &Path) -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::dot::test_util::EnvGuard;
+    use crate::menu_utils::{MockQueue, scripted_responses_remaining};
+    use crate::video::config::VideoDirectories;
+    use crate::video::support::utils::compute_file_hash;
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn clear_cache_resolves_sources_from_project_directory() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let _cache = EnvGuard::set("XDG_CACHE_HOME", temp.path().join("cache"));
+        let _data = EnvGuard::set("XDG_DATA_HOME", temp.path().join("data"));
+        let project_dir = temp.path().join("project");
+        fs::create_dir(&project_dir)?;
+
+        let recording = project_dir.join("recording.mp4");
+        fs::write(&recording, b"recording")?;
+        let other_recording = temp.path().join("recording.mp4");
+        fs::write(&other_recording, b"another recording")?;
+
+        let directories = VideoDirectories::new()?;
+        let cache_dir = directories.source_cache_dir(&compute_file_hash(&recording)?);
+        let other_cache_dir = directories.source_cache_dir(&compute_file_hash(&other_recording)?);
+        fs::create_dir(&cache_dir)?;
+        fs::create_dir(&other_cache_dir)?;
+        fs::write(project_dir.join("transcript.json"), b"transcript")?;
+
+        let project = project_dir.join("edit.video.md");
+        fs::write(
+            &project,
+            "---\nsources:\n  - id: a\n    source: recording.mp4\n    transcript: transcript.json\n---\n",
+        )?;
+        let shortcut = temp.path().join("edit.video.md");
+        std::os::unix::fs::symlink(&project, &shortcut)?;
+
+        let _menu = MockQueue::new()
+            .select_index(5)
+            .confirm_yes()
+            .message_ack()
+            .cancel_selection()
+            .guard();
+        open_project_for_path(&shortcut).await?;
+
+        assert_eq!(scripted_responses_remaining(), 0);
+        assert!(!cache_dir.exists());
+        assert!(other_cache_dir.is_dir());
+        assert_eq!(
+            fs::read(project_dir.join("transcript.json"))?,
+            b"transcript"
+        );
+        Ok(())
+    }
 }

@@ -4,8 +4,8 @@
 //! (denoise + restoration) using MossFormer2_SE_48K, followed by the same
 //! boundary-safe podcast mastering step as the Local backend.
 //!
-//! The heavy Python stack (torch + clearvoice) runs via `uv run --with`,
-//! matching the Granite/whisperx driver pattern. Model checkpoints are
+//! The Python dependencies (torch and ClearVoice) run via `uv run --with`.
+//! Model checkpoints are
 //! auto-downloaded from Hugging Face into `<models>/checkpoints` on first use.
 //!
 //! Pipeline (voice stem, before music is mixed):

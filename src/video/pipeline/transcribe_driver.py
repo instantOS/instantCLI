@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Granite Speech transcription driver for `ins video`.
+"""Local transcribe.cpp driver for `ins video`.
 
-Runs a Granite Speech 4.1 GGUF through the transcribe.cpp Python bindings and
-writes WhisperX-shaped JSON ({"segments": [{"start", "end", "text",
+Runs a GGUF through the transcribe.cpp Python bindings and
+writes WhisperX-compatible transcript JSON ({"segments": [{"start", "end", "text",
 "words": [{"word", "start", "end"}]}]}) so ins's existing transcript parser
-(parse_whisper_json) consumes it unchanged.
+(parse_transcript_json) consumes it unchanged.
 
 CLI:
-    granite_driver.py --model MODEL.gguf --wav IN.wav --out OUT.json
+    transcribe_driver.py --model MODEL.gguf --wav IN.wav --out OUT.json
                      [--language en|de|...] [--window-ms N] [--backend auto]
 
 Progress is reported on stderr as `TC_PROGRESS <done_ms> <total_ms>` lines
@@ -198,7 +198,7 @@ def transcribe_window(session, pcm, language: str | None, off_samples: int = 0):
 
 
 def result_to_segments(result: tc.Result, off_ms: int) -> list[dict]:
-    """Convert one window's Result into whisperx-shaped segments (seconds)."""
+    """Convert one inference result to transcript segments with times in seconds."""
     segments = []
     for seg in result.segments:
         words = result.words[seg.first_word : seg.first_word + seg.n_words]
@@ -222,6 +222,36 @@ def result_to_segments(result: tc.Result, off_ms: int) -> list[dict]:
             }
         )
     return segments
+
+
+def transcribe_granite(session, pcm, language, window_ms, total_ms):
+    window_ms = window_ms or 200000
+    window_ms = max(1000, min(window_ms, 600000))
+    win = window_ms * SAMPLE_RATE // 1000
+
+    all_segments = []
+    windows = speech_windows(pcm)
+    sys.stderr.write(
+        f"TC_VAD speech_islands={len(windows)} "
+        f"covered_ms={sum(end - start for start, end, _, _ in windows) * 1000 // SAMPLE_RATE}\n"
+    )
+    sys.stderr.flush()
+    for island_start, island_end, speech_start, speech_end in windows:
+        island_segments = []
+        for t0 in range(island_start, island_end, win):
+            t1 = min(t0 + win, island_end)
+            if t1 <= t0:
+                break
+            results = transcribe_window(session, pcm[t0:t1], language)
+            for result, local_off in results:
+                off_ms = (t0 + local_off) * 1000 // SAMPLE_RATE
+                island_segments.extend(result_to_segments(result, off_ms))
+            progress(t1 * 1000 // SAMPLE_RATE, total_ms)
+        align_segments_to_speech_boundaries(
+            island_segments, speech_start, speech_end
+        )
+        all_segments.extend(island_segments)
+    return all_segments
 
 
 def main() -> int:
@@ -257,33 +287,19 @@ def main() -> int:
                 f"{sorted(caps.languages)}; transcribing anyway\n"
             )
 
-        window_ms = args.window_ms or caps.max_audio_ms or 200000
-        window_ms = max(1000, min(window_ms, 600000))
-        win = window_ms * SAMPLE_RATE // 1000
-
-        all_segments = []
         with model.session(n_threads=args.threads) as session:
-            windows = speech_windows(pcm)
-            sys.stderr.write(
-                f"TC_VAD speech_islands={len(windows)} "
-                f"covered_ms={sum(end - start for start, end, _, _ in windows) * 1000 // SAMPLE_RATE}\n"
-            )
-            sys.stderr.flush()
-            for island_start, island_end, speech_start, speech_end in windows:
-                island_segments = []
-                for t0 in range(island_start, island_end, win):
-                    t1 = min(t0 + win, island_end)
-                    if t1 <= t0:
-                        break
-                    results = transcribe_window(session, pcm[t0:t1], args.language)
-                    for result, local_off in results:
-                        off_ms = (t0 + local_off) * 1000 // SAMPLE_RATE
-                        island_segments.extend(result_to_segments(result, off_ms))
-                    progress(t1 * 1000 // SAMPLE_RATE, total_ms)
-                align_segments_to_speech_boundaries(
-                    island_segments, speech_start, speech_end
+            if model.arch == "cohere_v2":
+                # Cohere splits long audio at low-energy points and reports
+                # source-relative word times. Granite's rescaling would move them.
+                result = session.run(
+                    pcm, language=args.language,
+                    timestamps="word", transcript_style="verbatim",
                 )
-                all_segments.extend(island_segments)
+                all_segments = result_to_segments(result, 0)
+            else:
+                all_segments = transcribe_granite(
+                    session, pcm, args.language, args.window_ms, total_ms
+                )
             progress(total_ms, total_ms)
 
     out = {"segments": all_segments}

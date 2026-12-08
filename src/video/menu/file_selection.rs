@@ -6,7 +6,9 @@ use crate::menu_utils::{FilePickerScope, Header, HeaderBuilder, PathInputBuilder
 use crate::ui::nerd_font::NerdFont;
 use crate::video::document::{frontmatter::split_frontmatter, parse_video_document};
 
-use super::types::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
+use crate::video::support::utils::AUDIO_EXTENSIONS;
+
+use super::types::VIDEO_EXTENSIONS;
 
 pub fn is_video_or_audio_file(path: &Path) -> bool {
     let ext = path
@@ -18,15 +20,6 @@ pub fn is_video_or_audio_file(path: &Path) -> bool {
         Some(e) => VIDEO_EXTENSIONS.contains(&e.as_str()) || AUDIO_EXTENSIONS.contains(&e.as_str()),
         None => false,
     }
-}
-
-pub fn compute_default_output_path(video_path: &Path) -> PathBuf {
-    let parent = video_path.parent().unwrap_or(Path::new("."));
-    let stem = video_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("video");
-    parent.join(format!("{stem}.video.md"))
 }
 
 pub fn select_video_file_with_suggestions(
@@ -55,7 +48,7 @@ pub fn select_transcript_file() -> Result<Option<PathBuf>> {
     let header = HeaderBuilder::new(NerdFont::FileText, "Select transcript file").build();
     let manual_prompt = format!("{} Enter transcript path:", char::from(NerdFont::Edit));
     let picker_hint = format!(
-        "{} Select a transcript file (WhisperX JSON)",
+        "{} Select a timestamped JSON transcript",
         char::from(NerdFont::Info)
     );
 
