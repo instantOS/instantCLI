@@ -5,15 +5,18 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result};
 use instantos_terminal::Launcher;
 
-use crate::game::config::{InstallationsConfig, PathContentKind};
+use crate::game::config::{
+    GameInstallation, InstallationsConfig, InstantGameConfig, PathContentKind,
+};
 use crate::game::games::GameManager;
 use crate::game::games::remove::{RemovalOutcome, remove_tracked_game};
+use crate::game::launch_command::LaunchCommand;
 use crate::game::operations::sync::sync_game_saves;
 use crate::game::operations::{desktop, launch_game, steam};
-use crate::game::platforms::LaunchCommandBuilderContext;
+use crate::game::platforms::{LaunchCommandBuilderContext, build_switch_launch_from_save};
 use crate::game::{restic, setup};
 use crate::menu::protocol::FzfPreview;
-use crate::menu_utils::{ConfirmResult, FzfSelectable, FzfWrapper, HeaderBuilder};
+use crate::menu_utils::{ConfirmResult, DialogOutcome, FzfSelectable, FzfWrapper, HeaderBuilder};
 use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
 use crate::ui::preview::PreviewBuilder;
@@ -192,6 +195,18 @@ fn ensure_launch_command(game_name: &str, state: &GameState) -> Result<Option<St
         return Ok(Some(command.to_string()));
     }
 
+    let owner = state.game_config.owner_id(game_name);
+    if let Ok(saves) = state.installations.owner_saves(&owner)
+        && let Some(result) = build_switch_launch_from_save(saves.save_path.as_path())?
+    {
+        return match result {
+            DialogOutcome::Submitted(command) => {
+                save_switch_launch_command(game_name, state, command).map(Some)
+            }
+            DialogOutcome::Cancelled => Ok(None),
+        };
+    }
+
     let installation = state
         .installations
         .installations
@@ -233,6 +248,43 @@ fn ensure_launch_command(game_name: &str, state: &GameState) -> Result<Option<St
     ))?;
 
     Ok(Some(command.to_string()))
+}
+
+fn save_switch_launch_command(
+    game_name: &str,
+    state: &GameState,
+    command: LaunchCommand,
+) -> Result<String> {
+    let owner = state.game_config.owner_id(game_name);
+    let _lock = crate::game::save_runtime::SaveLock::owner(&owner)?;
+    let config = InstantGameConfig::load()?;
+    anyhow::ensure!(
+        config.owner_id(game_name) == owner
+            && config
+                .games
+                .iter()
+                .any(|game| game.name.0 == game_name && game.launch_command.is_none()),
+        "Game configuration changed while choosing a launch command. Open the game menu and retry."
+    );
+    let rendered = command.to_string();
+    let mut local = state.installations.clone();
+    if let Some(installation) = local
+        .installations
+        .iter_mut()
+        .find(|installation| installation.game_name.0 == game_name)
+    {
+        installation.launch_command = Some(command);
+    } else {
+        local.installations.push(GameInstallation {
+            game_name: game_name.into(),
+            saves: None,
+            launch_command: Some(command),
+            dependencies: Vec::new(),
+        });
+    }
+    config.validate_ownership(&local)?;
+    local.save()?;
+    Ok(rendered)
 }
 
 fn handle_steam_action(game_name: &str, launch_cmd: &str) -> Result<()> {
@@ -620,7 +672,108 @@ fn open_directory_with_xdg_open(path: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use crate::common::TildePath;
+    use crate::dot::test_util::EnvGuard;
     use crate::game::config::{Game, GameInstallation, InstallationsConfig, InstantGameConfig};
+    use crate::game::launch_command::{EmulatorPlatform, LaunchCommandKind};
+    use crate::menu_utils::{MockQueue, scripted_responses_remaining};
+
+    #[test]
+    #[serial_test::serial]
+    fn switch_save_launch_confirms_matches_and_saves_the_chosen_rom_on_this_device() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        let _home = EnvGuard::set("HOME", home);
+        let _config_home = EnvGuard::set("XDG_CONFIG_HOME", home.join(".config"));
+        let launcher = home.join("Applications/Eden.AppImage");
+        std::fs::create_dir_all(launcher.parent().context("No launcher directory")?)?;
+        std::fs::write(&launcher, "")?;
+        let save_dir =
+            home.join(".local/share/eden/nand/user/save/0000000000000000/profile/0100000000001abc");
+        std::fs::create_dir_all(&save_dir)?;
+        let rom_dir = home.join("Switch Games");
+        std::fs::create_dir_all(&rom_dir)?;
+        let first = rom_dir.join("First [0100000000001ABC].xci");
+        let second = rom_dir.join("Second [0100000000001ABC].nsp");
+        std::fs::write(&first, "")?;
+        let untagged = rom_dir.join("Another title.xci");
+        std::fs::write(&untagged, "")?;
+        let eden_config = home.join(".config/eden");
+        std::fs::create_dir_all(&eden_config)?;
+        std::fs::write(
+            eden_config.join("qt-config.ini"),
+            format!(
+                "[Paths]\nrecentFiles={}\ngamedirs\\1\\path={}\n",
+                first.display(),
+                rom_dir.display()
+            ),
+        )?;
+
+        let name = "My renamed game";
+        let fixture = game_state_with_path(name, save_dir.clone(), PathContentKind::Directory);
+        fixture.game_config.save()?;
+        fixture.installations.save()?;
+        let state = GameState::load(name)?;
+        {
+            let _mock = MockQueue::new().confirm_cancelled().guard();
+            assert!(ensure_launch_command(name, &state)?.is_none());
+            assert!(GameState::load(name)?.launch_command.is_none());
+            assert_eq!(scripted_responses_remaining(), 0);
+        }
+        {
+            let _mock = MockQueue::new().confirm_yes().guard();
+            let command = ensure_launch_command(name, &state)?.context("No command configured")?;
+            assert!(command.contains("First [0100000000001ABC].xci"));
+            assert_eq!(scripted_responses_remaining(), 0);
+        }
+
+        // Reset the local command and add another match. The existing picker
+        // should offer both matches, even though a different ROM sorts before them.
+        let mut local = InstallationsConfig::load()?;
+        local.installations[0].launch_command = None;
+        local.save()?;
+        std::fs::write(&second, "")?;
+        let state = GameState::load(name)?;
+        {
+            let _mock = MockQueue::new()
+                .select_index(1)
+                .confirm_no()
+                .confirm_yes()
+                .checklist_confirm(vec![])
+                .guard();
+            ensure_launch_command(name, &state)?.context("No command configured")?;
+            assert_eq!(scripted_responses_remaining(), 0);
+        }
+        let mut local = InstallationsConfig::load()?;
+        let installation = &local.installations[0];
+        let command = installation
+            .launch_command
+            .as_ref()
+            .context("No override")?;
+        assert!(matches!(
+            &command.kind,
+            LaunchCommandKind::Emulator(emulator)
+                if emulator.platform == EmulatorPlatform::Eden && emulator.game == second
+        ));
+        assert_eq!(installation.owned()?.save_path.as_path(), save_dir);
+        assert!(InstantGameConfig::load()?.games[0].launch_command.is_none());
+
+        // Untagged ROMs remain selectable when no title ID matches.
+        local.installations[0].launch_command = None;
+        local.save()?;
+        std::fs::remove_file(first)?;
+        std::fs::remove_file(second)?;
+        let _mock = MockQueue::new()
+            .select_index(0)
+            .confirm_no()
+            .confirm_yes()
+            .checklist_confirm(vec![])
+            .guard();
+        let command = ensure_launch_command(name, &GameState::load(name)?)?
+            .context("No command configured for the selected ROM")?;
+        assert!(command.contains(untagged.to_str().context("Invalid test ROM path")?));
+        assert_eq!(scripted_responses_remaining(), 0);
+        Ok(())
+    }
 
     fn game_state_with_path(name: &str, path: PathBuf, kind: PathContentKind) -> GameState {
         let mut game_config = InstantGameConfig::default();

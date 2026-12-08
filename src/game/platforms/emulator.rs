@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
@@ -12,6 +12,7 @@ use crate::ui::nerd_font::NerdFont;
 
 use super::LaunchCommandBuilderContext;
 use super::appimage_finder::find_appimages;
+use super::discovery::{DiscoveryLaunchHint, EmulatorSaveSource, switch};
 use super::flatpak::is_flatpak_app_installed;
 use super::prompts::{
     FileSelectionPrompt, ask_fullscreen, confirm_value, select_file_with_validation,
@@ -139,6 +140,63 @@ pub(super) fn build_command(
     platform: EmulatorPlatform,
     context: Option<&LaunchCommandBuilderContext>,
 ) -> Result<Option<LaunchCommand>> {
+    build_with_rom_suggestions(platform, context, None)
+}
+
+/// A recognized save path opens Switch setup. An unrecognized path uses the
+/// caller's regular launch command builder.
+pub(crate) fn build_switch_launch_from_save(
+    save_path: &Path,
+) -> Result<Option<DialogOutcome<LaunchCommand>>> {
+    let Some(candidates) = switch::rom_candidates_for_save(save_path) else {
+        return Ok(None);
+    };
+    let switch::SaveRomCandidates {
+        platform,
+        title_id,
+        matching,
+        other,
+    } = candidates;
+    let hint = DiscoveryLaunchHint::Emulator {
+        platform,
+        source: EmulatorSaveSource::Native,
+        game: match matching.as_slice() {
+            [rom] => Some(rom.clone()),
+            _ => None,
+        },
+    };
+    if let Some(command) = hint.prefilled_command()? {
+        match FzfWrapper::builder()
+            .gamepad_navigation(true)
+            .confirm(&format!(
+                "Found a {} ROM for save title ID {title_id}.\n\n{command}\n\nUse this launch command?",
+                platform.name()
+            ))
+            .confirm_dialog()?
+        {
+            ConfirmResult::Yes => return Ok(Some(DialogOutcome::Submitted(command))),
+            ConfirmResult::Cancelled => return Ok(Some(DialogOutcome::Cancelled)),
+            ConfirmResult::No => {}
+        }
+    }
+
+    let mut context = LaunchCommandBuilderContext::default();
+    context.add_discovery_hint(Some(&hint));
+    let suggestions = if matching.is_empty() { other } else { matching };
+    let command = build_with_rom_suggestions(platform, Some(&context), Some(suggestions))?
+        .map(super::apply_launch_wrappers)
+        .transpose()?;
+    Ok(Some(match command {
+        Some(command) => DialogOutcome::Submitted(command),
+        None => DialogOutcome::Cancelled,
+    }))
+}
+
+fn build_with_rom_suggestions(
+    platform: EmulatorPlatform,
+    context: Option<&LaunchCommandBuilderContext>,
+    suggested_roms: Option<Vec<PathBuf>>,
+) -> Result<Option<LaunchCommand>> {
     let Some(launcher) = select_launcher(platform, context)? else {
         return Ok(None);
     };
@@ -152,10 +210,10 @@ pub(super) fn build_command(
     if let Some(path) = context.and_then(|ctx| ctx.executable_path.as_ref()) {
         prompt = prompt.start_path(path);
     }
-    if matches!(platform, EmulatorPlatform::Eden | EmulatorPlatform::Lichii) {
-        prompt = prompt.suggested_paths(super::discovery::switch::collect_configured_rom_files(
-            platform,
-        ));
+    if let Some(roms) = suggested_roms {
+        prompt = prompt.suggested_paths(roms);
+    } else if matches!(platform, EmulatorPlatform::Eden | EmulatorPlatform::Lichii) {
+        prompt = prompt.suggested_paths(switch::collect_configured_rom_files(platform));
     }
     let Some(game) = select_file_with_validation(prompt, |path| {
         validate_game_file(path, platform.name(), platform.extensions())

@@ -32,6 +32,7 @@ use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
 use crate::ui::preview::PreviewBuilder;
 
+pub(crate) use emulator::build_switch_launch_from_save;
 pub use steam_launcher::SteamBuilder;
 pub use umu::UmuBuilder;
 
