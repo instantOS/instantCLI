@@ -28,6 +28,7 @@ impl CheckRegistry {
         registry.register::<SwapCheck>("swap");
         registry.register::<ClockSynchronizationCheck>("clock-sync");
         registry.register::<PendingUpdatesCheck>("pending-updates");
+        registry.register::<KernelRebootCheck>("kernel-reboot");
         registry.register::<SmartHealthCheck>("smart-health");
         registry.register::<PacmanDbSyncCheck>("pacman-db-sync");
         registry.register::<SwayDisplayCheck>("sway-display");
