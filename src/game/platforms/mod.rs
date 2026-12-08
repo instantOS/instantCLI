@@ -37,6 +37,7 @@ pub use umu::UmuBuilder;
 
 #[derive(Debug, Clone, Default)]
 pub struct LaunchCommandBuilderContext {
+    existing_launch_command: Option<String>,
     pub save_path: Option<PathBuf>,
     pub executable_path: Option<PathBuf>,
     pub presets: Vec<LaunchCommandBuilderPreset>,
@@ -67,6 +68,7 @@ impl LaunchCommandBuilderContext {
         existing_launch_command: Option<&LaunchCommand>,
     ) -> Self {
         let mut context = Self {
+            existing_launch_command: existing_launch_command.map(ToString::to_string),
             save_path: save_path.map(Path::to_path_buf),
             executable_path: None,
             presets: Vec::new(),
@@ -541,7 +543,9 @@ fn build_selected_launcher(
     context: Option<&LaunchCommandBuilderContext>,
 ) -> Result<Option<LaunchCommand>> {
     let command = match launcher_type {
-        LauncherType::Manual => prompt_manual_command(),
+        LauncherType::Manual => {
+            prompt_manual_command(context.and_then(|ctx| ctx.existing_launch_command.as_deref()))
+        }
         LauncherType::Executable => prompt_executable_command(context),
         LauncherType::UmuRun => UmuBuilder::build_command(context),
         LauncherType::Steam => SteamBuilder::build_command(context.and_then(|ctx| {
@@ -655,6 +659,37 @@ mod tests {
     }
 
     #[test]
+    fn manual_entry_prefills_the_existing_launch_command() -> Result<()> {
+        let command = LaunchCommand::from_shell_or_manual("steam steam://rungameid/12345");
+        let context = LaunchCommandBuilderContext::from_game(None, Some(&command));
+        let manual = build_launcher_items(Some(&context), false)
+            .iter()
+            .position(|item| item.launcher == LauncherType::Manual)
+            .context("Launcher menu has no Manual Entry")?;
+
+        {
+            let _guard = MockQueue::new()
+                .select_index(manual)
+                .input_string(command.to_string())
+                .guard();
+            assert!(build_launch_command_with_context(Some(&context))?.is_none());
+            assert_eq!(scripted_responses_remaining(), 0);
+        }
+
+        let edited = "./launch-game --fullscreen";
+        let _guard = MockQueue::new()
+            .select_index(manual)
+            .input_string(edited)
+            .checklist_confirm(vec![])
+            .guard();
+        let result = build_launch_command_with_context(Some(&context))?
+            .context("Edited command was not returned")?;
+        assert_eq!(result.to_string(), edited);
+        assert_eq!(scripted_responses_remaining(), 0);
+        Ok(())
+    }
+
+    #[test]
     fn emulator_choices_keep_distinct_icons_and_recommendations() {
         let dolphin = launcher_display(LauncherType::Emulator(EmulatorPlatform::Dolphin), true);
         let pcsx2 = launcher_display(LauncherType::Emulator(EmulatorPlatform::Pcsx2), false);
@@ -763,8 +798,8 @@ mod tests {
 }
 
 /// Prompt user to manually enter a launch command
-fn prompt_manual_command() -> Result<Option<LaunchCommand>> {
-    let prompt = TextEditPrompt::new("Launch command", None)
+fn prompt_manual_command(current: Option<&str>) -> Result<Option<LaunchCommand>> {
+    let prompt = TextEditPrompt::new("Launch command", current)
         .header("Enter the launch command")
         .ghost("e.g., flatpak run com.valvesoftware.Steam -applaunch 12345");
 
