@@ -1,4 +1,4 @@
-use super::{CheckStatus, DoctorCheck, PrivilegeLevel};
+use super::{CheckStatus, DoctorCheck, PrivilegeLevel, is_container};
 use anyhow::Result;
 use async_trait::async_trait;
 use std::path::Path;
@@ -33,11 +33,6 @@ fn parse_fzf_version(version_output: &str) -> Option<(u32, u32, u32)> {
 /// Compare two version tuples
 fn version_meets_minimum(version: (u32, u32, u32), minimum: (u32, u32, u32)) -> bool {
     version >= minimum
-}
-
-/// Check if we're running inside a container
-fn is_container() -> bool {
-    Path::new("/.dockerenv").exists() || Path::new("/run/.containerenv").exists()
 }
 
 #[async_trait]
