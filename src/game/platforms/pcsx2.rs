@@ -6,6 +6,54 @@ use anyhow::{Context, Result, ensure};
 
 use crate::game::ownership::normalized_path;
 
+use super::discovery::EmulatorSaveSource;
+
+pub(super) struct Installation {
+    pub source: EmulatorSaveSource,
+    pub root: PathBuf,
+    pub legacy_cache: Option<PathBuf>,
+}
+
+pub(super) fn installations() -> Result<[Installation; 2]> {
+    let home = dirs::home_dir().context("Cannot locate home directory")?;
+    let native = dirs::config_dir().context("Cannot locate configuration directory")?;
+    let flatpak = home.join(".var/app/net.pcsx2.PCSX2");
+    Ok([
+        Installation {
+            source: EmulatorSaveSource::Native,
+            root: native.join("PCSX2"),
+            legacy_cache: dirs::cache_dir().map(|path| path.join("PCSX2")),
+        },
+        Installation {
+            source: EmulatorSaveSource::Flatpak,
+            root: flatpak.join("config/PCSX2"),
+            legacy_cache: Some(flatpak.join("cache/PCSX2")),
+        },
+    ])
+}
+
+pub(super) fn installations_for_saves(path: &Path) -> Vec<Installation> {
+    let Ok(path) = normalized_path(path) else {
+        return Vec::new();
+    };
+    let installations = match installations() {
+        Ok(installations) => installations,
+        Err(error) => {
+            log::debug!(target: "pcsx2", "Locating installations: {error:#}");
+            return Vec::new();
+        }
+    };
+    installations.into_iter()
+        .filter(|installation| match configured_card_directory(&installation.root) {
+            Ok(cards) => path.starts_with(cards),
+            Err(error) => {
+                log::debug!(target: "pcsx2", "Reading card directory at {}: {error:#}", installation.root.display());
+                false
+            }
+        })
+        .collect()
+}
+
 #[derive(Default)]
 pub(crate) struct Settings {
     entries: BTreeMap<(String, String), Vec<String>>,

@@ -13,7 +13,7 @@ use crate::game::games::remove::{RemovalOutcome, remove_tracked_game};
 use crate::game::launch_command::LaunchCommand;
 use crate::game::operations::sync::sync_game_saves;
 use crate::game::operations::{desktop, launch_game, steam};
-use crate::game::platforms::{LaunchCommandBuilderContext, build_switch_launch_from_save};
+use crate::game::platforms::{LaunchCommandBuilderContext, build_emulator_launch_from_save};
 use crate::game::{restic, setup};
 use crate::menu::protocol::FzfPreview;
 use crate::menu_utils::{ConfirmResult, DialogOutcome, FzfSelectable, FzfWrapper, HeaderBuilder};
@@ -197,11 +197,11 @@ fn ensure_launch_command(game_name: &str, state: &GameState) -> Result<Option<St
 
     let owner = state.game_config.owner_id(game_name);
     if let Ok(saves) = state.installations.owner_saves(&owner)
-        && let Some(result) = build_switch_launch_from_save(saves.save_path.as_path())?
+        && let Some(result) = build_emulator_launch_from_save(saves.save_path.as_path())?
     {
         return match result {
             DialogOutcome::Submitted(command) => {
-                save_switch_launch_command(game_name, state, command).map(Some)
+                save_device_launch_command(game_name, state, command).map(Some)
             }
             DialogOutcome::Cancelled => Ok(None),
         };
@@ -250,7 +250,7 @@ fn ensure_launch_command(game_name: &str, state: &GameState) -> Result<Option<St
     Ok(Some(command.to_string()))
 }
 
-fn save_switch_launch_command(
+fn save_device_launch_command(
     game_name: &str,
     state: &GameState,
     command: LaunchCommand,
@@ -676,6 +676,132 @@ mod tests {
     use crate::game::config::{Game, GameInstallation, InstallationsConfig, InstantGameConfig};
     use crate::game::launch_command::{EmulatorPlatform, LaunchCommandKind};
     use crate::menu_utils::{MockQueue, scripted_responses_remaining};
+
+    #[test]
+    #[serial_test::serial]
+    fn pcsx2_launch_uses_the_selected_installations_discs_and_accepts_manual_paths() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        use crate::game::config::{OwnedSaves, SaveGroupBinding, SharedSaveGroup};
+        use crate::game::launch_command::EmulatorLauncher;
+
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        let _home = EnvGuard::set("HOME", home);
+        let _config_home = EnvGuard::set("XDG_CONFIG_HOME", home.join(".config"));
+        let bin = home.join("bin");
+        std::fs::create_dir(&bin)?;
+        let _path = EnvGuard::set("PATH", &bin);
+        let flatpak = bin.join("flatpak");
+        std::fs::write(&flatpak, "#!/bin/sh\nprintf '%s\\n' net.pcsx2.PCSX2\n")?;
+        std::fs::set_permissions(&flatpak, std::fs::Permissions::from_mode(0o755))?;
+        let applications = home.join("Applications");
+        std::fs::create_dir(&applications)?;
+        std::fs::write(applications.join("pcsx2-qt.AppImage"), "")?;
+
+        let cards = home.join("Shared Cards");
+        std::fs::create_dir(&cards)?;
+        let card = cards.join("Shared.ps2");
+        std::fs::write(&card, "")?;
+        let manual = home.join("Manual.chd");
+        std::fs::write(&manual, "")?;
+        for (root, rom_dir, filename) in [
+            (".config/PCSX2", "native-games", "Native.iso"),
+            (
+                ".var/app/net.pcsx2.PCSX2/config/PCSX2",
+                "flatpak-games",
+                "Flatpak.chd",
+            ),
+        ] {
+            let ini = home.join(root).join("inis");
+            let rom_dir = home.join(rom_dir);
+            std::fs::create_dir_all(&ini)?;
+            std::fs::create_dir(&rom_dir)?;
+            std::fs::write(rom_dir.join(filename), "")?;
+            std::fs::write(
+                ini.join("PCSX2.ini"),
+                format!(
+                    "[Folders]\nMemoryCards = {}\n[GameList]\nPaths = {}\n",
+                    cards.display(),
+                    rom_dir.display()
+                ),
+            )?;
+        }
+
+        let name = "Tracked PS2 game";
+        let mut game = Game::new(name);
+        game.save_group = Some("shared".into());
+        InstantGameConfig {
+            games: vec![game],
+            save_groups: vec![SharedSaveGroup {
+                id: "shared".into(),
+                name: "Shared PS2 card".into(),
+            }],
+            ..Default::default()
+        }
+        .save()?;
+        InstallationsConfig {
+            save_groups: vec![SaveGroupBinding {
+                id: "shared".into(),
+                saves: OwnedSaves::new(TildePath::new(card.clone()), PathContentKind::File),
+            }],
+            ..Default::default()
+        }
+        .save()?;
+
+        let state = GameState::load(name)?;
+        {
+            let _mock = MockQueue::new().select_index(1).cancel_selection().guard();
+            assert!(ensure_launch_command(name, &state)?.is_none());
+            assert!(InstallationsConfig::load()?.installations.is_empty());
+            assert_eq!(scripted_responses_remaining(), 0);
+        }
+        {
+            let _mock = MockQueue::new()
+                .select_index(1)
+                .select_index(0)
+                .confirm_yes()
+                .confirm_no()
+                .confirm_yes()
+                .checklist_confirm(vec![])
+                .guard();
+            ensure_launch_command(name, &state)?.context("No command configured")?;
+            assert_eq!(scripted_responses_remaining(), 0);
+        }
+        let local = InstallationsConfig::load()?;
+        let installation = &local.installations[0];
+        let command = installation
+            .launch_command
+            .as_ref()
+            .context("No override")?;
+        assert!(matches!(
+            &command.kind,
+            LaunchCommandKind::Emulator(emulator)
+                if matches!(emulator.launcher, EmulatorLauncher::Flatpak { .. })
+                    && emulator.game == home.join("flatpak-games/Flatpak.chd")
+        ));
+        assert!(installation.saves.is_none());
+        assert_eq!(local.save_groups[0].saves.save_path.as_path(), card);
+
+        let _mock = MockQueue::new()
+            .select_index(0)
+            .select_index(2)
+            .input_string(manual.to_string_lossy())
+            .confirm_yes()
+            .confirm_no()
+            .confirm_yes()
+            .checklist_confirm(vec![])
+            .guard();
+        let outcome = build_emulator_launch_from_save(&card)?;
+        assert!(matches!(
+            outcome,
+            Some(DialogOutcome::Submitted(command)) if matches!(
+                &command.kind, LaunchCommandKind::Emulator(emulator) if emulator.game == manual
+            )
+        ));
+        assert_eq!(scripted_responses_remaining(), 0);
+        Ok(())
+    }
 
     #[test]
     #[serial_test::serial]

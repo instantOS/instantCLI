@@ -8,7 +8,7 @@ pub mod epic;
 pub mod faugus;
 mod launch_hint;
 pub(crate) mod memcard;
-mod pcsx2;
+pub(super) mod pcsx2;
 pub(crate) mod prefix;
 pub mod steam;
 pub(super) mod switch;

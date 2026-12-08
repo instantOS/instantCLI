@@ -32,7 +32,6 @@ use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
 use crate::ui::preview::PreviewBuilder;
 
-pub(crate) use emulator::build_switch_launch_from_save;
 pub use steam_launcher::SteamBuilder;
 pub use umu::UmuBuilder;
 
@@ -508,6 +507,15 @@ pub fn build_launch_command_with_context(
     };
 
     build_selected_launcher(launcher_type, context)
+}
+
+pub(crate) fn build_emulator_launch_from_save(
+    path: &Path,
+) -> Result<Option<DialogOutcome<LaunchCommand>>> {
+    match emulator::build_switch_launch_from_save(path)? {
+        Some(outcome) => Ok(Some(outcome)),
+        None => emulator::build_pcsx2_launch_from_save(path),
+    }
 }
 
 /// Creation flows distinguish skipping the optional command from canceling

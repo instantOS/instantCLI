@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use crate::game::launch_command::{
     EmulatorLaunchCommand, EmulatorLauncher, EmulatorOptions, EmulatorPlatform, LaunchCommand,
@@ -79,6 +79,7 @@ impl FzfSelectable for LauncherItem {
 fn select_launcher(
     platform: EmulatorPlatform,
     context: Option<&LaunchCommandBuilderContext>,
+    save_sources: &[EmulatorSaveSource],
 ) -> Result<Option<EmulatorLauncher>> {
     let mut launchers = detected_launchers(platform)?;
     if let Some((existing_platform, launcher)) =
@@ -92,15 +93,17 @@ fn select_launcher(
     {
         launchers.insert(0, launcher.clone());
     }
-    if let Some(super::discovery::DiscoveryLaunchHint::Emulator {
-        platform: hinted_platform,
-        source,
-        ..
-    }) = context.and_then(|ctx| ctx.discovery_hint.as_ref())
-        && *hinted_platform == platform
-    {
-        launchers.retain(|launcher| source.matches(launcher));
-        if launchers.is_empty() && *source == super::discovery::EmulatorSaveSource::Flatpak {
+    let save_sources = match context.and_then(|ctx| ctx.discovery_hint.as_ref()) {
+        Some(DiscoveryLaunchHint::Emulator {
+            platform: hinted_platform,
+            source,
+            ..
+        }) if *hinted_platform == platform => std::slice::from_ref(source),
+        _ => save_sources,
+    };
+    if !save_sources.is_empty() {
+        launchers.retain(|launcher| save_sources.iter().any(|source| source.matches(launcher)));
+        if launchers.is_empty() && !save_sources.contains(&EmulatorSaveSource::Native) {
             FzfWrapper::message(&format!(
                 "Install the {} Flatpak to use these discovered saves: flatpak install flathub {}",
                 platform.name(),
@@ -120,6 +123,7 @@ fn select_launcher(
         }
         [launcher] => Ok(Some(launcher.clone())),
         _ => match FzfWrapper::builder()
+            .gamepad_navigation(true)
             .prompt(platform.name())
             .header("Select emulator installation")
             .items(
@@ -145,7 +149,7 @@ pub(super) fn build_command(
 
 /// A recognized save path opens Switch setup. An unrecognized path uses the
 /// caller's regular launch command builder.
-pub(crate) fn build_switch_launch_from_save(
+pub(super) fn build_switch_launch_from_save(
     save_path: &Path,
 ) -> Result<Option<DialogOutcome<LaunchCommand>>> {
     let Some(candidates) = switch::rom_candidates_for_save(save_path) else {
@@ -192,14 +196,50 @@ pub(crate) fn build_switch_launch_from_save(
     }))
 }
 
+pub(super) fn build_pcsx2_launch_from_save(
+    save_path: &Path,
+) -> Result<Option<DialogOutcome<LaunchCommand>>> {
+    let installations = super::pcsx2::installations_for_saves(save_path);
+    if installations.is_empty() {
+        return Ok(None);
+    }
+
+    let platform = EmulatorPlatform::Pcsx2;
+    let sources: Vec<_> = installations.iter().map(|install| install.source).collect();
+    let Some(launcher) = select_launcher(platform, None, &sources)? else {
+        return Ok(Some(DialogOutcome::Cancelled));
+    };
+    let installation = installations
+        .iter()
+        .find(|install| install.source.matches(&launcher))
+        .context("The selected PCSX2 installation does not use this memory-card directory")?;
+    let roms = super::discovery::pcsx2::game_files(installation);
+    let command = build_with_launcher(platform, launcher, None, Some(roms))?
+        .map(super::apply_launch_wrappers)
+        .transpose()?;
+    Ok(Some(match command {
+        Some(command) => DialogOutcome::Submitted(command),
+        None => DialogOutcome::Cancelled,
+    }))
+}
+
 fn build_with_rom_suggestions(
     platform: EmulatorPlatform,
     context: Option<&LaunchCommandBuilderContext>,
     suggested_roms: Option<Vec<PathBuf>>,
 ) -> Result<Option<LaunchCommand>> {
-    let Some(launcher) = select_launcher(platform, context)? else {
+    let Some(launcher) = select_launcher(platform, context, &[])? else {
         return Ok(None);
     };
+    build_with_launcher(platform, launcher, context, suggested_roms)
+}
+
+fn build_with_launcher(
+    platform: EmulatorPlatform,
+    launcher: EmulatorLauncher,
+    context: Option<&LaunchCommandBuilderContext>,
+    suggested_roms: Option<Vec<PathBuf>>,
+) -> Result<Option<LaunchCommand>> {
     let mut prompt = FileSelectionPrompt::game_file(
         format!("Select {} game file", platform.system_name()),
         format!(

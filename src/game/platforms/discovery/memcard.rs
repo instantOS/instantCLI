@@ -8,6 +8,7 @@ use super::utils::display_name_from_stem;
 use super::{DiscoveredGame, DiscoveryLaunchHint, EmulatorSaveSource};
 use crate::common::TildePath;
 use crate::game::launch_command::EmulatorPlatform;
+use crate::game::platforms::pcsx2;
 use crate::game::platforms::validation::has_valid_extension;
 use crate::menu::protocol::FzfPreview;
 use crate::ui::nerd_font::NerdFont;
@@ -108,13 +109,6 @@ impl DiscoveredGame for DiscoveredMemcard {
 
 fn locations(platform: EmulatorPlatform) -> &'static [(EmulatorSaveSource, &'static str)] {
     match platform {
-        EmulatorPlatform::Pcsx2 => &[
-            (
-                EmulatorSaveSource::Flatpak,
-                "~/.var/app/net.pcsx2.PCSX2/config/PCSX2/memcards",
-            ),
-            (EmulatorSaveSource::Native, "~/.config/PCSX2/memcards"),
-        ],
         EmulatorPlatform::DuckStation => &[
             (
                 EmulatorSaveSource::Flatpak,
@@ -131,21 +125,16 @@ fn locations(platform: EmulatorPlatform) -> &'static [(EmulatorSaveSource, &'sta
 
 pub fn discover(platform: EmulatorPlatform) -> Result<Vec<DiscoveredMemcard>> {
     let mut results = Vec::new();
-    for &(source, location) in locations(platform) {
-        let mut path = TildePath::from_str(location).into_path_buf();
-        if platform == EmulatorPlatform::Pcsx2 {
-            let root = if source == EmulatorSaveSource::Native {
-                dirs::config_dir()
-                    .context("Cannot locate PCSX2 configuration directory")?
-                    .join("PCSX2")
-            } else {
-                path.parent()
-                    .context("Memory-card directory has no parent")?
-                    .to_path_buf()
-            };
-            path = crate::game::platforms::pcsx2::configured_card_directory(&root)?;
+    if platform == EmulatorPlatform::Pcsx2 {
+        for installation in pcsx2::installations()? {
+            let path = pcsx2::configured_card_directory(&installation.root)?;
+            results.extend(scan_directory(&path, platform, installation.source)?);
         }
-        results.extend(scan_directory(&path, platform, source)?);
+    } else {
+        for &(source, location) in locations(platform) {
+            let path = TildePath::from_str(location).into_path_buf();
+            results.extend(scan_directory(&path, platform, source)?);
+        }
     }
     results.sort_by_cached_key(|card| card.display_name.to_lowercase());
     Ok(results)
