@@ -129,8 +129,9 @@ impl PassEntry {
         }
     }
 
-    pub fn has_secret(&self) -> bool {
-        matches!(self.kind, EntryKind::Password | EntryKind::File)
+    /// Password copy, edit and generate actions only apply to password entries.
+    pub fn is_password_entry(&self) -> bool {
+        self.kind == EntryKind::Password
     }
 
     pub fn has_otp(&self) -> bool {
@@ -157,12 +158,18 @@ impl PassEntry {
             .field("Type", self.kind_label())
             .field("Primary action", self.primary_action_label());
 
-        if self.has_secret() {
-            builder = builder.line(
-                colors::GREEN,
-                Some(NerdFont::Check),
-                "Password data available",
-            );
+        match self.kind {
+            EntryKind::Password => {
+                builder = builder.line(
+                    colors::GREEN,
+                    Some(NerdFont::Check),
+                    "Password data available",
+                );
+            }
+            EntryKind::File => {
+                builder = builder.line(colors::GREEN, Some(NerdFont::Check), "File data available");
+            }
+            EntryKind::Otp => {}
         }
 
         if self.has_otp() {

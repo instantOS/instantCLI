@@ -95,7 +95,7 @@ pub(super) fn run(entry: &PassEntry) -> Result<Option<String>> {
 fn build_items(entry: &PassEntry) -> Vec<EditActionItem> {
     let mut items = Vec::new();
 
-    if entry.has_secret() {
+    if entry.is_password_entry() {
         items.push(EditActionItem {
             key: "copy-password",
             display: format!(
@@ -164,7 +164,7 @@ fn build_items(entry: &PassEntry) -> Vec<EditActionItem> {
         action: EditAction::Move,
     });
 
-    if entry.has_secret() {
+    if entry.is_password_entry() {
         items.push(EditActionItem {
             key: "edit-password",
             display: format!(
@@ -231,4 +231,54 @@ fn build_items(entry: &PassEntry) -> Vec<EditActionItem> {
     });
 
     items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pass::types::{EntryKind, PassEntry};
+
+    fn action_keys(entry: &PassEntry) -> Vec<&'static str> {
+        build_items(entry)
+            .into_iter()
+            .map(|item| item.key)
+            .collect()
+    }
+
+    #[test]
+    fn file_entries_do_not_offer_password_actions() {
+        let keys = action_keys(&PassEntry::test_entry(
+            "docs/contract.file",
+            EntryKind::File,
+        ));
+
+        assert!(keys.contains(&"export"));
+        assert!(!keys.contains(&"copy-password"));
+        assert!(!keys.contains(&"edit-password"));
+        assert!(!keys.contains(&"generate-password"));
+        assert!(!keys.contains(&"copy-otp"));
+        assert!(!keys.contains(&"edit-otp"));
+    }
+
+    #[test]
+    fn password_entries_offer_only_password_actions() {
+        let keys = action_keys(&PassEntry::test_entry("mail/work", EntryKind::Password));
+
+        assert!(keys.contains(&"copy-password"));
+        assert!(keys.contains(&"edit-password"));
+        assert!(keys.contains(&"generate-password"));
+        assert!(!keys.contains(&"copy-otp"));
+        assert!(!keys.contains(&"edit-otp"));
+    }
+
+    #[test]
+    fn otp_entries_offer_only_otp_actions() {
+        let keys = action_keys(&PassEntry::test_entry("paypal.otp", EntryKind::Otp));
+
+        assert!(keys.contains(&"copy-otp"));
+        assert!(keys.contains(&"edit-otp"));
+        assert!(!keys.contains(&"copy-password"));
+        assert!(!keys.contains(&"edit-password"));
+        assert!(!keys.contains(&"generate-password"));
+    }
 }

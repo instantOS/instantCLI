@@ -170,8 +170,8 @@ pub(super) fn run_primary_action(entry: &PassEntry) -> Result<()> {
 }
 
 pub(super) fn copy_password_entry(entry: &PassEntry) -> Result<()> {
-    if !entry.has_secret() {
-        bail!("Entry '{}' has no password data", entry.display_name);
+    if !entry.is_password_entry() {
+        bail!("Entry '{}' is not a password entry", entry.display_name);
     }
     let key = entry.primary_key();
     let output = run_stdout(["show", key])?;
@@ -559,8 +559,8 @@ pub(super) fn read_pass_edit_stderr(
 }
 
 pub(super) fn edit_password_entry(entry: &PassEntry) -> Result<()> {
-    if !entry.has_secret() {
-        bail!("Entry '{}' has no password data", entry.display_name);
+    if !entry.is_password_entry() {
+        bail!("Entry '{}' is not a password entry", entry.display_name);
     }
     let key = entry.primary_key();
 

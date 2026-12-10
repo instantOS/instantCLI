@@ -7,9 +7,9 @@ use super::names::{
     suggested_export_filename, suggested_file_entry_name, suggested_otp_entry_name,
 };
 use super::operations::{
-    copied_notification, generate_otp_code, generate_password_args, generate_password_entry,
-    pass_edit_editor, pass_edit_was_unchanged, read_pass_edit_stderr, rename_entry, rename_target,
-    resolve_entry_by_name,
+    copied_notification, copy_password_entry, edit_password_entry, generate_otp_code,
+    generate_password_args, generate_password_entry, pass_edit_editor, pass_edit_was_unchanged,
+    read_pass_edit_stderr, rename_entry, rename_target, resolve_entry_by_name,
 };
 use super::pass_cli::run_status_with_input;
 use super::prompts::{GenerateTarget, prompt_otp_uri};
@@ -458,6 +458,23 @@ fn file_entry_reports_export_primary_action() {
 }
 
 #[test]
+fn only_password_entries_support_password_actions() {
+    assert!(pass_entry("mail/work", EntryKind::Password).is_password_entry());
+    assert!(!pass_entry("mail/work.otp", EntryKind::Otp).is_password_entry());
+    assert!(!pass_entry("docs/contract.file", EntryKind::File).is_password_entry());
+}
+
+#[test]
+fn password_operations_reject_file_entries() {
+    let file = pass_entry("docs/contract.file", EntryKind::File);
+
+    let error = copy_password_entry(&file).unwrap_err();
+    assert!(error.to_string().contains("not a password entry"));
+    let error = edit_password_entry(&file).unwrap_err();
+    assert!(error.to_string().contains("not a password entry"));
+}
+
+#[test]
 fn sanitizes_bad_entry_names() {
     assert!(sanitize_entry_name("").is_err());
     assert!(sanitize_entry_name("../foo").is_err());
@@ -661,7 +678,7 @@ fn load_entries_keeps_standalone_otp_suffix_visible() {
 
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].display_name, "paypal.otp");
-    assert!(!entries[0].has_secret());
+    assert!(!entries[0].is_password_entry());
     assert!(entries[0].has_otp());
     assert_eq!(entries[0].kind_label(), "otp");
 }
