@@ -9,12 +9,15 @@ use tempfile::NamedTempFile;
 use super::types::{EXPORT_THRESHOLD_BYTES, PassEntry};
 use crate::menu_utils::{ConfirmResult, FzfWrapper};
 
+/// Return the first line of a pass entry as stored, matching `pass --clip`.
+///
+/// Only the line ending is removed (`\n` or `\r\n`); trailing spaces and tabs
+/// are part of the password and must be preserved.
 pub(super) fn first_secret_line(output: &[u8]) -> Option<String> {
     std::str::from_utf8(output)
         .ok()?
         .lines()
         .next()
-        .map(|line| line.trim_end())
         .filter(|line| !line.is_empty())
         .map(|line| line.to_string())
 }

@@ -196,9 +196,32 @@ fn plaintext_export_rejects_a_symlink_destination() -> anyhow::Result<()> {
 }
 
 #[test]
-fn first_secret_line_uses_first_nonempty_line_only() {
+fn first_secret_line_uses_first_line_only() {
     let output = b"topsecret\nusername: demo\n";
     assert_eq!(first_secret_line(output).as_deref(), Some("topsecret"));
+}
+
+#[test]
+fn first_secret_line_preserves_trailing_whitespace() {
+    assert_eq!(
+        first_secret_line(b"hunter2 \nusername: demo\n").as_deref(),
+        Some("hunter2 ")
+    );
+    assert_eq!(
+        first_secret_line(b"hunter2\t\n").as_deref(),
+        Some("hunter2\t")
+    );
+    assert_eq!(first_secret_line(b"hunter2 ").as_deref(), Some("hunter2 "));
+}
+
+#[test]
+fn first_secret_line_strips_only_the_line_ending() {
+    assert_eq!(
+        first_secret_line(b"hunter2\r\nusername: demo\r\n").as_deref(),
+        Some("hunter2")
+    );
+    assert_eq!(first_secret_line(b"\nsecond line\n"), None);
+    assert_eq!(first_secret_line(b""), None);
 }
 
 #[test]
