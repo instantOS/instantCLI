@@ -40,6 +40,19 @@ pub(super) enum EntryKind {
     File,
 }
 
+impl EntryKind {
+    /// Classify an entry from its store key, without the `.gpg` suffix.
+    pub(super) fn from_key(key: &str) -> Self {
+        if key.ends_with(".otp") {
+            Self::Otp
+        } else if key.ends_with(".file") {
+            Self::File
+        } else {
+            Self::Password
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PassEntry {
     pub display_name: String,

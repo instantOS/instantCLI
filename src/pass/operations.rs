@@ -33,11 +33,21 @@ pub(super) fn insert_password_entry(name: Option<String>) -> Result<()> {
     insert_password_entry_with_prefix(name, None)
 }
 
+/// Reject names whose suffix makes them OTP or file entries.
+pub(super) fn ensure_password_name(name: &str) -> Result<()> {
+    match EntryKind::from_key(name) {
+        EntryKind::Password => Ok(()),
+        EntryKind::Otp => bail!("'{name}' is reserved for OTP entries"),
+        EntryKind::File => bail!("'{name}' is reserved for file entries"),
+    }
+}
+
 pub(super) fn insert_password_entry_with_prefix(
     name: Option<String>,
     prefix: Option<&str>,
 ) -> Result<()> {
     let entry_name = resolve_entry_name(name, prefix, "New pass entry")?;
+    ensure_password_name(&entry_name)?;
     let password = prompt_password_with_confirmation("New password")?;
     insert_password(&entry_name, &password)?;
     maybe_notify("Pass", &format!("Stored password for {entry_name}"));
@@ -58,6 +68,7 @@ pub(super) fn generate_password_entry_with_prefix(
     }
 
     let entry_name = resolve_entry_name(name, prefix, "Generated pass entry")?;
+    ensure_password_name(&entry_name)?;
     let target = confirm_generate_target(&entry_name)?;
 
     let len = length.to_string();
@@ -457,7 +468,10 @@ pub(super) fn rename_entry_interactive(entry: &PassEntry) -> Result<()> {
 pub(super) fn rename_target(entry: &PassEntry, new_name: &str) -> Result<String> {
     let new_name = sanitize_entry_name(new_name)?;
     Ok(match entry.kind {
-        EntryKind::Password => new_name,
+        EntryKind::Password => {
+            ensure_password_name(&new_name)?;
+            new_name
+        }
         EntryKind::Otp => normalize_otp_name(&new_name),
         EntryKind::File => normalize_file_entry_name(&new_name),
     })

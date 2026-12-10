@@ -56,13 +56,7 @@ pub(super) fn load_entries(store_dir: &Path) -> Result<Vec<PassEntry>> {
         let relative = relative.to_string_lossy().replace('\\', "/");
         let without_ext = relative.strip_suffix(".gpg").unwrap_or(&relative);
         let key = without_ext.to_string();
-        let kind = if key.ends_with(".otp") {
-            EntryKind::Otp
-        } else if key.ends_with(".file") {
-            EntryKind::File
-        } else {
-            EntryKind::Password
-        };
+        let kind = EntryKind::from_key(&key);
 
         entries.push(PassEntry::new(key, path.to_path_buf(), kind));
     }

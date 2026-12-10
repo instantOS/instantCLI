@@ -7,9 +7,10 @@ use super::names::{
     suggested_export_filename, suggested_file_entry_name, suggested_otp_entry_name,
 };
 use super::operations::{
-    copied_notification, copy_password_entry, edit_password_entry, generate_otp_code,
-    generate_password_args, generate_password_entry, pass_edit_editor, pass_edit_was_unchanged,
-    read_pass_edit_stderr, rename_entry, rename_target, resolve_entry_by_name,
+    copied_notification, copy_password_entry, edit_password_entry, ensure_password_name,
+    generate_otp_code, generate_password_args, generate_password_entry, insert_password_entry,
+    pass_edit_editor, pass_edit_was_unchanged, read_pass_edit_stderr, rename_entry, rename_target,
+    resolve_entry_by_name,
 };
 use super::pass_cli::run_status_with_input;
 use super::prompts::{GenerateTarget, prompt_otp_uri};
@@ -483,6 +484,29 @@ fn sanitizes_bad_entry_names() {
 }
 
 #[test]
+fn classifies_entries_from_their_store_key() {
+    assert_eq!(EntryKind::from_key("mail/work"), EntryKind::Password);
+    assert_eq!(EntryKind::from_key("mail/work.otp"), EntryKind::Otp);
+    assert_eq!(EntryKind::from_key("docs/contract.file"), EntryKind::File);
+}
+
+#[test]
+fn password_names_reject_reserved_suffixes() {
+    assert!(ensure_password_name("mail/work").is_ok());
+    assert!(ensure_password_name("mail/work.otp").is_err());
+    assert!(ensure_password_name("docs/contract.file").is_err());
+}
+
+#[test]
+fn password_creation_rejects_reserved_suffixes() {
+    let error = insert_password_entry(Some("mail/work.otp".to_string())).unwrap_err();
+    assert!(error.to_string().contains("reserved for OTP"));
+
+    let error = generate_password_entry(Some("docs/contract.file".to_string()), 20).unwrap_err();
+    assert!(error.to_string().contains("reserved for file"));
+}
+
+#[test]
 fn file_entry_names_get_the_file_suffix() {
     assert_eq!(normalize_file_entry_name("contract"), "contract.file");
     assert_eq!(normalize_file_entry_name("contract.file"), "contract.file");
@@ -511,6 +535,16 @@ fn rename_preserves_the_entry_kind_suffix() {
         rename_target(&password, "mail/personal").unwrap(),
         "mail/personal"
     );
+}
+
+#[test]
+fn renaming_a_password_entry_rejects_reserved_suffixes() {
+    let password = pass_entry("mail/work", EntryKind::Password);
+
+    let error = rename_target(&password, "mail/work.otp").unwrap_err();
+    assert!(error.to_string().contains("reserved for OTP"));
+    let error = rename_target(&password, "docs/contract.file").unwrap_err();
+    assert!(error.to_string().contains("reserved for file"));
 }
 
 #[cfg(unix)]
