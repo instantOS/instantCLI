@@ -1,11 +1,13 @@
 use super::browser::{build_browser_menu_items, build_quick_access_items};
-use super::content::{find_otp_uri_line, first_secret_line, write_export_file};
+use super::content::{
+    find_otp_uri_line, first_secret_line, replace_otp_uri_line, write_export_file,
+};
 use super::names::{
     entry_name_prefill, normalize_file_entry_name, normalize_otp_name, sanitize_entry_name,
     suggested_export_filename, suggested_file_entry_name, suggested_otp_entry_name,
 };
 use super::operations::{
-    copied_notification, generate_password_args, generate_password_entry, otp_command_args,
+    copied_notification, generate_otp_code, generate_password_args, generate_password_entry,
     pass_edit_editor, pass_edit_was_unchanged, read_pass_edit_stderr, rename_entry, rename_target,
     resolve_entry_by_name,
 };
@@ -130,6 +132,95 @@ fn pass_input_stays_out_of_arguments_and_errors() {
 
     let error = run_status_with_input(["reject"], uri).unwrap_err();
     assert!(!error.to_string().contains(uri));
+}
+
+#[cfg(unix)]
+#[test]
+fn otp_code_generation_updates_hotp_but_not_totp() {
+    use std::env;
+    use std::ffi::OsString;
+    use std::os::unix::fs::PermissionsExt;
+
+    struct PathGuard(Option<OsString>);
+
+    impl Drop for PathGuard {
+        fn drop(&mut self) {
+            unsafe {
+                match &self.0 {
+                    Some(value) => env::set_var("PATH", value),
+                    None => env::remove_var("PATH"),
+                }
+            }
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let content_path = temp.path().join("entry");
+    let args_path = temp.path().join("args");
+    let stdin_path = temp.path().join("stdin");
+    let pass = temp.path().join("pass");
+    let script = format!(
+        "#!/bin/sh\n\
+         case \"$1\" in\n\
+           show) cat '{}' ;;\n\
+           insert) printf '%s\\n' \"$@\" > '{}'; cat > '{}' ;;\n\
+         esac\n",
+        content_path.display(),
+        args_path.display(),
+        stdin_path.display()
+    );
+    fs::write(&pass, script).unwrap();
+    let mut permissions = fs::metadata(&pass).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&pass, permissions).unwrap();
+
+    let old_path = env::var_os("PATH");
+    let mut paths = vec![temp.path().to_path_buf()];
+    paths.extend(env::split_paths(&old_path.clone().unwrap_or_default()));
+    let new_path = env::join_paths(paths).unwrap();
+    unsafe { env::set_var("PATH", &new_path) };
+    let _guard = PathGuard(old_path);
+
+    let entry = pass_entry("paypal.otp", EntryKind::Otp);
+
+    // HOTP: stored counter 4, so the next code is RFC 4226 counter 5. The
+    // URI can live below another line, like pass-otp scans for it.
+    fs::write(
+        &content_path,
+        "login: alice\notpauth://hotp/Example:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&counter=4&issuer=Example\nrecovery: 1111-2222\n",
+    )
+    .unwrap();
+    assert_eq!(generate_otp_code(&entry, "paypal.otp").unwrap(), "254676");
+    assert_eq!(
+        fs::read_to_string(&args_path).unwrap(),
+        "insert\n-m\n-f\npaypal.otp\n"
+    );
+    assert_eq!(
+        fs::read_to_string(&stdin_path).unwrap(),
+        "login: alice\notpauth://hotp/Example:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&counter=5&issuer=Example\nrecovery: 1111-2222\n"
+    );
+
+    // TOTP: there is no counter to advance, so the entry is not rewritten.
+    fs::write(
+        &content_path,
+        "otpauth://totp/Example:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Example\nlogin: alice\n",
+    )
+    .unwrap();
+    fs::remove_file(&args_path).unwrap();
+    let code = generate_otp_code(&entry, "paypal.otp").unwrap();
+    assert_eq!(code.len(), 6);
+    assert!(code.bytes().all(|byte| byte.is_ascii_digit()));
+    assert!(!args_path.exists(), "TOTP must not rewrite the entry");
+
+    // Entries without a URI fail locally instead of falling back to pass-otp.
+    fs::write(&content_path, "password\n").unwrap();
+    let error = generate_otp_code(&entry, "paypal.otp").unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("does not contain an otpauth URI")
+    );
+    assert!(!args_path.exists());
 }
 
 #[test]
@@ -314,6 +405,31 @@ fn first_secret_line_strips_only_the_line_ending() {
     );
     assert_eq!(first_secret_line(b"\nsecond line\n"), None);
     assert_eq!(first_secret_line(b""), None);
+}
+
+#[test]
+fn replaces_the_otp_uri_line_without_touching_notes() {
+    let uri = "otpauth://hotp/Example:alice?secret=ABC&counter=4";
+    let updated = "otpauth://hotp/Example:alice?secret=ABC&counter=5";
+    let content = format!("note: backup {uri}\n  {uri}\nrecovery: 1111\n");
+
+    assert_eq!(
+        replace_otp_uri_line(&content, uri, updated).unwrap(),
+        format!("note: backup {uri}\n  {updated}\nrecovery: 1111\n")
+    );
+}
+
+#[test]
+fn otp_uri_replacement_preserves_line_endings() {
+    let uri = "otpauth://hotp/Example:alice?secret=ABC&counter=4";
+    let updated = "otpauth://hotp/Example:alice?secret=ABC&counter=5";
+    let content = format!("{uri}\r\nrecovery: 1111\r\n");
+
+    assert_eq!(
+        replace_otp_uri_line(&content, uri, updated).unwrap(),
+        format!("{updated}\r\nrecovery: 1111\r\n")
+    );
+    assert!(replace_otp_uri_line("password\n", uri, updated).is_none());
 }
 
 #[test]
@@ -590,11 +706,6 @@ fn resolve_entry_by_name_prefers_exact_otp_match() {
 
     assert_eq!(resolved.display_name, "paypal.otp");
     assert_eq!(resolved.kind_label(), "otp");
-}
-
-#[test]
-fn otp_command_uses_plain_pass_otp_invocation() {
-    assert_eq!(otp_command_args("paypal.otp"), ["otp", "paypal.otp"]);
 }
 
 #[test]

@@ -9,15 +9,17 @@ use crate::menu_utils::{
     ConfirmResult, DialogOutcome, FilePickerBuilder, FilePickerScope, FzfWrapper,
 };
 
-use super::clipboard::copy_secret_to_clipboard;
+use super::clipboard::{copy_secret_to_clipboard, ensure_clipboard_target};
 use super::content::{
-    find_otp_uri_line, first_secret_line, should_export_output, write_export_file,
+    find_otp_uri_line, first_secret_line, replace_otp_uri_line, should_export_output,
+    write_export_file,
 };
-use super::dependencies::{ensure_clipboard_dependencies, ensure_otp_dependency, maybe_notify};
+use super::dependencies::{ensure_clipboard_dependencies, maybe_notify};
 use super::names::{
     normalize_file_entry_name, normalize_otp_name, sanitize_entry_name, suggested_file_entry_name,
     suggested_otp_entry_name,
 };
+use super::otp::{OtpAuth, OtpKind, replace_hotp_counter};
 use super::pass_cli::{run_status, run_status_with_input, run_stdout};
 use super::prompts::{
     GenerateTarget, confirm_export_instead, confirm_generate_target, maybe_confirm_overwrite,
@@ -126,7 +128,7 @@ pub(super) fn insert_otp_entry_from_clipboard_with_prefix(
 }
 
 fn store_otp_entry(raw_name: &str, entry_name: &str, otp_uri: &str) -> Result<()> {
-    super::totp::validate_otp_uri(otp_uri)?;
+    super::otp::validate_otp_uri(otp_uri)?;
     // `pass otp insert` reads the URI from stdin; it does not accept it as an
     // argument (extra positional arguments are ignored, leaving the URI empty).
     run_status_with_input(["otp", "insert", "-f", entry_name], otp_uri)?;
@@ -206,13 +208,18 @@ pub(super) fn copy_password_entry(entry: &PassEntry) -> Result<()> {
 
 pub(super) fn copy_otp_entry(entry: &PassEntry) -> Result<()> {
     let otp_key = entry.otp_key()?;
+
+    // Generating an HOTP code advances the stored counter. Verify that the
+    // code can be delivered before consuming one, then store the counter
+    // before copying so the same code is never handed out twice.
+    ensure_clipboard_target()?;
+    ensure_clipboard_dependencies()?;
     let code = generate_otp_code(entry, otp_key)?;
 
     if code.is_empty() {
         bail!("OTP output for '{}' was empty", entry.display_name);
     }
 
-    ensure_clipboard_dependencies()?;
     let cleared_after = copy_secret_to_clipboard(code.as_bytes())?;
     maybe_notify(
         "Pass",
@@ -235,36 +242,71 @@ pub(super) fn copied_notification(
 
 /// Generate an OTP code for the entry.
 ///
-/// TOTP entries are generated locally so URIs that `pass otp` cannot parse
-/// (for example labels containing unescaped spaces) still work. HOTP entries
-/// and entries without an `otpauth://` line are delegated to `pass otp`.
-fn generate_otp_code(entry: &PassEntry, otp_key: &str) -> Result<String> {
+/// Both TOTP and HOTP URIs are parsed and generated locally. HOTP entries have
+/// their advanced counter written back before the code is returned, using
+/// pass-otp's convention that the stored counter is the last one that was
+/// used.
+pub(super) fn generate_otp_code(entry: &PassEntry, otp_key: &str) -> Result<String> {
     let raw = run_stdout(["show", otp_key])?;
+    let content = std::str::from_utf8(&raw)
+        .with_context(|| format!("OTP entry '{}' is not valid UTF-8", entry.display_name))?;
+    let uri = find_otp_uri_line(content.as_bytes()).ok_or_else(|| {
+        anyhow!(
+            "OTP entry '{}' does not contain an otpauth URI",
+            entry.display_name
+        )
+    })?;
+    let auth = OtpAuth::parse(uri).with_context(|| {
+        format!(
+            "OTP entry '{}' contains an invalid OTP URI",
+            entry.display_name
+        )
+    })?;
 
-    if let Some(uri) = find_otp_uri_line(&raw)
-        && uri.starts_with("otpauth://totp/")
-    {
-        let auth = super::totp::OtpAuth::parse(uri).with_context(|| {
-            format!(
-                "OTP entry '{}' contains an invalid TOTP URI",
-                entry.display_name
-            )
-        })?;
-        return auth
-            .generate()
-            .with_context(|| format!("Failed to generate OTP code for '{}'", entry.display_name));
+    match auth.kind() {
+        OtpKind::Totp => auth
+            .generate_totp()
+            .with_context(|| format!("Failed to generate OTP code for '{}'", entry.display_name)),
+        OtpKind::Hotp => {
+            let counter = auth.next_hotp_counter().with_context(|| {
+                format!(
+                    "Failed to advance the HOTP counter for '{}'",
+                    entry.display_name
+                )
+            })?;
+            let code = auth.generate_hotp(counter).with_context(|| {
+                format!("Failed to generate OTP code for '{}'", entry.display_name)
+            })?;
+            let updated_uri = replace_hotp_counter(uri, counter).with_context(|| {
+                format!(
+                    "Failed to update the HOTP counter for '{}'",
+                    entry.display_name
+                )
+            })?;
+            let updated_content =
+                replace_otp_uri_line(content, uri, &updated_uri).ok_or_else(|| {
+                    anyhow!(
+                        "Failed to replace the HOTP counter in '{}'",
+                        entry.display_name
+                    )
+                })?;
+            replace_entry_content(otp_key, &updated_content).with_context(|| {
+                format!(
+                    "Failed to store the advanced HOTP counter for '{}'",
+                    entry.display_name
+                )
+            })?;
+            Ok(code)
+        }
     }
-
-    ensure_otp_dependency()?;
-    let output = run_stdout(otp_command_args(otp_key))?;
-    Ok(String::from_utf8(output)
-        .context("OTP output is not valid UTF-8")?
-        .trim()
-        .to_string())
 }
 
-pub(super) fn otp_command_args(key: &str) -> [&str; 2] {
-    ["otp", key]
+/// Replace an entry's content without asking for confirmation.
+///
+/// Used for internal state updates such as advancing an HOTP counter after
+/// the caller has already decided to modify the entry.
+fn replace_entry_content(key: &str, content: &str) -> Result<()> {
+    run_status_with_input(["insert", "-m", "-f", key], content)
 }
 
 pub(super) fn copy_otp_flow(name: Option<String>) -> Result<()> {

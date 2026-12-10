@@ -12,7 +12,7 @@ use crate::common::display_server::DisplayServer;
 
 use super::config::{DEFAULT_CLIPBOARD_TIMEOUT_SECS, PassConfig};
 
-/// Look for a complete, valid TOTP URI on the clipboard.
+/// Look for a complete, valid TOTP or HOTP URI on the clipboard.
 pub(super) fn clipboard_otp_uri() -> Option<String> {
     let display_server = DisplayServer::detect();
     if !display_server.is_desktop_session() {
@@ -23,17 +23,26 @@ pub(super) fn clipboard_otp_uri() -> Option<String> {
     let uri = content
         .lines()
         .map(str::trim)
-        .find(|line| line.starts_with("otpauth://") && super::totp::OtpAuth::parse(line).is_ok())?;
+        .find(|line| line.starts_with("otpauth://") && super::otp::OtpAuth::parse(line).is_ok())?;
     Some(uri.to_string())
 }
 
-/// Copy a secret and return its expiry time, if enabled.
-pub(super) fn copy_secret_to_clipboard(data: &[u8]) -> Result<Option<u64>> {
+/// Check that this session can own a clipboard selection.
+///
+/// HOTP code generation advances the stored counter, so callers must verify
+/// that a code can be delivered before consuming one.
+pub(super) fn ensure_clipboard_target() -> Result<DisplayServer> {
     let display = DisplayServer::detect_reachable();
     ensure!(
         display.is_desktop_session(),
         "No graphical clipboard is available"
     );
+    Ok(display)
+}
+
+/// Copy a secret and return its expiry time, if enabled.
+pub(super) fn copy_secret_to_clipboard(data: &[u8]) -> Result<Option<u64>> {
+    let display = ensure_clipboard_target()?;
 
     let timeout = configured_timeout();
     let mut command =

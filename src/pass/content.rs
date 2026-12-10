@@ -32,6 +32,24 @@ pub(super) fn find_otp_uri_line(output: &[u8]) -> Option<&str> {
         .find(|line| line.starts_with("otpauth://"))
 }
 
+/// Replace the first `otpauth://` line while preserving all other lines,
+/// line endings and surrounding whitespace.
+pub(super) fn replace_otp_uri_line(content: &str, old_uri: &str, new_uri: &str) -> Option<String> {
+    let mut updated = String::with_capacity(content.len() + new_uri.len());
+    let mut replaced = false;
+
+    for line in content.split_inclusive('\n') {
+        if !replaced && line.trim().starts_with("otpauth://") {
+            updated.push_str(&line.replacen(old_uri, new_uri, 1));
+            replaced = true;
+        } else {
+            updated.push_str(line);
+        }
+    }
+
+    replaced.then_some(updated)
+}
+
 pub(super) fn should_export_output(entry: &PassEntry, output: &[u8]) -> bool {
     if entry.should_offer_export() {
         return true;

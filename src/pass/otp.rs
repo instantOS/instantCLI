@@ -1,9 +1,11 @@
-//! Local TOTP generation, including Steam Guard's non-standard encoder.
+//! Local OTP generation for TOTP and HOTP, including Steam Guard's
+//! non-standard encoder.
 //!
 //! `pass otp` shells out to `oathtool` and parses entries with shell word
 //! splitting, so URIs containing unescaped spaces break even though their
-//! secret is valid. This module parses `otpauth://` URIs and generates TOTP
-//! codes ourselves; only HOTP entries are delegated to `pass otp`.
+//! secret is valid. Its HOTP counter update is also broken with bash 5.2+
+//! and never advances when `counter` is the first query parameter. Both OTP
+//! variants are therefore generated and updated here.
 
 use anyhow::{Result, anyhow, bail};
 use hmac::{Hmac, KeyInit, Mac};
@@ -19,12 +21,20 @@ enum Algorithm {
     Sha512,
 }
 
-/// A parsed `otpauth://totp/...` URI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OtpKind {
+    Totp,
+    Hotp,
+}
+
+/// A parsed `otpauth://totp/...` or `otpauth://hotp/...` URI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct OtpAuth {
+    kind: OtpKind,
     secret: Vec<u8>,
     digits: u32,
     period: u64,
+    counter: Option<u64>,
     algorithm: Algorithm,
     steam: bool,
     issuer: Option<String>,
@@ -32,12 +42,20 @@ pub(super) struct OtpAuth {
 }
 
 impl OtpAuth {
-    /// Parse an `otpauth://totp/...` URI. Only the TOTP variant is supported.
+    /// Parse an `otpauth://totp/...` or `otpauth://hotp/...` URI.
     pub(super) fn parse(uri: &str) -> Result<Self> {
         let uri = uri.trim();
         let rest = uri
-            .strip_prefix("otpauth://totp/")
-            .ok_or_else(|| anyhow!("Not a TOTP otpauth URI"))?;
+            .strip_prefix("otpauth://")
+            .ok_or_else(|| anyhow!("Not an otpauth URI"))?;
+        let (kind, rest) = rest
+            .split_once('/')
+            .ok_or_else(|| anyhow!("Invalid otpauth URI"))?;
+        let kind = match kind {
+            "totp" => OtpKind::Totp,
+            "hotp" => OtpKind::Hotp,
+            other => bail!("Unsupported otpauth type: {other}"),
+        };
 
         let (label, query) = rest.split_once('?').unwrap_or((rest, ""));
         let (label_issuer, account) = match label.split_once(':') {
@@ -55,6 +73,7 @@ impl OtpAuth {
         let mut secret: Option<Vec<u8>> = None;
         let mut digits: u32 = 6;
         let mut period: u64 = 30;
+        let mut counter: Option<u64> = None;
         let mut algorithm = Algorithm::Sha1;
         let mut steam = label_issuer
             .as_deref()
@@ -82,6 +101,12 @@ impl OtpAuth {
                         .map_err(|_| anyhow!("Invalid period value in otpauth URI: {value}"))?
                 }
                 "algorithm" => algorithm = parse_algorithm(&value)?,
+                "counter" if kind == OtpKind::Hotp => {
+                    counter =
+                        Some(value.parse().map_err(|_| {
+                            anyhow!("Invalid counter value in otpauth URI: {value}")
+                        })?);
+                }
                 "encoder" => steam = value.eq_ignore_ascii_case("steam"),
                 "issuer" => {
                     if value.eq_ignore_ascii_case("steam") {
@@ -105,14 +130,19 @@ impl OtpAuth {
         if secret.is_empty() {
             bail!("otpauth URI has an empty secret");
         }
-        if period == 0 {
+        if kind == OtpKind::Totp && period == 0 {
             bail!("otpauth URI has a zero period");
+        }
+        if kind == OtpKind::Hotp && counter.is_none() {
+            bail!("HOTP otpauth URI is missing a counter");
         }
 
         Ok(OtpAuth {
+            kind,
             secret,
             digits,
             period,
+            counter,
             algorithm,
             steam,
             issuer,
@@ -130,17 +160,51 @@ impl OtpAuth {
         self.account.as_deref()
     }
 
-    /// Generate the current code using the system clock.
-    pub(super) fn generate(&self) -> Result<String> {
+    pub(super) fn kind(&self) -> OtpKind {
+        self.kind
+    }
+
+    /// Generate the current TOTP code using the system clock.
+    pub(super) fn generate_totp(&self) -> Result<String> {
+        if self.kind != OtpKind::Totp {
+            bail!("Not a TOTP otpauth URI");
+        }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| anyhow!("System clock is before the Unix epoch"))?
             .as_secs();
-        Ok(self.generate_at(now))
+        Ok(self.generate_totp_at(now))
     }
 
-    fn generate_at(&self, unix_time: u64) -> String {
-        let counter = unix_time / self.period;
+    fn generate_totp_at(&self, unix_time: u64) -> String {
+        self.generate_code(unix_time / self.period)
+    }
+
+    /// Counter value to use for the next HOTP code.
+    ///
+    /// pass-otp stores the last counter that was used, so the next code is
+    /// generated for `counter + 1`.
+    pub(super) fn next_hotp_counter(&self) -> Result<u64> {
+        if self.kind != OtpKind::Hotp {
+            bail!("Not an HOTP otpauth URI");
+        }
+        let counter = self
+            .counter
+            .ok_or_else(|| anyhow!("HOTP otpauth URI is missing a counter"))?;
+        counter
+            .checked_add(1)
+            .ok_or_else(|| anyhow!("HOTP counter is exhausted"))
+    }
+
+    /// Generate the HOTP code for an explicit counter value.
+    pub(super) fn generate_hotp(&self, counter: u64) -> Result<String> {
+        if self.kind != OtpKind::Hotp {
+            bail!("Not an HOTP otpauth URI");
+        }
+        Ok(self.generate_code(counter))
+    }
+
+    fn generate_code(&self, counter: u64) -> String {
         let counter = counter.to_be_bytes();
         let hmac = match self.algorithm {
             Algorithm::Sha1 => hmac_sha1(&self.secret, &counter),
@@ -155,7 +219,8 @@ impl OtpAuth {
             | (u32::from(hmac[offset + 2]) << 8)
             | u32::from(hmac[offset + 3]);
 
-        if self.steam {
+        // The Steam Guard encoder is a TOTP convention.
+        if self.kind == OtpKind::Totp && self.steam {
             steam_encode(full)
         } else {
             let modulo = 10u32.pow(self.digits);
@@ -176,20 +241,57 @@ fn steam_encode(mut full: u32) -> String {
 
 /// Validate an `otpauth://` URI before it is stored.
 ///
-/// TOTP entries are parsed and generated once so invalid secrets, parameters,
-/// and algorithms are rejected before they reach the password store. HOTP
-/// entries are left to `pass-otp`, which supports them but is not implemented
-/// locally.
+/// TOTP and HOTP entries are parsed and generated once so invalid secrets,
+/// parameters, algorithms and counters are rejected before they reach the
+/// password store. Validation never advances an HOTP counter.
 pub(super) fn validate_otp_uri(uri: &str) -> Result<()> {
     let uri = uri.trim();
-    if uri.starts_with("otpauth://totp/") {
-        OtpAuth::parse(uri)?.generate()?;
-        Ok(())
-    } else if uri.starts_with("otpauth://hotp/") {
-        Ok(())
-    } else {
-        bail!("OTP entries must start with `otpauth://totp/` or `otpauth://hotp/`")
+    if !uri.starts_with("otpauth://totp/") && !uri.starts_with("otpauth://hotp/") {
+        bail!("OTP entries must start with `otpauth://totp/` or `otpauth://hotp/`");
     }
+
+    let auth = OtpAuth::parse(uri)?;
+    match auth.kind() {
+        OtpKind::Totp => {
+            auth.generate_totp()?;
+        }
+        OtpKind::Hotp => {
+            let counter = auth.next_hotp_counter()?;
+            auth.generate_hotp(counter)?;
+        }
+    }
+    Ok(())
+}
+
+/// Replace the `counter` query parameter of an HOTP URI.
+///
+/// Only the numeric value is changed, so the secret, issuer, parameter order
+/// and any other URI content stay exactly as stored.
+pub(super) fn replace_hotp_counter(uri: &str, counter: u64) -> Result<String> {
+    let uri = uri.trim();
+    if !uri.starts_with("otpauth://hotp/") {
+        bail!("Not an HOTP otpauth URI");
+    }
+    let (base, query) = uri
+        .split_once('?')
+        .ok_or_else(|| anyhow!("HOTP otpauth URI is missing a query string"))?;
+
+    let mut replaced = false;
+    let mut pairs = Vec::new();
+    for pair in query.split('&') {
+        let (key, _) = pair.split_once('=').unwrap_or((pair, ""));
+        if key.eq_ignore_ascii_case("counter") {
+            pairs.push(format!("counter={counter}"));
+            replaced = true;
+        } else {
+            pairs.push(pair.to_string());
+        }
+    }
+
+    if !replaced {
+        bail!("HOTP otpauth URI is missing a counter");
+    }
+    Ok(format!("{base}?{}", pairs.join("&")))
 }
 
 fn parse_algorithm(value: &str) -> Result<Algorithm> {
@@ -315,15 +417,101 @@ mod tests {
             "otpauth://totp/test?secret={RFC_SECRET}&digits=8&period=30"
         ))
         .unwrap();
-        assert_eq!(auth.generate_at(59), "94287082");
-        assert_eq!(auth.generate_at(1111111109), "07081804");
+        assert_eq!(auth.generate_totp_at(59), "94287082");
+        assert_eq!(auth.generate_totp_at(1111111109), "07081804");
     }
 
     #[test]
     fn rfc6238_six_digits() {
         let auth = OtpAuth::parse(&format!("otpauth://totp/test?secret={RFC_SECRET}")).unwrap();
         assert_eq!(auth.digits, 6);
-        assert_eq!(auth.generate_at(59), "287082");
+        assert_eq!(auth.generate_totp_at(59), "287082");
+    }
+
+    #[test]
+    fn rfc4226_hotp_vectors() {
+        let auth = OtpAuth::parse(&format!(
+            "otpauth://hotp/test?secret={RFC_SECRET}&counter=0"
+        ))
+        .unwrap();
+        assert_eq!(auth.kind(), OtpKind::Hotp);
+
+        let expected = [
+            "755224", "287082", "359152", "969429", "338314", "254676", "287922", "162583",
+            "399871", "520489",
+        ];
+        for (counter, code) in expected.iter().enumerate() {
+            assert_eq!(
+                auth.generate_hotp(counter as u64).unwrap(),
+                *code,
+                "counter {counter}"
+            );
+        }
+    }
+
+    #[test]
+    fn hotp_respects_the_digits_parameter() {
+        let auth = OtpAuth::parse(&format!(
+            "otpauth://hotp/test?secret={RFC_SECRET}&counter=0&digits=8"
+        ))
+        .unwrap();
+        assert_eq!(auth.generate_hotp(0).unwrap(), "84755224");
+    }
+
+    #[test]
+    fn hotp_stores_the_last_used_counter() {
+        let auth = OtpAuth::parse(&format!(
+            "otpauth://hotp/test?secret={RFC_SECRET}&counter=4"
+        ))
+        .unwrap();
+        assert_eq!(auth.next_hotp_counter().unwrap(), 5);
+        assert_eq!(auth.generate_hotp(5).unwrap(), "254676");
+    }
+
+    #[test]
+    fn parses_hotp_counter_in_any_query_position() {
+        for uri in [
+            format!("otpauth://hotp/test?secret={RFC_SECRET}&counter=4&issuer=Example"),
+            format!("otpauth://hotp/test?counter=4&secret={RFC_SECRET}&issuer=Example"),
+        ] {
+            let auth = OtpAuth::parse(&uri).unwrap();
+            assert_eq!(auth.kind(), OtpKind::Hotp);
+            assert_eq!(auth.next_hotp_counter().unwrap(), 5);
+        }
+    }
+
+    #[test]
+    fn hotp_requires_a_counter() {
+        let error =
+            OtpAuth::parse(&format!("otpauth://hotp/test?secret={RFC_SECRET}")).unwrap_err();
+        assert!(error.to_string().contains("missing a counter"));
+
+        let error = OtpAuth::parse(&format!(
+            "otpauth://hotp/test?secret={RFC_SECRET}&counter=abc"
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("Invalid counter"));
+    }
+
+    #[test]
+    fn replaces_only_the_hotp_counter_parameter() {
+        let uri = "otpauth://hotp/Example:alice?secret=JBSWY3DPEHPK3PXP&counter=4&issuer=ACME%20Co";
+        assert_eq!(
+            replace_hotp_counter(uri, 5).unwrap(),
+            "otpauth://hotp/Example:alice?secret=JBSWY3DPEHPK3PXP&counter=5&issuer=ACME%20Co"
+        );
+
+        let first = "otpauth://hotp/Example:alice?counter=4&secret=JBSWY3DPEHPK3PXP&issuer=Example";
+        assert_eq!(
+            replace_hotp_counter(first, 5).unwrap(),
+            "otpauth://hotp/Example:alice?counter=5&secret=JBSWY3DPEHPK3PXP&issuer=Example"
+        );
+    }
+
+    #[test]
+    fn rejects_hotp_uris_without_a_counter_parameter() {
+        let uri = "otpauth://hotp/Example:alice?secret=JBSWY3DPEHPK3PXP&issuer=Example";
+        assert!(replace_hotp_counter(uri, 5).is_err());
     }
 
     #[test]
@@ -335,8 +523,8 @@ mod tests {
         assert!(auth.steam);
         // Cross-checked against an independent Python implementation of the
         // Steam Guard algorithm.
-        assert_eq!(auth.generate_at(1111111111), "5PP3V");
-        assert_eq!(auth.generate_at(0), "GG5F5");
+        assert_eq!(auth.generate_totp_at(1111111111), "5PP3V");
+        assert_eq!(auth.generate_totp_at(0), "GG5F5");
     }
 
     #[test]
@@ -353,7 +541,7 @@ mod tests {
         let auth =
             OtpAuth::parse(&format!("otpauth://totp/Steam:user?secret={RFC_SECRET}")).unwrap();
         assert!(auth.steam);
-        assert_eq!(auth.generate_at(1111111111), "5PP3V");
+        assert_eq!(auth.generate_totp_at(1111111111), "5PP3V");
     }
 
     #[test]
@@ -370,15 +558,15 @@ mod tests {
             "otpauth://totp/test?secret={RFC_SECRET}&digits=8&period=30&algorithm=SHA256"
         ))
         .unwrap();
-        assert_eq!(sha256.generate_at(59), "32247374");
-        assert_eq!(sha256.generate_at(1111111109), "34756375");
+        assert_eq!(sha256.generate_totp_at(59), "32247374");
+        assert_eq!(sha256.generate_totp_at(1111111109), "34756375");
 
         let sha512 = OtpAuth::parse(&format!(
             "otpauth://totp/test?secret={RFC_SECRET}&digits=8&period=30&algorithm=sha512"
         ))
         .unwrap();
-        assert_eq!(sha512.generate_at(59), "69342147");
-        assert_eq!(sha512.generate_at(1111111109), "63049338");
+        assert_eq!(sha512.generate_totp_at(59), "69342147");
+        assert_eq!(sha512.generate_totp_at(1111111109), "63049338");
     }
 
     #[test]
@@ -388,7 +576,7 @@ mod tests {
         assert_eq!(auth.issuer(), Some("Shko Online's App"));
         assert_eq!(auth.account(), Some("sales@shko.online"));
         // Cross-checked against an independent Python implementation.
-        assert_eq!(auth.generate_at(1111111111), "427128");
+        assert_eq!(auth.generate_totp_at(1111111111), "427128");
     }
 
     #[test]
@@ -482,13 +670,26 @@ mod tests {
     #[test]
     fn validates_otp_uris_before_storage() {
         assert!(validate_otp_uri(&format!("otpauth://totp/test?secret={RFC_SECRET}")).is_ok());
-        assert!(validate_otp_uri("otpauth://hotp/test?secret=JBSWY3DPEHPK3PXP&counter=1").is_ok());
+        assert!(
+            validate_otp_uri(&format!(
+                "otpauth://hotp/test?secret={RFC_SECRET}&counter=1"
+            ))
+            .is_ok()
+        );
+        assert!(validate_otp_uri(&format!("otpauth://hotp/test?secret={RFC_SECRET}")).is_err());
+        assert!(
+            validate_otp_uri(&format!(
+                "otpauth://hotp/test?secret={RFC_SECRET}&counter=x"
+            ))
+            .is_err()
+        );
         assert!(validate_otp_uri("otpauth://totp/test?secret=263636").is_err());
         assert!(validate_otp_uri("https://example.com").is_err());
     }
 
     #[test]
-    fn rejects_non_totp_uri() {
-        assert!(OtpAuth::parse("otpauth://hotp/test?secret=AAAA").is_err());
+    fn rejects_unsupported_otpauth_types() {
+        assert!(OtpAuth::parse("otpauth://motp/test?secret=AAAA").is_err());
+        assert!(OtpAuth::parse("https://example.com").is_err());
     }
 }

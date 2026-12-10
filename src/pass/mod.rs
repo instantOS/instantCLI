@@ -10,12 +10,12 @@ mod dependencies;
 pub mod menu;
 mod names;
 pub mod operations;
+pub mod otp;
 mod pass_cli;
 mod prompts;
 mod setup;
 mod sort;
 mod store;
-pub mod totp;
 pub mod types;
 
 #[cfg(test)]

@@ -77,7 +77,7 @@ pub(super) fn suggested_export_filename(display_name: &str) -> String {
 
 /// Build an entry-name suggestion from the issuer (or account) of an OTP URI.
 pub(super) fn suggested_otp_entry_name(uri: &str) -> Option<String> {
-    let auth = super::totp::OtpAuth::parse(uri).ok()?;
+    let auth = super::otp::OtpAuth::parse(uri).ok()?;
     let raw = auth.issuer().or_else(|| auth.account())?;
 
     let mut name = String::new();
