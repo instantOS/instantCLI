@@ -217,6 +217,28 @@ fn ambiguous_title_match_requires_a_choice_and_back_is_first() -> Result<()> {
 }
 
 #[test]
+fn unmatched_game_can_start_new_backups_or_search_all() -> Result<()> {
+    let histories = Histories::from([("Old backup name".into(), SnapshotOverview::default())]);
+    let installations = InstallationsConfig::default();
+    let _menu = MockQueue::new()
+        .select_index(1)
+        .select_index(2)
+        .select_index(1)
+        .guard();
+
+    assert!(matches!(
+        choose_history("New game name", None, &installations, "repo", &histories)?,
+        HistoryChoice::New
+    ));
+    assert!(matches!(
+        choose_history("New game name", None, &installations, "repo", &histories)?,
+        HistoryChoice::Use(name) if name == "Old backup name"
+    ));
+    assert_eq!(scripted_responses_remaining(), 0);
+    Ok(())
+}
+
+#[test]
 fn steam_identity_must_be_unique_and_confirmed_choice_is_repository_scoped() {
     let local = witcher();
     let tagged = SnapshotOverview {
