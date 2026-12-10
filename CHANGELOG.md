@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0](https://github.com/instantOS/instantCLI/compare/v0.19.0...v0.20.0) - 2026-12-08
+
+### Added
+
+- mark and hide added games in discovery menu
+- support the Lichii emulator
+- Warn when the running kernel needs a reboot
+
+### Fixed
+
+- outdated test
+- android compilation and changelog processing
+
+### Other
+
+- rename game menu entry
+- init controller support for menus
+- Refresh terminal choices while checking game backups
+- delete gemini md
+- Expose live choice row payloads
+- Unify game setup and keep background work off the terminal
+- Keep background restic out of the terminal foreground group
+- Remove em dashes from menu and prompt text
+- Support section separators in live choice menus
+- Polish game setup rows and split frame construction
+- Make setup previews read as steps, not errors
+- fix outdated test
+- Add remove from tracking to the game menu
+- Refresh notification and clipboard history menus live
+- Report game restore results at the caller
+- Clarify game save setup and sync guidance
+- Update the local game chooser as discovery runs
+- Speed up pacman removal cascade previews
+- Show orphaned state in installed package previews
+- Sort installed Pacman packages by size on demand
+- more sorting options
+
 ## [0.19.0](https://github.com/instantOS/instantCLI/compare/v0.18.0...v0.19.0) - 2026-12-04
 
 ### Added
