@@ -5,11 +5,12 @@ use super::names::{
     suggested_export_filename, suggested_file_entry_name, suggested_otp_entry_name,
 };
 use super::operations::{
-    copied_notification, otp_command_args, pass_edit_editor, pass_edit_was_unchanged,
-    read_pass_edit_stderr, rename_entry, rename_target, resolve_entry_by_name,
+    copied_notification, generate_password_args, generate_password_entry, otp_command_args,
+    pass_edit_editor, pass_edit_was_unchanged, read_pass_edit_stderr, rename_entry, rename_target,
+    resolve_entry_by_name,
 };
 use super::pass_cli::run_status_with_input;
-use super::prompts::prompt_otp_uri;
+use super::prompts::{GenerateTarget, prompt_otp_uri};
 use super::store::load_entries;
 use super::types::{BrowserItemKind, BrowserMenuItem, EntryKind, PassEntry, location_color};
 use super::{PassCommands, auto_setup_applies};
@@ -129,6 +130,97 @@ fn pass_input_stays_out_of_arguments_and_errors() {
 
     let error = run_status_with_input(["reject"], uri).unwrap_err();
     assert!(!error.to_string().contains(uri));
+}
+
+#[test]
+fn generated_passwords_replace_only_the_password_line_of_existing_entries() {
+    assert_eq!(
+        generate_password_args(GenerateTarget::ExistingEntry, "mail/github", "20"),
+        ["generate", "--in-place", "mail/github", "20"]
+    );
+}
+
+#[test]
+fn generated_passwords_use_force_for_new_entries() {
+    assert_eq!(
+        generate_password_args(GenerateTarget::NewEntry, "mail/github", "20"),
+        ["generate", "-f", "mail/github", "20"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn generating_a_password_keeps_the_other_lines_of_an_existing_entry() {
+    use std::env;
+    use std::ffi::OsString;
+    use std::os::unix::fs::PermissionsExt;
+
+    use crate::menu_utils::MockQueue;
+    use crate::menu_utils::scripted_responses_remaining;
+
+    struct EnvGuard {
+        path: Option<OsString>,
+        store: Option<OsString>,
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            unsafe {
+                match &self.path {
+                    Some(value) => env::set_var("PATH", value),
+                    None => env::remove_var("PATH"),
+                }
+                match &self.store {
+                    Some(value) => env::set_var("PASSWORD_STORE_DIR", value),
+                    None => env::remove_var("PASSWORD_STORE_DIR"),
+                }
+            }
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let store = temp.path().join("store");
+    fs::create_dir(&store).unwrap();
+    fs::write(store.join("existing.gpg"), b"placeholder").unwrap();
+
+    let args_path = temp.path().join("args");
+    let pass = temp.path().join("pass");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\n",
+        args_path.display()
+    );
+    fs::write(&pass, script).unwrap();
+    let mut permissions = fs::metadata(&pass).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&pass, permissions).unwrap();
+
+    let old_path = env::var_os("PATH");
+    let mut paths = vec![temp.path().to_path_buf()];
+    paths.extend(env::split_paths(&old_path.clone().unwrap_or_default()));
+    let new_path = env::join_paths(paths).unwrap();
+    let old_store = env::var_os("PASSWORD_STORE_DIR");
+    unsafe {
+        env::set_var("PATH", &new_path);
+        env::set_var("PASSWORD_STORE_DIR", &store);
+    }
+    let _guard = EnvGuard {
+        path: old_path,
+        store: old_store,
+    };
+    let _mock = MockQueue::new().confirm_yes().guard();
+
+    // A new entry is created without asking for confirmation.
+    generate_password_entry(Some("new-entry".to_string()), 20).unwrap();
+    assert_eq!(scripted_responses_remaining(), 1);
+
+    // An existing entry asks before replacing only its first line.
+    generate_password_entry(Some("existing".to_string()), 20).unwrap();
+    assert_eq!(scripted_responses_remaining(), 0);
+
+    assert_eq!(
+        fs::read_to_string(&args_path).unwrap(),
+        "generate\n-f\nnew-entry\n20\ngenerate\n--in-place\nexisting\n20\n"
+    );
 }
 
 #[test]

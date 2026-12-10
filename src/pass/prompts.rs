@@ -153,9 +153,7 @@ pub(super) fn prompt_export_destination(
 }
 
 pub(super) fn maybe_confirm_overwrite(key: &str) -> Result<()> {
-    let store_dir = ensure_password_store_dir()?;
-    let path = store_dir.join(format!("{key}.gpg"));
-    if !path.exists() {
+    if !entry_exists(key)? {
         return Ok(());
     }
 
@@ -168,4 +166,40 @@ pub(super) fn maybe_confirm_overwrite(key: &str) -> Result<()> {
     } else {
         bail!("Overwrite cancelled for '{key}'")
     }
+}
+
+/// What `pass generate` should do for the selected entry name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GenerateTarget {
+    /// The entry does not exist yet, so a new entry is written.
+    NewEntry,
+    /// The entry exists, so only its first line is replaced.
+    ExistingEntry,
+}
+
+/// Confirm generating a password into an entry that already exists.
+///
+/// Replacing the first line keeps the login, URL, notes and OTP lines that
+/// follow it, unlike `pass generate -f` which replaces the whole entry.
+pub(super) fn confirm_generate_target(key: &str) -> Result<GenerateTarget> {
+    if !entry_exists(key)? {
+        return Ok(GenerateTarget::NewEntry);
+    }
+
+    let confirm = FzfWrapper::builder()
+        .confirm(format!(
+            "Replace the password of '{key}'?\n\nIts other lines are kept."
+        ))
+        .default_no()
+        .confirm_dialog()?;
+    if matches!(confirm, ConfirmResult::Yes) {
+        Ok(GenerateTarget::ExistingEntry)
+    } else {
+        bail!("Password generation cancelled for '{key}'")
+    }
+}
+
+fn entry_exists(key: &str) -> Result<bool> {
+    let store_dir = ensure_password_store_dir()?;
+    Ok(store_dir.join(format!("{key}.gpg")).exists())
 }

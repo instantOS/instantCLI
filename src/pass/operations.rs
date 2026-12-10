@@ -20,9 +20,9 @@ use super::names::{
 };
 use super::pass_cli::{run_status, run_status_with_input, run_stdout};
 use super::prompts::{
-    confirm_export_instead, maybe_confirm_overwrite, prompt_export_destination, prompt_otp_uri,
-    prompt_password_with_confirmation, prompt_text_value, resolve_entry_name,
-    resolve_entry_name_with_suggestion,
+    GenerateTarget, confirm_export_instead, confirm_generate_target, maybe_confirm_overwrite,
+    prompt_export_destination, prompt_otp_uri, prompt_password_with_confirmation,
+    prompt_text_value, resolve_entry_name, resolve_entry_name_with_suggestion,
 };
 use super::store::{ensure_password_store_dir, load_entries, record_frecency};
 use super::types::{EntryKind, PassEntry};
@@ -56,16 +56,38 @@ pub(super) fn generate_password_entry_with_prefix(
     }
 
     let entry_name = resolve_entry_name(name, prefix, "Generated pass entry")?;
-    maybe_confirm_overwrite(&entry_name)?;
+    let target = confirm_generate_target(&entry_name)?;
 
     let len = length.to_string();
-    run_status(["generate", "-f", &entry_name, &len])?;
+    run_status(generate_password_args(target, &entry_name, &len))?;
 
-    maybe_notify(
-        "Pass",
-        &format!("Generated {length}-character password for {entry_name}"),
-    );
+    match target {
+        GenerateTarget::NewEntry => maybe_notify(
+            "Pass",
+            &format!("Generated {length}-character password for {entry_name}"),
+        ),
+        GenerateTarget::ExistingEntry => {
+            maybe_notify("Pass", &format!("Replaced password for {entry_name}"));
+        }
+    }
     Ok(())
+}
+
+/// Arguments for `pass generate`.
+///
+/// Existing entries use `--in-place` so their login, URL, notes and OTP lines
+/// survive; new entries use `-f` because overwrite confirmation is handled
+/// before this point.
+pub(super) fn generate_password_args<'a>(
+    target: GenerateTarget,
+    entry_name: &'a str,
+    length: &'a str,
+) -> [&'a str; 4] {
+    let mode = match target {
+        GenerateTarget::NewEntry => "-f",
+        GenerateTarget::ExistingEntry => "--in-place",
+    };
+    ["generate", mode, entry_name, length]
 }
 
 pub(super) fn insert_otp_entry(name: Option<String>) -> Result<()> {

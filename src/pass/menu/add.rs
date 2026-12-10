@@ -125,7 +125,6 @@ fn build_items(clipboard_otp_available: bool) -> Vec<MenuItem<AddMenuItem>> {
                 .text("Generate a 20-character password into a pass entry.")
                 .blank()
                 .bullet("Prompts for a name")
-                .bullet("Uses `pass generate -f`")
                 .build(),
             action: AddMenuAction::GeneratePassword,
         }),

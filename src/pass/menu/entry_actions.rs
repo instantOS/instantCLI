@@ -186,7 +186,7 @@ fn build_items(entry: &PassEntry) -> Vec<EditActionItem> {
             ),
             preview: PreviewBuilder::new()
                 .header(NerdFont::Refresh, "Generate Password")
-                .text("Generate a fresh password into this entry.")
+                .text("Replace the password of this entry with a freshly generated one.")
                 .build(),
             action: EditAction::GeneratePassword,
         });

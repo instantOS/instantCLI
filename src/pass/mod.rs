@@ -42,7 +42,7 @@ pub enum PassCommands {
         #[arg(long)]
         otp: bool,
     },
-    /// Generate a random password and store it in pass
+    /// Generate a random password for an entry
     Generate {
         /// Entry name (optional, prompts if omitted)
         #[arg(add = clap_complete::engine::ArgValueCompleter::new(
