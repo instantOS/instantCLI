@@ -1,4 +1,5 @@
 use anyhow::Result;
+use clap::ValueEnum;
 use std::path::{Path, PathBuf};
 
 use crate::common::TildePath;
@@ -9,11 +10,12 @@ use crate::ui::catppuccin::{colors, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
 use crate::ui::preview::PreviewBuilder;
 
+use crate::video::cli::{TranscribeBackend, VideoProcessArgs};
 use crate::video::transcript_language::TranscriptLanguage;
 
 use super::types::{
     ChoiceItem, EnhanceBackendChoice, OutputChoice, PromptOutcome, RenderOptions, RenderToggle,
-    ToggleItem, TranscribeMode, TranscriptChoice,
+    ToggleItem, TranscriptChoice,
 };
 
 pub fn select_transcript_choice() -> Result<Option<TranscriptChoice>> {
@@ -27,7 +29,7 @@ pub fn select_transcript_choice() -> Result<Option<TranscriptChoice>> {
             TranscriptChoice::Auto,
             PreviewBuilder::new()
                 .header(NerdFont::Refresh, "Auto transcript")
-                .text("Use cached transcript or generate one automatically.")
+                .text("Use the default backend’s cached transcript or generate one.")
                 .build(),
         ),
         ChoiceItem::new(
@@ -39,7 +41,7 @@ pub fn select_transcript_choice() -> Result<Option<TranscriptChoice>> {
             TranscriptChoice::Provide,
             PreviewBuilder::new()
                 .header(NerdFont::FileText, "Provide transcript")
-                .text("Select an existing WhisperX JSON transcript file.")
+                .text("Select a timestamped transcript in WhisperX-compatible JSON.")
                 .build(),
         ),
     ];
@@ -121,9 +123,9 @@ pub fn select_transcript_language() -> Result<Option<TranscriptLanguage>> {
             TranscriptLanguage::En,
             PreviewBuilder::new()
                 .header(NerdFont::Language, "English")
-                .text("WhisperX: --language en with English wav2vec2 alignment.")
+                .text("Transcribe English speech.")
                 .blank()
-                .text("Best for English speech; default cache file name.")
+                .text("Default spoken language.")
                 .build(),
         ),
         ChoiceItem::new(
@@ -135,9 +137,7 @@ pub fn select_transcript_language() -> Result<Option<TranscriptLanguage>> {
             TranscriptLanguage::De,
             PreviewBuilder::new()
                 .header(NerdFont::Language, "German")
-                .text("WhisperX: --language de with German VoxPopuli alignment.")
-                .blank()
-                .text("Use for German dialogue. Prefer a larger Whisper model if quality is low.")
+                .text("Transcribe German speech.")
                 .build(),
         ),
     ];
@@ -145,39 +145,47 @@ pub fn select_transcript_language() -> Result<Option<TranscriptLanguage>> {
     select_choice("Spoken language", "Select", items)
 }
 
-pub fn select_transcribe_mode() -> Result<Option<TranscribeMode>> {
-    let items = vec![
-        ChoiceItem::new(
-            "defaults",
-            format!(
-                "{} Use defaults",
-                format_icon_colored(NerdFont::Check, colors::GREEN)
-            ),
-            TranscribeMode::Defaults,
-            PreviewBuilder::new()
-                .header(NerdFont::Check, "Defaults")
-                .text("Use default WhisperX settings.")
-                .build(),
-        ),
-        ChoiceItem::new(
-            "custom",
-            format!(
-                "{} Customize settings",
-                format_icon_colored(NerdFont::Sliders, colors::SAPPHIRE)
-            ),
-            TranscribeMode::Customize,
-            PreviewBuilder::new()
-                .header(NerdFont::Sliders, "Customize")
-                .text("Set compute type, device, model, and VAD options.")
-                .build(),
-        ),
-    ];
+pub fn select_transcription_backend() -> Result<Option<TranscribeBackend>> {
+    let items = TranscribeBackend::value_variants()
+        .iter()
+        .copied()
+        .filter_map(|backend| {
+            let (name, icon, color, description) = match backend {
+                TranscribeBackend::Auto => return None,
+                TranscribeBackend::Cohere => (
+                    "Cohere Transcribe 2",
+                    NerdFont::Check,
+                    colors::GREEN,
+                    "Use the default local model with word timestamps.",
+                ),
+                TranscribeBackend::Granite => (
+                    "Granite Speech 4.1",
+                    NerdFont::Keyboard,
+                    colors::TEAL,
+                    "Use Granite Speech locally with word timestamps.",
+                ),
+                TranscribeBackend::Whisperx => (
+                    "WhisperX",
+                    NerdFont::Sliders,
+                    colors::SAPPHIRE,
+                    "Use Whisper with word alignment and choose compute type, device, model, and VAD settings.",
+                ),
+            };
+            let key = backend.to_possible_value()?.get_name().to_owned();
+            Some(ChoiceItem::new(
+                key,
+                format!("{} {name}", format_icon_colored(icon, color)),
+                backend,
+                PreviewBuilder::new().header(icon, name).text(description).build(),
+            ))
+        })
+        .collect();
 
-    select_choice("Transcribe", "Select", items)
+    select_choice("Transcription backend", "Select", items)
 }
 
-pub fn select_render_options() -> Result<Option<RenderOptions>> {
-    let items = vec![
+pub fn select_render_options(for_preview: bool) -> Result<Option<RenderOptions>> {
+    let mut items = vec![
         ToggleItem::new(
             RenderToggle::Reels,
             format!(
@@ -216,36 +224,46 @@ pub fn select_render_options() -> Result<Option<RenderOptions>> {
                 .text("Generate slide assets without rendering the final video.")
                 .build(),
         ),
-        ToggleItem::new(
-            RenderToggle::DryRun,
-            format!(
-                "{} Dry run (print ffmpeg)",
-                format_icon_colored(NerdFont::Terminal, colors::BLUE)
-            ),
-            false,
-            PreviewBuilder::new()
-                .header(NerdFont::Terminal, "Dry run")
-                .text("Print the ffmpeg command without executing.")
-                .build(),
-        ),
-        ToggleItem::new(
-            RenderToggle::Force,
-            format!(
-                "{} Force overwrite",
-                format_icon_colored(NerdFont::Warning, colors::YELLOW)
-            ),
-            false,
-            PreviewBuilder::new()
-                .header(NerdFont::Warning, "Force overwrite")
-                .text("Overwrite existing output files.")
-                .build(),
-        ),
     ];
+    if !for_preview {
+        items.extend([
+            ToggleItem::new(
+                RenderToggle::DryRun,
+                format!(
+                    "{} Dry run (print ffmpeg)",
+                    format_icon_colored(NerdFont::Terminal, colors::BLUE)
+                ),
+                false,
+                PreviewBuilder::new()
+                    .header(NerdFont::Terminal, "Dry run")
+                    .text("Print the ffmpeg command without executing.")
+                    .build(),
+            ),
+            ToggleItem::new(
+                RenderToggle::Force,
+                format!(
+                    "{} Force overwrite",
+                    format_icon_colored(NerdFont::Warning, colors::YELLOW)
+                ),
+                false,
+                PreviewBuilder::new()
+                    .header(NerdFont::Warning, "Force overwrite")
+                    .text("Overwrite existing output files.")
+                    .build(),
+            ),
+        ]);
+    }
+
+    let title = if for_preview {
+        "Preview Options"
+    } else {
+        "Render Options"
+    };
 
     let selection = FzfWrapper::builder()
         .prompt("Toggle")
         .header(
-            HeaderBuilder::new(NerdFont::Sliders, "Render Options")
+            HeaderBuilder::new(NerdFont::Sliders, title)
                 .subtitle("Toggle with Enter, then choose Save")
                 .build(),
         )
@@ -257,9 +275,12 @@ pub fn select_render_options() -> Result<Option<RenderOptions>> {
         ChecklistResult::Confirmed(items) => {
             let has = |target| items.iter().any(|item| item.key == target);
             Ok(Some(RenderOptions {
-                reels: has(RenderToggle::Reels),
-                subtitles: has(RenderToggle::Subtitles),
-                precache_slides: has(RenderToggle::Precache),
+                common: VideoProcessArgs {
+                    reels: has(RenderToggle::Reels),
+                    subtitles: has(RenderToggle::Subtitles),
+                    precache_slides: has(RenderToggle::Precache),
+                    verbose: false,
+                },
                 dry_run: has(RenderToggle::DryRun),
                 force: has(RenderToggle::Force),
             }))

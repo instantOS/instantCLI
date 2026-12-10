@@ -54,9 +54,13 @@ impl VideoDirectories {
         self.cache_root.join("models")
     }
 
+    pub(crate) fn source_cache_dir(&self, video_hash: &str) -> PathBuf {
+        self.cache_root.join(video_hash)
+    }
+
     pub fn cache_paths(&self, video_hash: &str, language: TranscriptLanguage) -> VideoCachePaths {
         let data_dir = self.data_root.join(video_hash);
-        let transcript_dir = self.cache_root.join(video_hash);
+        let transcript_dir = self.source_cache_dir(video_hash);
         VideoCachePaths {
             video_hash: video_hash.to_string(),
             language,
@@ -181,8 +185,19 @@ impl VideoCachePaths {
         &self.transcript_cache_path
     }
 
-    pub fn hashed_video_input(&self, extension: &str) -> PathBuf {
-        self.transcript_dir
-            .join(format!("{}.{}", self.video_hash, extension))
+    pub fn cohere_transcript_cache_path(&self) -> PathBuf {
+        self.backend_transcript_cache_path("cohere-transcribe-2")
+    }
+
+    pub fn whisperx_transcript_cache_path(&self) -> PathBuf {
+        self.backend_transcript_cache_path("whisperx")
+    }
+
+    fn backend_transcript_cache_path(&self, backend: &str) -> PathBuf {
+        self.transcript_dir.join(format!(
+            "{}_{}_{backend}.json",
+            self.video_hash,
+            self.language.code()
+        ))
     }
 }

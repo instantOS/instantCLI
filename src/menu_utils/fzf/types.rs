@@ -239,7 +239,7 @@ fn sanitize_streaming_field(value: &str) -> String {
     value
         .chars()
         .map(|c| match c {
-            '\t' | '\n' | '\r' => ' ',
+            '\t' | '\n' | '\r' | '\0' => ' ',
             _ => c,
         })
         .collect()
@@ -866,22 +866,6 @@ pub(crate) enum ChecklistSelection {
     Toggled(usize), // Index of item that was toggled
     Confirmed,      // User selected confirm option
     Action(String), // Selected action key
-}
-
-/// Display data for an FZF menu item.
-///
-/// Contains all information needed to render an item in fzf and map
-/// user selections back to the original item.
-#[derive(Clone, Debug)]
-pub struct ItemDisplayData {
-    /// The visible text shown in the fzf list (may contain ANSI codes)
-    pub display_text: String,
-    /// Unique key for identifying this item
-    pub key: String,
-    /// Hidden search keywords for fuzzy matching (space-separated)
-    pub keywords: String,
-    /// Whether this item is selectable (false for separators)
-    pub is_selectable: bool,
 }
 
 #[cfg(test)]

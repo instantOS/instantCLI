@@ -8,13 +8,10 @@ use crate::video::slides;
 use super::file_selection::{select_markdown_file, select_output_path};
 use super::prompts::{
     confirm_toggle, default_slide_output_name, prompt_optional, prompt_with_default,
-    select_enhance_backend_choice, select_output_choice, select_transcribe_mode,
-    select_transcript_language,
+    select_enhance_backend_choice, select_output_choice, select_transcript_language,
+    select_transcription_backend,
 };
-use super::types::{
-    DEFAULT_TRANSCRIBE_COMPUTE_TYPE, DEFAULT_TRANSCRIBE_DEVICE, DEFAULT_TRANSCRIBE_VAD_METHOD,
-    EnhanceBackendChoice, OutputChoice, PromptOutcome, TranscribeMode,
-};
+use super::types::{EnhanceBackendChoice, OutputChoice, PromptOutcome};
 
 pub async fn run_transcribe() -> Result<()> {
     let suggestions = super::file_selection::discover_video_file_suggestions()?;
@@ -31,50 +28,37 @@ pub async fn run_transcribe() -> Result<()> {
         None => return Ok(()),
     };
 
-    let mode = match select_transcribe_mode()? {
-        Some(mode) => mode,
+    let backend = match select_transcription_backend()? {
+        Some(backend) => backend,
         None => return Ok(()),
     };
 
-    let mut compute_type = DEFAULT_TRANSCRIBE_COMPUTE_TYPE.to_string();
-    let mut device = DEFAULT_TRANSCRIBE_DEVICE.to_string();
-    let mut vad_method = DEFAULT_TRANSCRIBE_VAD_METHOD.to_string();
-    let mut model = None;
+    let mut args = TranscribeArgs::new(video_path, language);
+    args.backend = backend;
 
-    if matches!(mode, TranscribeMode::Customize) {
-        compute_type =
-            match prompt_with_default("Whisper compute type", DEFAULT_TRANSCRIBE_COMPUTE_TYPE)? {
-                PromptOutcome::Value(value) => value,
-                PromptOutcome::Cancelled => return Ok(()),
-            };
-
-        device = match prompt_with_default("Target device", DEFAULT_TRANSCRIBE_DEVICE)? {
+    if backend == TranscribeBackend::Whisperx {
+        args.compute_type = match prompt_with_default("Whisper compute type", &args.compute_type)? {
             PromptOutcome::Value(value) => value,
             PromptOutcome::Cancelled => return Ok(()),
         };
 
-        vad_method = match prompt_with_default("VAD method", DEFAULT_TRANSCRIBE_VAD_METHOD)? {
+        args.device = match prompt_with_default("Target device", &args.device)? {
             PromptOutcome::Value(value) => value,
             PromptOutcome::Cancelled => return Ok(()),
         };
 
-        model = match prompt_optional("Whisper model (optional)", "Leave empty for default")? {
+        args.vad_method = match prompt_with_default("VAD method", &args.vad_method)? {
+            PromptOutcome::Value(value) => value,
+            PromptOutcome::Cancelled => return Ok(()),
+        };
+
+        args.model = match prompt_optional("Whisper model (optional)", "Leave empty for default")? {
             PromptOutcome::Value(value) => value,
             PromptOutcome::Cancelled => return Ok(()),
         };
     }
 
-    transcribe::handle_transcribe(TranscribeArgs {
-        video: video_path,
-        compute_type,
-        device,
-        model,
-        vad_method,
-        force: false,
-        backend: TranscribeBackend::Auto,
-        granite_model: None,
-        language,
-    })
+    transcribe::handle_transcribe(args)
 }
 
 pub async fn run_slide() -> Result<()> {

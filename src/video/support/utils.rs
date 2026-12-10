@@ -73,13 +73,6 @@ pub fn compute_file_hash(path: &Path) -> Result<String> {
     Ok(hex::encode(hasher.finalize()))
 }
 
-pub fn extension_or_default(path: &Path, default: &str) -> String {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .map(|ext| ext.to_string())
-        .unwrap_or_else(|| default.to_string())
-}
-
 pub fn duration_to_tenths(duration: Duration) -> u64 {
     ((duration.as_secs_f64() * 10.0).round()) as u64
 }

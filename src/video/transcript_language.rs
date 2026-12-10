@@ -1,6 +1,6 @@
 use clap::ValueEnum;
 
-/// Spoken language for WhisperX transcription and forced alignment.
+/// Spoken language for transcription and word alignment.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
 pub enum TranscriptLanguage {
     #[default]
@@ -9,7 +9,7 @@ pub enum TranscriptLanguage {
 }
 
 impl TranscriptLanguage {
-    pub const fn whisper_code(self) -> &'static str {
+    pub const fn code(self) -> &'static str {
         match self {
             Self::En => "en",
             Self::De => "de",

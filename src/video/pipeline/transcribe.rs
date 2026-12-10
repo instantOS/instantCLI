@@ -15,51 +15,70 @@ use crate::video::cli::{TranscribeArgs, TranscribeBackend};
 use crate::video::config::VideoDirectories;
 use crate::video::support::WHISPERX_UVX_ARGS;
 use crate::video::support::ffmpeg::{AudioExtractSpec, extract_audio};
-use crate::video::support::transcript::parse_whisper_json;
-use crate::video::support::utils::{
-    canonicalize_existing, compute_file_hash, copy_overwriting, extension_or_default,
-};
+use crate::video::support::transcript::parse_transcript_json;
+use crate::video::support::utils::{canonicalize_existing, compute_file_hash};
 
-/// Granite Speech driver script, run via `uv run --with transcribe-cpp`.
-const GRANITE_DRIVER: &str = include_str!("granite_driver.py");
-
-/// Default Granite model: IBM Granite Speech 4.1-2b-plus, Q8_0 (2.35 GB, Apache-2.0).
-const GRANITE_MODEL_REPO: &str = "handy-computer/granite-speech-4.1-2b-plus-gguf";
-const GRANITE_MODEL_FILENAME: &str = "granite-speech-4.1-2b-plus-Q8_0.gguf";
-/// Pin both the Hub snapshot and CLI so first-time setup is reproducible.
-const GRANITE_MODEL_REVISION: &str = "f73a59df77fef89ac0a34bc539d09d756793b065";
+const TRANSCRIBE_DRIVER: &str = include_str!("transcribe_driver.py");
 const HF_CLI_VERSION: &str = "1.27.0";
 
-/// Python version requested from uv for the driver environment.
-pub(super) const GRANITE_DRIVER_PYTHON: &str = "3.12";
+pub(super) const TRANSCRIBE_DRIVER_PYTHON: &str = "3.12";
+// Preserve the runtime used for Granite timestamps and Silero speech review.
+pub(super) const GRANITE_TRANSCRIBE_CPP_PACKAGE: &str = "transcribe-cpp==0.4.1";
 
-/// Pre-1.0 bindings have already broken their API in a minor release (0.2) and
-/// their timestamps feed cached transcripts and markdown cue IDs, so bump this
-/// deliberately and re-check a transcript afterwards.
-pub(super) const TRANSCRIBE_CPP_PACKAGE: &str = "transcribe-cpp==0.4.1";
+struct LocalModel {
+    name: &'static str,
+    repo: &'static str,
+    filename: &'static str,
+    revision: &'static str,
+    package: &'static str,
+}
 
-/// Granite word-timestamp windows are capped at ~3.5 min of audio; 200 s
-/// keeps a comfortable margin while limiting per-window memory.
-const GRANITE_WINDOW_MS: u64 = 200_000;
+const GRANITE: LocalModel = LocalModel {
+    name: "Granite Speech",
+    repo: "handy-computer/granite-speech-4.1-2b-plus-gguf",
+    filename: "granite-speech-4.1-2b-plus-Q8_0.gguf",
+    revision: "f73a59df77fef89ac0a34bc539d09d756793b065",
+    package: GRANITE_TRANSCRIBE_CPP_PACKAGE,
+};
+
+const COHERE: LocalModel = LocalModel {
+    name: "Cohere Transcribe 2",
+    repo: "handy-computer/cohere-transcribe-2.0-gguf",
+    filename: "cohere-transcribe-2.0-Q8_0.gguf",
+    revision: "c5ee570b152bafdede71a08da15a10526d889209",
+    package: "transcribe-cpp==0.6.0",
+};
 
 /// How many captured output lines to keep for error reporting.
 const OUTPUT_TAIL_LINES: usize = 24;
 
-pub fn handle_transcribe(args: TranscribeArgs) -> Result<()> {
-    let video_path = canonicalize_existing(&args.video)?;
+pub fn handle_transcribe(mut args: TranscribeArgs) -> Result<()> {
+    args.video = canonicalize_existing(&args.video)?;
+    let video_hash = compute_file_hash(&args.video)?;
+    let directories = VideoDirectories::new()?;
+    transcribe_video(&directories, &video_hash, &args).map(|_| ())
+}
+
+pub(super) fn transcribe_video(
+    directories: &VideoDirectories,
+    video_hash: &str,
+    args: &TranscribeArgs,
+) -> Result<PathBuf> {
+    let video_path = args.video.as_path();
+    let cache_paths = directories.cache_paths(video_hash, args.language);
+    cache_paths.ensure_directories()?;
     emit(
         Level::Info,
         "video.transcribe.start",
         &format!("Starting transcription for {}...", video_path.display()),
         None,
     );
-    let video_hash = compute_file_hash(&video_path)?;
-
-    let directories = VideoDirectories::new()?;
-    let cache_paths = directories.cache_paths(&video_hash, args.language);
-    cache_paths.ensure_directories()?;
-
-    let transcript_path = cache_paths.transcript_cache_path().to_path_buf();
+    let backend = resolve_backend(args);
+    let transcript_path = match backend {
+        BackendChoice::Cohere => cache_paths.cohere_transcript_cache_path(),
+        BackendChoice::Granite => cache_paths.transcript_cache_path().to_path_buf(),
+        BackendChoice::WhisperX => cache_paths.whisperx_transcript_cache_path(),
+    };
     if transcript_path.exists() && !args.force {
         emit(
             Level::Info,
@@ -70,23 +89,24 @@ pub fn handle_transcribe(args: TranscribeArgs) -> Result<()> {
             ),
             None,
         );
-        return Ok(());
+        return Ok(transcript_path);
     }
 
-    let extension = extension_or_default(&video_path, "mp4");
-    let hashed_video_path = cache_paths.hashed_video_input(&extension);
-    copy_overwriting(&video_path, &hashed_video_path, "temporary video")?;
-
+    let work_dir = tempfile::tempdir_in(cache_paths.transcript_dir())
+        .context("Failed to create transcription workspace")?;
     let models_dir = directories.models_dir();
-    let run_result = match resolve_backend(&args)? {
-        BackendChoice::Granite => {
-            emit(
-                Level::Info,
-                "video.transcribe.backend",
-                "Using Granite (transcribe.cpp)",
-                None,
-            );
-            run_granite(&hashed_video_path, &transcript_path, &models_dir, &args)
+    let output_path = match backend {
+        BackendChoice::Cohere | BackendChoice::Granite => {
+            let model = match backend {
+                BackendChoice::Cohere => &COHERE,
+                _ => &GRANITE,
+            };
+            let model_path = if backend == BackendChoice::Granite {
+                ensure_granite_model(args, &models_dir)?
+            } else {
+                download_default_model(model, &models_dir)?
+            };
+            run_local_model(video_path, work_dir.path(), &model_path, model, args)?
         }
         BackendChoice::WhisperX => {
             emit(
@@ -95,33 +115,21 @@ pub fn handle_transcribe(args: TranscribeArgs) -> Result<()> {
                 "Using WhisperX",
                 None,
             );
-            run_whisperx(&hashed_video_path, cache_paths.transcript_dir(), &args)
-                .and_then(|()| relocate_whisperx_output(&hashed_video_path, &transcript_path))
+            run_whisperx(video_path, work_dir.path(), args)?;
+            work_dir.path().join(
+                video_path
+                    .with_extension("json")
+                    .file_name()
+                    .context("Missing WhisperX transcript filename")?,
+            )
         }
     };
-
-    // Clean up temporary copy regardless of success
-    if let Err(err) = cleanup_hashed_video_input(&hashed_video_path) {
-        emit(
-            Level::Warn,
-            "video.transcribe.cleanup_failed",
-            &format!(
-                "Failed to remove temporary file {}: {}",
-                hashed_video_path.display(),
-                err
-            ),
-            None,
-        );
-    }
-
-    run_result?;
-
-    if !transcript_path.exists() {
-        anyhow::bail!(
-            "Transcription did not produce the expected transcript at {}",
+    fs::rename(&output_path, &transcript_path).with_context(|| {
+        format!(
+            "Failed to publish transcript at {}",
             transcript_path.display()
-        );
-    }
+        )
+    })?;
 
     emit(
         Level::Success,
@@ -130,22 +138,22 @@ pub fn handle_transcribe(args: TranscribeArgs) -> Result<()> {
         None,
     );
 
-    Ok(())
+    Ok(transcript_path)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BackendChoice {
+    Cohere,
     Granite,
     WhisperX,
 }
 
-/// Resolve which transcription backend to use. `Auto` and `Granite` both
-/// resolve to Granite; the model is downloaded on first use via
-/// `ensure_granite_model`.
-fn resolve_backend(args: &TranscribeArgs) -> Result<BackendChoice> {
+fn resolve_backend(args: &TranscribeArgs) -> BackendChoice {
     match args.backend {
-        TranscribeBackend::Granite | TranscribeBackend::Auto => Ok(BackendChoice::Granite),
-        TranscribeBackend::Whisperx => Ok(BackendChoice::WhisperX),
+        TranscribeBackend::Auto if args.granite_model.is_some() => BackendChoice::Granite,
+        TranscribeBackend::Auto | TranscribeBackend::Cohere => BackendChoice::Cohere,
+        TranscribeBackend::Granite => BackendChoice::Granite,
+        TranscribeBackend::Whisperx => BackendChoice::WhisperX,
     }
 }
 
@@ -159,7 +167,7 @@ fn custom_granite_model_path(spec: &str, models_dir: &Path) -> Result<PathBuf> {
         let name = spec
             .rsplit(['/', '?'])
             .find(|part| !part.is_empty())
-            .unwrap_or(GRANITE_MODEL_FILENAME);
+            .unwrap_or(GRANITE.filename);
         return Ok(models_dir.join(name));
     }
     bail!("--granite-model must be an existing file or an http(s) URL (got {spec:?})");
@@ -172,7 +180,7 @@ fn custom_granite_model_path(spec: &str, models_dir: &Path) -> Result<PathBuf> {
 /// URLs use the generic downloader because they need not point at the Hub.
 fn ensure_granite_model(args: &TranscribeArgs, models_dir: &Path) -> Result<PathBuf> {
     let Some(url) = args.granite_model.as_deref() else {
-        return download_default_granite_model(models_dir);
+        return download_default_model(&GRANITE, models_dir);
     };
     let target = custom_granite_model_path(url, models_dir)?;
     if target.exists() {
@@ -188,11 +196,13 @@ fn ensure_granite_model(args: &TranscribeArgs, models_dir: &Path) -> Result<Path
         ),
         None,
     );
+    fs::create_dir_all(models_dir)
+        .with_context(|| format!("Failed to create model directory {}", models_dir.display()))?;
     download_file(url, &target, "Granite model")?;
     Ok(target)
 }
 
-fn download_default_granite_model(models_dir: &Path) -> Result<PathBuf> {
+fn download_default_model(model: &LocalModel, models_dir: &Path) -> Result<PathBuf> {
     let cache_dir = models_dir.join("huggingface");
     fs::create_dir_all(&cache_dir).with_context(|| {
         format!(
@@ -205,25 +215,26 @@ fn download_default_granite_model(models_dir: &Path) -> Result<PathBuf> {
         Level::Info,
         "video.transcribe.model_download",
         &format!(
-            "Resolving Granite model through Hugging Face (downloads once, ~2.4 GB; revision {})...",
-            GRANITE_MODEL_REVISION
+            "Resolving {} model through Hugging Face (downloads once, ~2.4 GB; revision {})...",
+            model.name, model.revision
         ),
         None,
     );
 
     let output = Command::new("uvx")
         .args(["--from", &format!("hf=={HF_CLI_VERSION}"), "hf", "download"])
-        .arg(GRANITE_MODEL_REPO)
-        .arg(GRANITE_MODEL_FILENAME)
-        .args(["--revision", GRANITE_MODEL_REVISION, "--cache-dir"])
+        .arg(model.repo)
+        .arg(model.filename)
+        .args(["--revision", model.revision, "--cache-dir"])
         .arg(&cache_dir)
         .arg("--quiet")
         .output()
-        .context("Failed to run `uvx hf download` for the Granite model")?;
+        .with_context(|| format!("Failed to run `uvx hf download` for {}", model.name))?;
 
     if !output.status.success() {
         bail!(
-            "Hugging Face download of Granite failed (exit {}):\n{}",
+            "Hugging Face download of {} failed (exit {}):\n{}",
+            model.name,
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
         );
@@ -238,9 +249,10 @@ fn download_default_granite_model(models_dir: &Path) -> Result<PathBuf> {
         .map(str::trim)
         .map(PathBuf::from)
         .context("`hf download --quiet` did not return the downloaded model path")?;
-    if downloaded.file_name() != Some(std::ffi::OsStr::new(GRANITE_MODEL_FILENAME)) {
+    if downloaded.file_name() != Some(std::ffi::OsStr::new(model.filename)) {
         bail!(
-            "Hugging Face returned unexpected Granite model path {}",
+            "Hugging Face returned unexpected {} model path {}",
+            model.name,
             downloaded.display()
         );
     }
@@ -254,7 +266,8 @@ fn download_default_granite_model(models_dir: &Path) -> Result<PathBuf> {
     })?;
     if !downloaded.starts_with(&canonical_cache) {
         bail!(
-            "Hugging Face returned unexpected Granite model path {}",
+            "Hugging Face returned unexpected {} model path {}",
+            model.name,
             downloaded.display()
         );
     }
@@ -357,98 +370,54 @@ pub(super) fn download_file(url: &str, dest: &Path, what: &str) -> Result<()> {
         .map_err(anyhow::Error::msg)
 }
 
-fn run_granite(
-    hashed_video: &Path,
-    transcript_path: &Path,
-    models_dir: &Path,
+fn run_local_model(
+    video: &Path,
+    work_dir: &Path,
+    model_path: &Path,
+    model: &LocalModel,
     args: &TranscribeArgs,
-) -> Result<()> {
-    fs::create_dir_all(models_dir)
-        .with_context(|| format!("Failed to create model directory {}", models_dir.display()))?;
+) -> Result<PathBuf> {
+    let driver_path = work_dir.join("transcribe_driver.py");
+    fs::write(&driver_path, TRANSCRIBE_DRIVER)
+        .with_context(|| format!("Failed to write driver script {}", driver_path.display()))?;
 
-    let model_path = ensure_granite_model(args, models_dir)?;
-
-    // Materialize the driver script next to the model. Refresh an older cached
-    // copy after upgrades; otherwise fixes in the embedded driver never reach
-    // machines that have already used Granite.
-    let driver_path = models_dir.join("granite_driver.py");
-    let driver_is_current = fs::read_to_string(&driver_path)
-        .map(|contents| contents == GRANITE_DRIVER)
-        .unwrap_or(false);
-    if !driver_is_current {
-        fs::write(&driver_path, GRANITE_DRIVER)
-            .with_context(|| format!("Failed to write driver script {}", driver_path.display()))?;
-    }
-
-    // 16 kHz mono WAV is the transcribe.cpp input format; use a distinct name
-    // so WAV sources (whose hashed copy already ends in `.wav`) don't collide
-    // with the extraction target. Cleaned up after the run.
-    let wav_path = hashed_video.with_file_name(format!(
-        "{}_16k.wav",
-        hashed_video
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "audio".to_string())
-    ));
-    extract_audio(hashed_video, &wav_path, &AudioExtractSpec::MONO_16K_WAV)?;
-
+    let wav_path = work_dir.join("source.wav");
+    extract_audio(video, &wav_path, &AudioExtractSpec::MONO_16K_WAV)?;
     emit(
         Level::Info,
         "video.transcribe.inference_start",
-        "Audio prepared. Transcribing with Granite now; this may take several minutes...",
+        &format!(
+            "Audio prepared. Transcribing with {} (transcribe.cpp)...",
+            model.name
+        ),
         None,
     );
 
-    let language = args.language.whisper_code();
-    let result = run_granite_driver(
+    let output_path = work_dir.join("transcript.json");
+    run_transcribe_driver(
         &driver_path,
-        &model_path,
+        model_path,
         &wav_path,
-        transcript_path,
-        language,
-    );
+        &output_path,
+        model,
+        args,
+    )?;
 
-    // The WAV is a temporary artifact; remove it even on failure (best effort).
-    if let Err(err) = fs::remove_file(&wav_path)
-        && err.kind() != std::io::ErrorKind::NotFound
-    {
-        emit(
-            Level::Warn,
-            "video.transcribe.cleanup_failed",
-            &format!(
-                "Failed to remove temporary audio {}: {}",
-                wav_path.display(),
-                err
-            ),
-            None,
-        );
+    let contents = fs::read_to_string(&output_path)
+        .with_context(|| format!("Failed to read {} transcript", model.name))?;
+    if parse_transcript_json(&contents)?.is_empty() {
+        bail!("{} produced no transcript cues", model.name);
     }
-
-    result?;
-
-    // Sanity-check that the driver emitted parseable transcript data.
-    let contents = fs::read_to_string(transcript_path).with_context(|| {
-        format!(
-            "Failed to read Granite transcript at {}",
-            transcript_path.display()
-        )
-    })?;
-    let cues = parse_whisper_json(&contents)?;
-    if cues.is_empty() {
-        bail!(
-            "Granite produced no transcript cues at {}",
-            transcript_path.display()
-        );
-    }
-    Ok(())
+    Ok(output_path)
 }
 
-fn run_granite_driver(
+fn run_transcribe_driver(
     driver: &Path,
-    model: &Path,
+    model_path: &Path,
     wav: &Path,
     out: &Path,
-    language: &str,
+    model: &LocalModel,
+    args: &TranscribeArgs,
 ) -> Result<()> {
     let mut command = Command::new("uv");
     command
@@ -456,24 +425,22 @@ fn run_granite_driver(
             "run",
             "--no-project",
             "--python",
-            GRANITE_DRIVER_PYTHON,
+            TRANSCRIBE_DRIVER_PYTHON,
             "--with",
-            TRANSCRIBE_CPP_PACKAGE,
+            model.package,
             "--with",
             "numpy",
         ])
         .arg("python")
         .arg(driver)
         .arg("--model")
-        .arg(model)
+        .arg(model_path)
         .arg("--wav")
         .arg(wav)
         .arg("--out")
         .arg(out)
         .arg("--language")
-        .arg(language)
-        .arg("--window-ms")
-        .arg(GRANITE_WINDOW_MS.to_string())
+        .arg(args.language.code())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -523,7 +490,8 @@ fn run_granite_driver(
     }
     if !status.success() {
         bail!(
-            "Granite transcription failed (exit {status}):\n{}",
+            "{} transcription failed (exit {status}):\n{}",
+            model.name,
             format_tail(&stderr_lines)
         );
     }
@@ -544,12 +512,11 @@ struct TranscriptionProgress {
 impl TranscriptionProgress {
     fn new() -> Result<Self> {
         let bar_style = ProgressStyle::with_template(
-            "{spinner} [{elapsed_precise}] [{wide_bar}] {percent:>3}% Transcribing with Granite",
+            "{spinner} [{elapsed_precise}] [{wide_bar}] {percent:>3}% Transcribing",
         )?
         .progress_chars("█▉▊▋▌▍▎▏ ");
-        let finalizing_style = ProgressStyle::with_template(
-            "{spinner} [{elapsed_precise}] Finalizing Granite transcript…",
-        )?;
+        let finalizing_style =
+            ProgressStyle::with_template("{spinner} [{elapsed_precise}] Finalizing transcript…")?;
         let interactive = get_output_format() == OutputFormat::Text
             && std::io::stdout().is_terminal()
             && std::io::stderr().is_terminal()
@@ -557,7 +524,7 @@ impl TranscriptionProgress {
         let bar = if interactive {
             let bar = ProgressBar::new_spinner();
             bar.set_style(ProgressStyle::with_template(
-                "{spinner} [{elapsed_precise}] Preparing Granite transcription…",
+                "{spinner} [{elapsed_precise}] Preparing transcription…",
             )?);
             bar.enable_steady_tick(Duration::from_millis(100));
             Some(bar)
@@ -618,10 +585,7 @@ impl TranscriptionProgress {
             emit(
                 Level::Info,
                 "video.transcribe.heartbeat",
-                &format!(
-                    "Still transcribing with Granite... {} elapsed",
-                    format_elapsed(elapsed)
-                ),
+                &format!("Still transcribing... {} elapsed", format_elapsed(elapsed)),
                 None,
             );
         }
@@ -706,16 +670,16 @@ fn is_diagnostic_warning(line: &str) -> bool {
         || lowercase.starts_with("error:")
 }
 
-fn run_whisperx(hashed_video: &Path, output_dir: &Path, args: &TranscribeArgs) -> Result<()> {
-    let hashed_video = hashed_video.to_string_lossy();
+fn run_whisperx(video: &Path, output_dir: &Path, args: &TranscribeArgs) -> Result<()> {
+    let video = video.to_string_lossy();
     let output_dir = output_dir.to_string_lossy();
 
-    let language = args.language.whisper_code();
+    let language = args.language.code();
     let align_model = args.language.align_model();
 
     let mut whisper_args: Vec<&str> = vec![
         "whisperx",
-        &hashed_video,
+        &video,
         "--language",
         language,
         "--output_format",
@@ -755,41 +719,8 @@ fn run_whisperx(hashed_video: &Path, output_dir: &Path, args: &TranscribeArgs) -
 
     cmd("uvx", &full_args)
         .run()
-        .with_context(|| format!("Failed to run WhisperX for {}", hashed_video))?;
+        .with_context(|| format!("Failed to run WhisperX for {}", video))?;
 
-    Ok(())
-}
-
-/// WhisperX writes `{input_stem}.json`; German (and other non-default names)
-/// differ from the canonical cache filename. Move it into place when needed.
-fn relocate_whisperx_output(hashed_video: &Path, transcript_path: &Path) -> Result<()> {
-    let whisper_json = hashed_video.with_extension("json");
-    if whisper_json != transcript_path && whisper_json.exists() {
-        if transcript_path.exists() {
-            fs::remove_file(transcript_path).with_context(|| {
-                format!(
-                    "Failed to remove stale transcript at {}",
-                    transcript_path.display()
-                )
-            })?;
-        }
-        fs::rename(&whisper_json, transcript_path).with_context(|| {
-            format!(
-                "Failed to move WhisperX output {} to {}",
-                whisper_json.display(),
-                transcript_path.display()
-            )
-        })?;
-    }
-    Ok(())
-}
-
-fn cleanup_hashed_video_input(hashed_path: &Path) -> Result<()> {
-    if hashed_path.exists() {
-        fs::remove_file(hashed_path).with_context(|| {
-            format!("Failed to remove temporary file {}", hashed_path.display())
-        })?;
-    }
     Ok(())
 }
 
@@ -798,33 +729,27 @@ mod tests {
     use super::*;
 
     fn args_with(backend: TranscribeBackend) -> TranscribeArgs {
-        TranscribeArgs {
-            video: PathBuf::from("x.mp4"),
-            compute_type: "int8".into(),
-            device: "cpu".into(),
-            model: None,
-            vad_method: "silero".into(),
-            force: false,
-            backend,
-            granite_model: None,
-            language: crate::video::transcript_language::TranscriptLanguage::En,
-        }
+        let mut args = TranscribeArgs::new(PathBuf::from("x.mp4"), Default::default());
+        args.backend = backend;
+        args
     }
 
     #[test]
-    fn resolve_backend_auto_uses_granite() {
-        let choice = resolve_backend(&args_with(TranscribeBackend::Auto)).unwrap();
-        assert_eq!(choice, BackendChoice::Granite);
+    fn resolve_backend_auto_uses_cohere() {
+        let mut args = args_with(TranscribeBackend::Auto);
+        assert_eq!(resolve_backend(&args), BackendChoice::Cohere);
+        args.granite_model = Some("custom.gguf".into());
+        assert_eq!(resolve_backend(&args), BackendChoice::Granite);
     }
 
     #[test]
     fn resolve_backend_explicit_wins() {
         assert_eq!(
-            resolve_backend(&args_with(TranscribeBackend::Granite)).unwrap(),
+            resolve_backend(&args_with(TranscribeBackend::Granite)),
             BackendChoice::Granite
         );
         assert_eq!(
-            resolve_backend(&args_with(TranscribeBackend::Whisperx)).unwrap(),
+            resolve_backend(&args_with(TranscribeBackend::Whisperx)),
             BackendChoice::WhisperX
         );
     }
@@ -918,8 +843,8 @@ mod tests {
     }
 
     #[test]
-    fn granite_driver_output_parses_like_whisperx() {
-        // The exact shape the embedded driver emits must feed parse_whisper_json.
+    fn local_driver_output_parses_as_transcript() {
+        // The exact shape the embedded driver emits must feed parse_transcript_json.
         let json = r#"{
             "segments": [
                 {
@@ -932,7 +857,7 @@ mod tests {
                 }
             ]
         }"#;
-        let cues = parse_whisper_json(json).expect("driver JSON must parse");
+        let cues = parse_transcript_json(json).expect("driver JSON must parse");
         assert_eq!(cues.len(), 1);
         assert_eq!(cues[0].words.len(), 2);
         assert_eq!(cues[0].text, "Hallo Welt");

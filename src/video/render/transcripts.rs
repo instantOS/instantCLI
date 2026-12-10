@@ -6,8 +6,7 @@ use anyhow::{Context, Result};
 use crate::ui::prelude::Level;
 use crate::video::document::{VideoDocument, VideoSource};
 use crate::video::render::logging::log_event;
-use crate::video::render::sources::resolve_source_path;
-use crate::video::support::transcript::{TranscriptCue, WordTiming, parse_whisper_json};
+use crate::video::support::transcript::{TranscriptCue, WordTiming, parse_transcript_json};
 use crate::video::support::utils::canonicalize_existing;
 
 pub(crate) fn load_transcript_cues(
@@ -17,7 +16,7 @@ pub(crate) fn load_transcript_cues(
     let mut cues = Vec::new();
 
     for source in sources {
-        let transcript_path = resolve_source_path(&source.transcript, project_dir)?;
+        let transcript_path = project_dir.join(&source.transcript);
         let transcript_path = canonicalize_existing(&transcript_path)?;
 
         log_event(
@@ -42,7 +41,7 @@ pub(crate) fn load_transcript_cues(
             "video.render.transcript.parse",
             format!("Parsing transcript cues for {}", source.id),
         );
-        let mut parsed = parse_whisper_json(&transcript_contents)?;
+        let mut parsed = parse_transcript_json(&transcript_contents)?;
         for cue in &mut parsed {
             cue.source_id = source.id.clone();
         }

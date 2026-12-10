@@ -9,10 +9,10 @@ use crate::ui::nerd_font::NerdFont;
 use crate::ui::preview::PreviewBuilder;
 use crate::video::cli::{AppendArgs, ConvertArgs};
 use crate::video::pipeline::convert;
+use crate::video::support::utils::canonicalize_existing;
 
 use super::file_selection::{
-    compute_default_output_path, discover_video_file_suggestions, select_output_path,
-    select_video_file_with_suggestions,
+    discover_video_file_suggestions, select_output_path, select_video_file_with_suggestions,
 };
 use super::project::open_project_for_path;
 use super::prompts::{confirm_action, select_output_choice, select_transcript_language};
@@ -175,8 +175,8 @@ async fn create_multi_source_project(videos: Vec<PathBuf>) -> Result<()> {
     };
 
     // Use the first video to determine default output path
-    let first_video = &videos[0];
-    let default_output = compute_default_output_path(first_video);
+    let first_video = canonicalize_existing(&videos[0])?;
+    let default_output = convert::default_project_path(&first_video)?;
     let default_name = default_output
         .file_name()
         .and_then(|s| s.to_str())
@@ -214,7 +214,7 @@ async fn create_multi_source_project(videos: Vec<PathBuf>) -> Result<()> {
 
     // Create the project with the first video
     convert::handle_convert(ConvertArgs {
-        video: videos[0].clone(),
+        video: first_video,
         transcript: None,
         out_file: Some(output_path.clone()),
         force,

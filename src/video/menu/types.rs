@@ -2,15 +2,11 @@ use crate::menu_utils::{FzfPreview, FzfSelectable};
 use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
 use crate::ui::preview::PreviewBuilder;
-
-pub const DEFAULT_TRANSCRIBE_COMPUTE_TYPE: &str = "int8";
-pub const DEFAULT_TRANSCRIBE_DEVICE: &str = "cpu";
-pub const DEFAULT_TRANSCRIBE_VAD_METHOD: &str = "silero";
+use crate::video::cli::VideoProcessArgs;
 
 pub const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "mkv", "webm", "mov", "m4v", "avi", "wmv", "flv", "ts", "mts", "m2ts",
 ];
-pub const AUDIO_EXTENSIONS: &[&str] = &["mp3", "wav", "flac", "m4a", "ogg", "aac", "wma", "aiff"];
 
 #[derive(Debug, Clone)]
 pub enum VideoMenuEntry {
@@ -45,7 +41,7 @@ impl FzfSelectable for VideoMenuEntry {
                 format_icon_colored(NerdFont::FileText, colors::GREEN)
             ),
             VideoMenuEntry::Transcribe => format!(
-                "{} Transcribe (WhisperX)",
+                "{} Transcribe",
                 format_icon_colored(NerdFont::Keyboard, colors::SAPPHIRE)
             ),
             VideoMenuEntry::Project => format!(
@@ -77,19 +73,14 @@ impl FzfSelectable for VideoMenuEntry {
                 .text("This will:")
                 .bullet("Select one or more video files")
                 .bullet("Choose spoken language (English or German)")
-                .bullet("Optionally enhance the final audio")
-                .bullet("Transcribe with WhisperX")
+                .bullet("Transcribe with the default backend")
                 .bullet("Create a single markdown with all sources")
                 .build(),
             VideoMenuEntry::Transcribe => PreviewBuilder::new()
                 .header(NerdFont::Keyboard, "Transcribe (Advanced)")
-                .text("Run WhisperX transcription independently.")
+                .text("Generate a word-timed transcript.")
                 .blank()
-                .text("You will pick English or German first, then optional WhisperX tuning.")
-                .blank()
-                .text("Useful for pre-filling the transcript cache")
-                .text("or debugging transcription settings.")
-                .text("New Project runs this automatically.")
+                .text("Choose a language and transcription backend.")
                 .build(),
             VideoMenuEntry::Project => PreviewBuilder::new()
                 .header(NerdFont::Folder, "Open Project")
@@ -117,8 +108,6 @@ impl FzfSelectable for VideoMenuEntry {
             VideoMenuEntry::Setup => PreviewBuilder::new()
                 .header(NerdFont::Wrench, "Video Tool Setup")
                 .text("Install or verify video tooling.")
-                .blank()
-                .text("Checks local enhancers, Auphonic, and WhisperX.")
                 .build(),
             VideoMenuEntry::CloseMenu => PreviewBuilder::new()
                 .header(NerdFont::Cross, "Close Menu")
@@ -130,16 +119,16 @@ impl FzfSelectable for VideoMenuEntry {
 
 #[derive(Clone)]
 pub struct ChoiceItem<T: Clone> {
-    pub key: &'static str,
+    pub key: String,
     pub display: String,
     pub value: T,
     pub preview: FzfPreview,
 }
 
 impl<T: Clone> ChoiceItem<T> {
-    pub fn new(key: &'static str, display: String, value: T, preview: FzfPreview) -> Self {
+    pub fn new(key: impl Into<String>, display: String, value: T, preview: FzfPreview) -> Self {
         Self {
-            key,
+            key: key.into(),
             display,
             value,
             preview,
@@ -153,7 +142,7 @@ impl<T: Clone> FzfSelectable for ChoiceItem<T> {
     }
 
     fn fzf_key(&self) -> String {
-        self.key.to_string()
+        self.key.clone()
     }
 
     fn fzf_preview(&self) -> FzfPreview {
@@ -234,21 +223,6 @@ impl std::fmt::Display for OutputChoice {
     }
 }
 
-#[derive(Clone, Copy)]
-pub enum TranscribeMode {
-    Defaults,
-    Customize,
-}
-
-impl std::fmt::Display for TranscribeMode {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            TranscribeMode::Defaults => write!(f, "defaults"),
-            TranscribeMode::Customize => write!(f, "customize"),
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderToggle {
     Reels,
@@ -290,9 +264,7 @@ impl std::fmt::Display for EnhanceBackendChoice {
 }
 
 pub struct RenderOptions {
-    pub reels: bool,
-    pub subtitles: bool,
-    pub precache_slides: bool,
+    pub common: VideoProcessArgs,
     pub dry_run: bool,
     pub force: bool,
 }

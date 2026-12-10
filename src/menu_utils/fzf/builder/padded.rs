@@ -13,6 +13,7 @@ use super::SharedConfig;
 use super::shared::{
     FzfCommandOptions, apply_fzf_command_options, base_fzf_command, build_padded_item_from_lines,
 };
+use crate::menu_utils::fzf::row;
 use crate::menu_utils::fzf::types::{
     DialogOutcome, FzfPreview, FzfSelectable, InitialCursor, MenuKeybind, MenuSelection,
 };
@@ -20,12 +21,8 @@ use crate::menu_utils::fzf::wrapper::{
     finish_menu_child, fzf_was_cancelled, run_fzf_with_input, spawn_menu_child, write_menu_input,
 };
 
-/// Horizontal offset that keeps the hidden `\x1f`-delimited keyword field
-/// off-screen on typical terminals.
-const HIDDEN_PADDING: &str = "                                                                                                    ";
-/// Wider offset used when no row has a preview, so keywords stay hidden even
-/// on very wide terminals.
-const EXTRA_WIDE_PADDING: &str = "                                                                                                                                                                                                                                                                    ";
+// A preview narrows the item list. A full-width list needs more padding.
+const EXTRA_WIDE_PADDING: usize = 260;
 
 impl FzfBuilder {
     pub(crate) fn run_padded_items<T: FzfSelectable + Clone, A: Clone>(
@@ -337,31 +334,26 @@ fn prepare_padded_input<T: FzfSelectable>(items: &[T]) -> String {
 /// `has_previews` only chooses how far the hidden keyword field sits off-screen;
 /// selectability lives in the manifest rather than in the user's search query.
 fn build_padded_record<T: FzfSelectable>(item: &T, has_previews: bool) -> String {
-    let display = item.fzf_display_text();
-    let keywords = item.fzf_search_keywords().join(" ");
-
-    let middle_line = if keywords.is_empty() {
-        format!("  {display}")
-    } else if has_previews {
-        format!("  {display}{HIDDEN_PADDING}\x1f{keywords}")
+    let display = item.fzf_display_text().replace('\0', " ");
+    let keywords = row::clean_display(&item.fzf_search_keywords().join(" "));
+    let padding = if has_previews {
+        row::SHADOW_PADDING
     } else {
-        format!("  {display}{EXTRA_WIDE_PADDING}\x1f{keywords}")
+        EXTRA_WIDE_PADDING
     };
+    let mut middle_line = format!("  {display}");
+    row::append_shadow_keywords(&mut middle_line, &keywords, padding, Some(row::DELIMITER));
     build_padded_item_from_lines(&display, &middle_line)
 }
 
 /// One row-manifest line: preview kind, base64 content/key, and selectability. The
 /// line's position in the file must match the row's fzf input index.
 fn manifest_entry<T: FzfSelectable>(item: &T) -> String {
-    let (kind, content) = match item.fzf_preview() {
-        FzfPreview::Text(text) => ("T", text),
-        FzfPreview::Command(command) => ("C", command),
-        FzfPreview::None => ("N", String::new()),
-    };
+    let key = item.fzf_key();
+    let (kind, content) = super::super::preview::encode(item.fzf_preview(), &key);
     format!(
-        "{kind}\t{}\t{}\t{}\n",
-        general_purpose::STANDARD.encode(content),
-        general_purpose::STANDARD.encode(item.fzf_key()),
+        "{kind}\t{content}\t{}\t{}\n",
+        general_purpose::STANDARD.encode(key),
         u8::from(item.fzf_is_selectable())
     )
 }
@@ -395,7 +387,8 @@ fn configure_padded_cmd<A>(
     cmd.arg("--bind=change:first");
 
     if has_keywords {
-        cmd.arg("--delimiter=\x1f").arg("--no-hscroll");
+        cmd.arg(format!("--delimiter={}", row::DELIMITER))
+            .arg("--no-hscroll");
     }
 
     if allow_multiple {
@@ -531,11 +524,11 @@ fn padded_preview_command(manifest: &std::path::Path) -> String {
     format!(
         "row=$(sed -n \"$(({{n}} + 1))p\" {manifest}); \
          kind=$(printf '%s' \"$row\" | cut -f1); \
-         content=$(printf '%s' \"$row\" | cut -f2 | base64 -d); \
+         content=$(printf '%s' \"$row\" | cut -f2); \
          if [ \"$kind\" = C ]; then \
-             key=$(printf '%s' \"$row\" | cut -f3 | base64 -d); \
-             printf '%s' \"$content\" | bash -s -- \"$key\"; \
-         elif [ \"$kind\" = T ]; then printf '%s' \"$content\"; fi",
+             key=$(printf '%s' \"$row\" | cut -f3 | base64 -d; printf .); \
+             printf '%s' \"$content\" | base64 -d | bash -s -- \"${{key%.}}\"; \
+         elif [ \"$kind\" = T ]; then printf '%s' \"$content\" | base64 -d; fi",
         manifest = crate::common::shell::shell_quote(&manifest.display().to_string())
     )
 }
@@ -699,18 +692,33 @@ mod mock_tests {
     fn padded_preview_command_reads_selected_row_and_passes_key() {
         let items = vec![
             PreviewItem {
-                label: "text",
+                label: "text\0only",
                 preview: FzfPreview::Text("first\npreview".to_string()),
             },
             PreviewItem {
-                label: "command-key",
+                label: "command\x1fkey\n",
                 preview: FzfPreview::Command("printf 'command:%s' \"$1\"".to_string()),
             },
             PreviewItem {
                 label: "none",
                 preview: FzfPreview::None,
             },
+            PreviewItem {
+                label: "command\0key",
+                preview: FzfPreview::Command("printf unexpected".to_string()),
+            },
         ];
+        let input = super::prepare_padded_input(&items);
+        let records = input.split('\0').collect::<Vec<_>>();
+        assert_eq!(records.len(), items.len());
+        assert!(records[0].contains("text only"));
+        assert!(records[1].contains("command\x1fkey"));
+        let selected = super::parse_padded_response::<_, ()>(b"submit\n1\n", &items, &[]).unwrap();
+        let DialogOutcome::Submitted(selection) = selected else {
+            panic!("expected a selection");
+        };
+        assert_eq!(selection.items[0].label, items[1].label);
+
         let manifest = super::prepare_padded_manifest(&items).unwrap();
         let command = super::padded_preview_command(manifest.path());
 
@@ -728,11 +736,15 @@ mod mock_tests {
 
         let dynamic = run_row(1);
         assert!(dynamic.status.success());
-        assert_eq!(dynamic.stdout, b"command:command-key");
+        assert_eq!(dynamic.stdout, b"command:command\x1fkey\n");
 
         let none = run_row(2);
         assert!(none.status.success());
         assert!(none.stdout.is_empty());
+
+        let invalid = run_row(3);
+        assert!(invalid.status.success());
+        assert_eq!(invalid.stdout, b"Preview argument contains a NUL character");
     }
 
     #[test]

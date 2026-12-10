@@ -1,22 +1,25 @@
 use anyhow::{Context, Result, anyhow};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::ui::prelude::{Level, emit};
 
 use super::speech_review::review_audio;
-use super::transcribe::handle_transcribe;
+use super::transcribe::transcribe_video;
 use crate::video::cli::{AppendArgs, ConvertArgs, TranscribeArgs};
-use crate::video::config::{VideoCachePaths, VideoDirectories};
+use crate::video::config::VideoDirectories;
 use crate::video::document::frontmatter::split_frontmatter;
 use crate::video::document::markdown::{build_markdown, format_cue_line};
 use crate::video::document::{VideoMetadata, VideoSource, parse_video_document};
 use crate::video::support::speech_activity::SpeechActivity;
 use crate::video::support::transcript::{
-    TranscriptCue, is_transcriber_control_text, parse_whisper_json,
+    TranscriptCue, is_transcriber_control_text, parse_transcript_json,
 };
-use crate::video::support::utils::{canonicalize_existing, compute_file_hash, copy_overwriting};
+use crate::video::support::utils::{canonicalize_existing, compute_file_hash};
+use crate::video::transcript_language::TranscriptLanguage;
 
 pub async fn handle_convert(args: ConvertArgs) -> Result<()> {
     emit(
@@ -32,7 +35,10 @@ pub async fn handle_convert(args: ConvertArgs) -> Result<()> {
     let cache_paths = directories.cache_paths(&video_hash, args.language);
     cache_paths.ensure_directories()?;
 
-    let output_path = determine_output_path(args.out_file.clone(), &video_path)?;
+    let output_path = match args.out_file {
+        Some(path) => path,
+        None => default_project_path(&video_path)?,
+    };
 
     if output_path.exists() && !args.force {
         anyhow::bail!(
@@ -42,8 +48,13 @@ pub async fn handle_convert(args: ConvertArgs) -> Result<()> {
     }
 
     // Step 1: Ensure we have a transcript
-    let transcript_path =
-        ensure_transcript(&video_path, &cache_paths, args.transcript.as_ref(), &args).await?;
+    let transcript_path = ensure_transcript(
+        &video_path,
+        &directories,
+        &video_hash,
+        args.transcript.as_deref(),
+        args.language,
+    )?;
 
     // Step 2: Generate markdown output
     let speech_activity = review_audio(
@@ -91,17 +102,17 @@ pub async fn handle_append(args: AppendArgs) -> Result<()> {
     let VideoAppendInput {
         video_path,
         video_hash,
-        transcript_path,
+        transcript,
         cues,
         speech_activity,
-    } = prepare_video_and_transcript(&args).await?;
+    } = prepare_video_and_transcript(&args)?;
 
     let source_id = add_new_source_to_metadata(
         &mut metadata,
         &video_path,
         &markdown_dir,
         &video_hash,
-        &transcript_path,
+        &transcript,
     )?;
 
     let new_contents = build_appended_markdown(
@@ -153,7 +164,7 @@ fn load_markdown_document(markdown_path: &Path) -> Result<MarkdownAppendContext>
     })
 }
 
-async fn prepare_video_and_transcript(args: &AppendArgs) -> Result<VideoAppendInput> {
+fn prepare_video_and_transcript(args: &AppendArgs) -> Result<VideoAppendInput> {
     let video_path = canonicalize_existing(&args.video)?;
     let video_hash = compute_file_hash(&video_path)?;
 
@@ -163,19 +174,13 @@ async fn prepare_video_and_transcript(args: &AppendArgs) -> Result<VideoAppendIn
 
     let transcript_path = ensure_transcript(
         &video_path,
-        &cache_paths,
-        args.transcript.as_ref(),
-        &ConvertArgs {
-            video: args.video.clone(),
-            transcript: args.transcript.clone(),
-            out_file: None,
-            force: args.force,
-            language: args.language,
-        },
-    )
-    .await?;
-
-    let cues = load_transcript_cues(&transcript_path)?;
+        &directories,
+        &video_hash,
+        args.transcript.as_deref(),
+        args.language,
+    )?;
+    let transcript = read_transcript(&transcript_path)?;
+    let cues = parse_dialogue_cues(&transcript)?;
     let speech_activity = review_audio(
         &video_path,
         cache_paths.transcript_dir(),
@@ -185,7 +190,7 @@ async fn prepare_video_and_transcript(args: &AppendArgs) -> Result<VideoAppendIn
     Ok(VideoAppendInput {
         video_path,
         video_hash,
-        transcript_path,
+        transcript,
         cues,
         speech_activity,
     })
@@ -194,7 +199,7 @@ async fn prepare_video_and_transcript(args: &AppendArgs) -> Result<VideoAppendIn
 struct VideoAppendInput {
     video_path: PathBuf,
     video_hash: String,
-    transcript_path: PathBuf,
+    transcript: String,
     cues: Vec<TranscriptCue>,
     speech_activity: Option<SpeechActivity>,
 }
@@ -204,7 +209,7 @@ fn add_new_source_to_metadata(
     video_path: &Path,
     markdown_dir: &Path,
     video_hash: &str,
-    transcript_path: &Path,
+    transcript: &str,
 ) -> Result<String> {
     let video_name = video_path
         .file_name()
@@ -219,10 +224,7 @@ fn add_new_source_to_metadata(
         )
     })?;
 
-    let subtitle_dir = markdown_dir.join("insvideodata");
-    let subtitle_output_path = subtitle_dir.join(format!("{video_hash}.json"));
-    let relative_subtitle_path = Path::new("./insvideodata").join(format!("{video_hash}.json"));
-    copy_overwriting(transcript_path, &subtitle_output_path, "transcript")?;
+    let relative_subtitle_path = save_project_transcript(markdown_dir, transcript)?;
 
     let source_id = next_source_id(metadata)?;
 
@@ -267,57 +269,23 @@ fn build_appended_markdown(
 
 /// Ensures a transcript exists for the video, generating one if needed.
 /// Returns the path to the transcript file.
-async fn ensure_transcript(
+fn ensure_transcript(
     video_path: &Path,
-    cache_paths: &VideoCachePaths,
-    provided_transcript: Option<&PathBuf>,
-    args: &ConvertArgs,
+    directories: &VideoDirectories,
+    video_hash: &str,
+    provided_transcript: Option<&Path>,
+    language: TranscriptLanguage,
 ) -> Result<PathBuf> {
-    let cached_transcript_path = cache_paths.transcript_cache_path().to_path_buf();
-
-    // If user provided a transcript, use it
     if let Some(provided) = provided_transcript {
-        let provided_path = canonicalize_existing(provided)?;
-        copy_overwriting(&provided_path, &cached_transcript_path, "transcript")?;
-        return Ok(cached_transcript_path);
+        return canonicalize_existing(provided);
     }
 
-    // If transcript already cached, use it
-    if cached_transcript_path.exists() {
-        return Ok(cached_transcript_path);
-    }
-
-    // Generate transcript on the RAW source audio: ASR models are robust to
-    // noise, so the (final-output) enhancer never feeds the transcription.
-    let audio_source = video_path;
-
-    emit(
-        Level::Info,
-        "video.convert.transcribe",
-        "Transcribing audio (this may take a while)...",
-        None,
-    );
-
-    handle_transcribe(TranscribeArgs {
-        video: audio_source.to_path_buf(),
-        compute_type: "int8".to_string(),
-        device: "cpu".to_string(),
-        model: None,
-        vad_method: "silero".to_string(),
-        force: false,
-        backend: crate::video::cli::TranscribeBackend::Auto,
-        granite_model: None,
-        language: args.language,
-    })?;
-
-    if !cached_transcript_path.exists() {
-        anyhow::bail!(
-            "Transcript not found at {} even after attempting transcription.",
-            cached_transcript_path.display()
-        );
-    }
-
-    Ok(cached_transcript_path)
+    // Transcribe the raw source before applying any final-output enhancement.
+    transcribe_video(
+        directories,
+        video_hash,
+        &TranscribeArgs::new(video_path.to_path_buf(), language),
+    )
 }
 
 /// Generates the markdown output file from a transcript.
@@ -329,17 +297,9 @@ fn generate_markdown_output(
     speech_activity: Option<&SpeechActivity>,
 ) -> Result<()> {
     let markdown_dir = output_path.parent().unwrap_or_else(|| Path::new("."));
-    let subtitle_dir = markdown_dir.join("insvideodata");
-    let subtitle_output_path = subtitle_dir.join(format!("{video_hash}.json"));
-    let relative_subtitle_path = Path::new("./insvideodata").join(format!("{video_hash}.json"));
-
-    copy_overwriting(transcript_path, &subtitle_output_path, "transcript")?;
-
-    let transcript_contents = fs::read_to_string(transcript_path)
-        .with_context(|| format!("Failed to read transcript at {}", transcript_path.display()))?;
-
-    let mut cues = parse_whisper_json(&transcript_contents)?;
-    cues.retain(|cue| !is_transcriber_control_text(&cue.text));
+    let transcript = read_transcript(transcript_path)?;
+    let mut cues = parse_dialogue_cues(&transcript)?;
+    let relative_subtitle_path = save_project_transcript(markdown_dir, &transcript)?;
     for cue in &mut cues {
         cue.source_id = "a".to_string();
     }
@@ -363,7 +323,7 @@ fn generate_markdown_output(
             id: "a".to_string(),
             name: Some(video_name),
             source: relative_video_path,
-            transcript: relative_subtitle_path,
+            transcript: relative_subtitle_path.clone(),
             audio: PathBuf::new(),
             hash: Some(video_hash.to_string()),
         }],
@@ -383,19 +343,43 @@ fn generate_markdown_output(
     emit(
         Level::Info,
         "video.convert.subtitles",
-        &format!("Stored subtitles at {}", subtitle_output_path.display()),
+        &format!(
+            "Stored subtitles at {}",
+            markdown_dir.join(relative_subtitle_path).display()
+        ),
         None,
     );
 
     Ok(())
 }
 
-fn load_transcript_cues(path: &Path) -> Result<Vec<TranscriptCue>> {
-    let transcript_contents = fs::read_to_string(path)
-        .with_context(|| format!("Failed to read transcript at {}", path.display()))?;
-    let mut cues = parse_whisper_json(&transcript_contents)?;
+fn read_transcript(path: &Path) -> Result<String> {
+    fs::read_to_string(path)
+        .with_context(|| format!("Failed to read transcript at {}", path.display()))
+}
+
+fn parse_dialogue_cues(transcript: &str) -> Result<Vec<TranscriptCue>> {
+    let mut cues = parse_transcript_json(transcript)?;
     cues.retain(|cue| !is_transcriber_control_text(&cue.text));
     Ok(cues)
+}
+
+fn save_project_transcript(markdown_dir: &Path, transcript: &str) -> Result<PathBuf> {
+    // Cue IDs depend on transcript contents. A new transcript for the same
+    // recording must have its own path so other documents keep their cue IDs.
+    let digest = hex::encode(Sha256::digest(transcript.as_bytes()));
+    let relative_path = Path::new("./insvideodata").join(format!("transcript-{digest}.json"));
+    let path = markdown_dir.join(&relative_path);
+    if !path.is_file() {
+        let directory = markdown_dir.join("insvideodata");
+        fs::create_dir_all(&directory)?;
+        let mut temporary = tempfile::NamedTempFile::new_in(&directory)?;
+        temporary.write_all(transcript.as_bytes())?;
+        temporary
+            .persist(&path)
+            .with_context(|| format!("Failed to save project transcript at {}", path.display()))?;
+    }
+    Ok(relative_path)
 }
 
 fn next_source_id(metadata: &crate::video::document::VideoMetadata) -> Result<String> {
@@ -432,20 +416,11 @@ fn build_source_markdown(
         .join("\n")
 }
 
-fn determine_output_path(output: Option<PathBuf>, video_path: &Path) -> Result<PathBuf> {
-    match output {
-        Some(path) => Ok(path),
-        None => {
-            // Default to <videoname>.md next to the video file
-            let video_stem = video_path
-                .file_stem()
-                .context("Video file has no stem")?
-                .to_string_lossy();
-            let mut default_output = video_path.to_path_buf();
-            default_output.set_file_name(format!("{}.video.md", video_stem));
-            Ok(default_output)
-        }
-    }
+pub(crate) fn default_project_path(video_path: &Path) -> Result<PathBuf> {
+    let stem = video_path.file_stem().context("Video file has no stem")?;
+    let mut filename = stem.to_os_string();
+    filename.push(".video.md");
+    Ok(video_path.with_file_name(filename))
 }
 
 #[cfg(test)]
@@ -469,15 +444,28 @@ mod tests {
         )?;
         generate_markdown_output(&video, "hash", &transcript, &markdown_path, Some(&activity))?;
         assert_eq!(fs::read_to_string(&transcript)?, json);
-        assert_eq!(
-            fs::read_to_string(temporary.path().join("insvideodata/hash.json"))?,
-            json
-        );
         let markdown = fs::read_to_string(&markdown_path)?;
         assert_eq!(markdown.matches("<!-- REVIEW:").count(), 1);
         assert!(markdown.contains("`a#0@00:00.0-00:01.0` garbled noise"));
 
         let mut metadata = parse_video_document(&markdown, &markdown_path)?.metadata;
+        let first_copy = temporary.path().join(&metadata.sources[0].transcript);
+        assert_eq!(fs::read_to_string(&first_copy)?, json);
+
+        let other_json = json.replace("real speech", "different speech");
+        let source_id = add_new_source_to_metadata(
+            &mut metadata,
+            &video,
+            temporary.path(),
+            "hash",
+            &other_json,
+        )?;
+        let second_copy = temporary.path().join(&metadata.sources[1].transcript);
+        assert_ne!(first_copy, second_copy);
+        assert_eq!(fs::read_to_string(first_copy)?, json);
+        assert_eq!(fs::read_to_string(second_copy)?, other_json);
+        assert_eq!(source_id, "b");
+        metadata.sources.pop();
         metadata.sources.push(VideoSource {
             id: "b".into(),
             name: None,
@@ -486,7 +474,7 @@ mod tests {
             audio: PathBuf::new(),
             hash: None,
         });
-        let cues = load_transcript_cues(&transcript)?;
+        let cues = parse_dialogue_cues(&read_transcript(&transcript)?)?;
         let authored_body =
             "`a#1@00:02.0-00:03.0` manually corrected speech\n\n<!-- my editing note -->\n";
         let existing = format!("{}\n{authored_body}", metadata.render_frontmatter());

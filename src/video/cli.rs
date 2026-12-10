@@ -9,11 +9,11 @@ pub enum VideoCommands {
     Convert(ConvertArgs),
     /// Append another recording to a video markdown file
     Append(AppendArgs),
-    /// Generate a transcript for a video (Granite or WhisperX)
+    /// Generate a timestamped transcript for a video
     Transcribe(TranscribeArgs),
     /// Render a video according to edits in a markdown file
     Render(RenderArgs),
-    /// Preview the video with ffplay (allows scrubbing with arrow keys)
+    /// Preview the edited timeline with mpv
     Preview(PreviewArgs),
     /// Generate a slide image from a markdown file
     Slide(SlideArgs),
@@ -22,7 +22,7 @@ pub enum VideoCommands {
     /// Enhance audio with the configured enhancer (clearvoice, local, auphonic)
     #[command(alias = "preprocess")]
     Enhance(EnhanceArgs),
-    /// Setup video tools (local enhancer, Auphonic, WhisperX)
+    /// Setup video tools
     Setup(SetupArgs),
     /// Interactive video menu (guided workflows)
     Menu {
@@ -45,11 +45,11 @@ pub struct ConvertArgs {
     #[arg(value_hint = ValueHint::FilePath)]
     pub video: PathBuf,
 
-    /// Timestamped transcript file (currently SRT)
+    /// Timestamped transcript file (WhisperX-compatible JSON)
     #[arg(short = 't', long = "transcript", value_hint = ValueHint::FilePath)]
     pub transcript: Option<PathBuf>,
 
-    /// Optional output file path; defaults to <videoname>.md next to the video
+    /// Optional output file path; defaults to <videoname>.video.md next to the video
     #[arg(short = 'o', long = "out-file", value_hint = ValueHint::FilePath)]
     pub out_file: Option<PathBuf>,
 
@@ -72,7 +72,7 @@ pub struct AppendArgs {
     #[arg(value_hint = ValueHint::FilePath)]
     pub video: PathBuf,
 
-    /// Timestamped transcript file (WhisperX JSON)
+    /// Timestamped transcript file (WhisperX-compatible JSON)
     #[arg(short = 't', long = "transcript", value_hint = ValueHint::FilePath)]
     pub transcript: Option<PathBuf>,
 
@@ -88,14 +88,20 @@ pub struct AppendArgs {
 /// Transcription backend for `ins video transcribe`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
 pub enum TranscribeBackend {
-    /// Prefer Granite Speech via transcribe.cpp (Granite is the default; model downloads on first use)
+    /// Use Cohere Transcribe 2 by default
     #[default]
     Auto,
+    /// Cohere Transcribe 2 (full 2B model, transcribe.cpp, Vulkan/CPU)
+    Cohere,
     /// Granite Speech 4.1 (transcribe.cpp, Vulkan/CPU)
     Granite,
-    /// WhisperX (openai-whisper + wav2vec2 forced alignment)
+    /// WhisperX (faster-whisper and wav2vec2 forced alignment)
     Whisperx,
 }
+
+const DEFAULT_WHISPERX_COMPUTE_TYPE: &str = "int8";
+const DEFAULT_WHISPERX_DEVICE: &str = "cpu";
+const DEFAULT_WHISPERX_VAD_METHOD: &str = "silero";
 
 #[derive(Args, Debug, Clone)]
 pub struct TranscribeArgs {
@@ -104,36 +110,52 @@ pub struct TranscribeArgs {
     pub video: PathBuf,
 
     /// WhisperX compute type (e.g. int8, float16)
-    #[arg(long, default_value = "int8")]
+    #[arg(long, default_value = DEFAULT_WHISPERX_COMPUTE_TYPE)]
     pub compute_type: String,
 
     /// Target device for WhisperX (e.g. cpu, cuda)
-    #[arg(long, default_value = "cpu")]
+    #[arg(long, default_value = DEFAULT_WHISPERX_DEVICE)]
     pub device: String,
 
-    /// Optional Whisper model override
+    /// Optional Whisper model override for the WhisperX backend
     #[arg(long)]
     pub model: Option<String>,
 
-    /// VAD method for voice activity detection (e.g. silero, pyannote, audit)
-    #[arg(long, default_value = "silero")]
+    /// WhisperX voice activity detection method (e.g. silero, pyannote, audit)
+    #[arg(long, default_value = DEFAULT_WHISPERX_VAD_METHOD)]
     pub vad_method: String,
 
     /// Re-generate transcript even if cached
     #[arg(long)]
     pub force: bool,
 
-    /// Transcription backend (auto = Granite, the default)
+    /// Transcription backend (auto = Cohere Transcribe 2)
     #[arg(long, value_enum, default_value_t = TranscribeBackend::Auto)]
     pub backend: TranscribeBackend,
 
-    /// Granite GGUF model: local file path or download URL (default: Granite Speech 4.1-2b-plus Q8_0)
+    /// Granite GGUF model path or download URL (selects Granite with --backend auto)
     #[arg(long)]
     pub granite_model: Option<String>,
 
-    /// Transcription language for WhisperX (speech recognition and word alignment)
+    /// Spoken language for transcription and word alignment
     #[arg(long, value_enum, default_value_t = TranscriptLanguage::En)]
     pub language: TranscriptLanguage,
+}
+
+impl TranscribeArgs {
+    pub(crate) fn new(video: PathBuf, language: TranscriptLanguage) -> Self {
+        Self {
+            video,
+            compute_type: DEFAULT_WHISPERX_COMPUTE_TYPE.into(),
+            device: DEFAULT_WHISPERX_DEVICE.into(),
+            model: None,
+            vad_method: DEFAULT_WHISPERX_VAD_METHOD.into(),
+            force: false,
+            backend: TranscribeBackend::default(),
+            granite_model: None,
+            language,
+        }
+    }
 }
 
 #[derive(Args, Debug, Clone)]

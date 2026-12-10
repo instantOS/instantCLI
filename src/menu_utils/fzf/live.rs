@@ -12,13 +12,12 @@ use anyhow::{Context, Result, ensure};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError, bounded, select_biased};
 
 use super::builder::FzfBuilder;
-use super::preview::PreviewStrategy;
+use super::row;
 use super::types::{DialogOutcome, FzfSelectable, InitialCursor, MenuKeybind, MenuSelection};
 use super::utils::base_fzf_command;
 use super::wrapper::{
-    configure_menu_args, configure_preview_and_input, configure_separator_mode,
-    configure_wrapper_tail, finish_menu_child, format_mixed_row, resolve_fzf_output,
-    spawn_menu_child_with_stderr, write_menu_input,
+    configure_menu_args, configure_separator_mode, configure_wrapper_tail, finish_menu_child,
+    parse_fzf_output, spawn_menu_child_with_stderr, write_menu_input,
 };
 use crate::common::shell::shell_quote;
 
@@ -380,16 +379,14 @@ impl<T: FzfSelectable + Clone + Send + Sync, A: Clone> LiveSelection<T, A> {
         let shared = &self.builder.shared;
         let mut cmd = base_fzf_command();
         configure_menu_args(&mut cmd, shared, &self.keybinds, allow_multiple, true);
-        configure_preview_and_input(&mut cmd, PreviewStrategy::Mixed(HashMap::new()), &[], false);
+        row::configure(&mut cmd, true, true);
         if self.separator_mode {
             configure_separator_mode(&mut cmd, false);
         }
         configure_wrapper_tail(&mut cmd, shared, None);
         cmd.arg("--sync")
             .arg("--track")
-            .arg("--id-nth=3")
-            // Future rows can carry aliases even if the initial ones don't.
-            .arg("--no-hscroll")
+            .arg(format!("--id-nth={}", row::ID_FIELD))
             .arg("--header-lines=1")
             .arg("--no-header-lines-border")
             .arg(format!("--listen={}", socket.display()))
@@ -403,7 +400,7 @@ impl<T: FzfSelectable + Clone + Send + Sync, A: Clone> LiveSelection<T, A> {
         let restore = shared
             .handoff
             .as_ref()
-            .and_then(|handoff| handoff.configure(&mut cmd, 3));
+            .and_then(|handoff| handoff.configure(&mut cmd, row::ID_FIELD));
 
         let mut rendered = RenderedChoices {
             separator_mode: self.separator_mode,
@@ -504,7 +501,7 @@ impl<T: FzfSelectable + Clone + Send + Sync, A: Clone> LiveSelection<T, A> {
         stderr.rewind()?;
         stderr.read_to_end(&mut output.stderr)?;
 
-        let selection = resolve_fzf_output(output, &rendered.items, &self.keybinds, 5)?;
+        let selection = parse_fzf_output(output, &rendered.items, &self.keybinds)?;
         Ok(match selection {
             DialogOutcome::Cancelled => DialogOutcome::Cancelled,
             DialogOutcome::Submitted(selection) => DialogOutcome::Submitted(MenuSelection {
@@ -606,15 +603,11 @@ impl<T: FzfSelectable> RenderedChoices<T> {
     fn encode(&mut self, frame: &ChoiceFrame<T>) -> String {
         // A header line travels with the rows on every reload, including a
         // blank one to clear the previous status.
-        let mut input = frame
-            .status
-            .as_deref()
-            .unwrap_or("")
-            .replace(['\r', '\n', '\x1f', '\0'], " ");
-        input.push('\x1f');
+        let mut input = row::clean_display(frame.status.as_deref().unwrap_or(""));
+        input.push(row::DELIMITER);
         input.push('\n');
         for row in &frame.rows {
-            // fzf tracks column 3 (the stable row ID). On submission column 6
+            // fzf tracks column 3 (the stable row ID). On submission column 2
             // identifies the exact item version that fzf returned instead.
             let next = self.items.len();
             let token = self
@@ -625,7 +618,7 @@ impl<T: FzfSelectable> RenderedChoices<T> {
                     self.items.insert(token.clone(), row.item.clone());
                     token
                 });
-            let line = format_mixed_row(row.item.as_ref(), &row.id, self.separator_mode, &[token]);
+            let line = row::encode(row.item.as_ref(), token, Some(&row.id), self.separator_mode);
             input.push_str(&line);
             input.push('\n');
         }
@@ -789,8 +782,8 @@ mod tests {
 
         let row_fields = |input: &str| {
             let row = input.lines().nth(1).expect("missing row");
-            let fields: Vec<_> = row.split('\x1f').collect();
-            (fields[2].to_owned(), fields[5].to_owned())
+            let id = row.split(row::DELIMITER).nth(row::ID_FIELD - 1).unwrap();
+            (id.to_owned(), row::selection_key(row).unwrap())
         };
         let (old_id, old_token) = row_fields(&before);
         let (new_id, new_token) = row_fields(&after);

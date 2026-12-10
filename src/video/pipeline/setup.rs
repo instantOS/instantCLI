@@ -53,13 +53,10 @@ pub async fn handle_setup(args: SetupArgs) -> Result<()> {
         }
     }
 
-    // WhisperX is the ASR fallback (Granite is the default). Only set it up
-    // if the user has explicitly configured it via `--backend whisperx`,
-    // otherwise it just wastes a large download.
     emit(
         Level::Info,
         "video.setup.whisperx",
-        "WhisperX is available as an ASR fallback ( Granite is the default). Use `ins video transcribe --backend whisperx` if you need it.",
+        "Cohere Transcribe 2 downloads on first use. Select WhisperX with `ins video transcribe --backend whisperx`.",
         None,
     );
 
@@ -188,8 +185,7 @@ fn setup_clearvoice() -> Result<()> {
         return Ok(());
     }
 
-    // ClearVoice runs via `uv run --with clearvoice` (same pattern as Granite
-    // and whisperx). The Python package and model are fetched on first use.
+    // The ClearVoice package and model are fetched on first use.
     emit(
         Level::Success,
         "video.setup.clearvoice",

@@ -136,7 +136,7 @@ fn action_launch_item(game_name: &str, state: &GameState) -> GameActionItem {
     } else {
         builder = builder
             .blank()
-            .subtext("Choose Launch to build a launch command.");
+            .subtext("Choose Launch to set up a launch command.");
     }
 
     GameActionItem {

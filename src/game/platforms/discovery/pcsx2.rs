@@ -6,14 +6,14 @@ use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use walkdir::WalkDir;
 
 use super::utils::display_name_from_path;
 use super::{DiscoveredGame, DiscoveryLaunchHint, EmulatorSaveSource};
 use crate::game::launch_command::EmulatorPlatform;
 use crate::game::ownership::normalized_path;
-use crate::game::platforms::pcsx2::Settings;
+use crate::game::platforms::pcsx2::{self, Installation, Settings};
 use crate::game::platforms::validation::has_valid_extension;
 use crate::menu::protocol::FzfPreview;
 use crate::ui::nerd_font::NerdFont;
@@ -85,34 +85,32 @@ impl DiscoveredGame for Pcsx2Game {
 }
 
 pub fn discover() -> Result<Vec<Pcsx2Game>> {
-    let home = dirs::home_dir().context("Cannot locate home directory")?;
-    let native = dirs::config_dir()
-        .context("Cannot locate configuration directory")?
-        .join("PCSX2");
-    let flatpak = home.join(".var/app/net.pcsx2.PCSX2");
-    let installations = [
-        (
-            EmulatorSaveSource::Native,
-            native,
-            dirs::cache_dir().map(|path| path.join("PCSX2")),
-        ),
-        (
-            EmulatorSaveSource::Flatpak,
-            flatpak.join("config/PCSX2"),
-            Some(flatpak.join("cache/PCSX2")),
-        ),
-    ];
-    let mut games = Vec::new();
-    for (source, root, legacy_cache) in installations {
-        match discover_installation(&root, legacy_cache.as_deref(), source) {
-            Ok(found) => games.extend(found),
-            Err(error) => {
-                log::warn!(target: "pcsx2", "Discovery at {}: {error:#}", root.display());
-            }
-        }
-    }
+    let mut games: Vec<_> = pcsx2::installations()?
+        .iter()
+        .flat_map(games_for_installation)
+        .collect();
     games.sort_by_cached_key(|game| (game.name.to_lowercase(), game.unique_key()));
     Ok(games)
+}
+
+pub(in crate::game::platforms) fn game_files(installation: &Installation) -> Vec<PathBuf> {
+    let mut games = games_for_installation(installation);
+    games.sort_by_cached_key(|game| (game.name.to_lowercase(), game.path.clone()));
+    games.into_iter().map(|game| game.path).collect()
+}
+
+fn games_for_installation(installation: &Installation) -> Vec<Pcsx2Game> {
+    match discover_installation(
+        &installation.root,
+        installation.legacy_cache.as_deref(),
+        installation.source,
+    ) {
+        Ok(games) => games,
+        Err(error) => {
+            log::warn!(target: "pcsx2", "Discovery at {}: {error:#}", installation.root.display());
+            Vec::new()
+        }
+    }
 }
 
 fn discover_installation(
