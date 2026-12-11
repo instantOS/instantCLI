@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.1](https://github.com/instantOS/instantCLI/compare/v0.20.0...v0.20.1) - 2026-12-11
+
+### Fixed
+
+- clarify discovery previews and verify save matches
+
+### Other
+
+- better new game experience
+
 ## [0.20.0](https://github.com/instantOS/instantCLI/compare/v0.19.0...v0.20.0) - 2026-12-08
 
 ### Added
