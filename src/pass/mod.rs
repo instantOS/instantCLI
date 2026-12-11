@@ -12,6 +12,7 @@ mod names;
 pub mod operations;
 pub mod otp;
 mod pass_cli;
+mod paths;
 mod prompts;
 mod setup;
 mod sort;

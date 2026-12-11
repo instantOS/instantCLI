@@ -8,6 +8,7 @@ use crate::menu_utils::{DialogOutcome, FzfSelectable, FzfWrapper, HeaderBuilder}
 use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
 
+use super::super::paths::checked_folder;
 use super::super::prompts::prompt_text_value;
 
 #[derive(Clone)]
@@ -99,26 +100,6 @@ pub(super) fn select_folder(store: &Path, start: &Path) -> Result<Option<PathBuf
             }
         }
     }
-}
-
-pub(super) fn checked_folder(store: &Path, relative: &Path) -> Result<PathBuf> {
-    let mut directory = store.to_path_buf();
-    for component in relative.components() {
-        let std::path::Component::Normal(name) = component else {
-            bail!("Select a folder inside the password store");
-        };
-        directory.push(name);
-        let metadata = directory
-            .symlink_metadata()
-            .with_context(|| format!("Could not open folder /{}", relative.display()))?;
-        if !metadata.is_dir() {
-            bail!(
-                "/{} must be a folder inside the password store",
-                relative.display()
-            );
-        }
-    }
-    Ok(directory)
 }
 
 pub(super) fn child_folders(directory: &Path) -> Result<Vec<String>> {

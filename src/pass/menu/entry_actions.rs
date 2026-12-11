@@ -58,7 +58,9 @@ pub(super) fn run(entry: &PassEntry) -> Result<Option<String>> {
                         export_entry(&current_entry, None)?;
                     }
                     EditAction::Rename => {
-                        rename_entry_interactive(&current_entry)?;
+                        if let Err(error) = rename_entry_interactive(&current_entry) {
+                            FzfWrapper::message(&format!("{error:#}"))?;
+                        }
                     }
                     EditAction::Move => {
                         if let Some(key) = move_entry::run(&store_dir, &current_entry)? {
@@ -146,7 +148,7 @@ fn build_items(entry: &PassEntry) -> Vec<EditActionItem> {
         ),
         preview: PreviewBuilder::new()
             .header(NerdFont::Edit, "Rename Entry")
-            .text("Rename the selected pass entry.")
+            .text("Rename this entry within its current folder. Use Move to change folders.")
             .build(),
         action: EditAction::Rename,
     });
