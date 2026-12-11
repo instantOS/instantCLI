@@ -28,6 +28,9 @@ pub trait DiscoveredGame: std::fmt::Debug {
     fn display_name(&self) -> &str;
     fn save_path(&self) -> Option<&PathBuf>;
     fn game_path(&self) -> Option<&PathBuf>;
+    fn title_id(&self) -> Option<&str> {
+        None
+    }
     fn prefix_path(&self) -> Option<&PathBuf> {
         None
     }

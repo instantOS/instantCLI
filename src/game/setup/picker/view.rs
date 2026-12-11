@@ -17,7 +17,8 @@ use crate::ui::nerd_font::NerdFont;
 use crate::ui::preview::{FzfPreview, PreviewBuilder};
 
 use super::model::{
-    Action, FrameInput, LocalScan, frame, linked_name, matches, platform_icon, trusted_match,
+    Action, FrameInput, LocalScan, frame, linked_name, local_details, matches, platform_icon,
+    trusted_match,
 };
 
 pub(super) fn browse(
@@ -465,12 +466,7 @@ impl LocalPicker<'_> {
                 } {
                     preview = preview.field("Match", reason);
                 }
-                if let Some(path) = &record.save_path {
-                    preview = preview.field("Detected saves", path);
-                }
-                if let Some(path) = &record.game_path {
-                    preview = preview.field("Local game", path);
-                }
+                let preview = local_details(preview, record);
                 LocalRow {
                     label: format!(
                         "{} {} ({})",

@@ -4,13 +4,14 @@ use anyhow::Result;
 
 use crate::game::config::{DiscoveryLink, Game, InstallationsConfig, InstantGameConfig};
 use crate::game::games::discover::DiscoveredGameRecord;
-use crate::game::platforms::discovery::DiscoveryLaunchHint;
+use crate::game::launch_command::EmulatorPlatform;
+use crate::game::platforms::discovery::{DiscoveryLaunchHint, EmulatorSaveSource};
 use crate::game::setup::catalog::{Histories, discovery_key};
 use crate::game::setup::restic::SnapshotOverview;
 use crate::menu_utils::{FzfSelectable, MockQueue, scripted_responses_remaining};
 use crate::ui::nerd_font::NerdFont;
 
-use super::model::{Action, FrameInput, LocalScan, frame, matches, trusted_match};
+use super::model::{Action, FrameInput, LocalScan, frame, linked_name, matches, trusted_match};
 use super::view::{HistoryChoice, LocalChoice, choose_history, choose_local};
 
 fn witcher() -> DiscoveredGameRecord {
@@ -19,6 +20,7 @@ fn witcher() -> DiscoveredGameRecord {
         platform: "Steam".into(),
         platform_short: "Steam".into(),
         unique_key: "steam:292030".into(),
+        title_id: None,
         launch_hint: Some(DiscoveryLaunchHint::Steam { app_id: 292030 }),
         save_path: None,
         game_path: None,
@@ -26,6 +28,35 @@ fn witcher() -> DiscoveredGameRecord {
         existing: false,
         tracked_name: None,
     }
+}
+
+#[test]
+fn earlier_azahar_links_require_confirmation_again() {
+    let local = DiscoveredGameRecord {
+        name: "Phoenix Wright".into(),
+        platform: "Nintendo 3DS".into(),
+        platform_short: "3DS".into(),
+        unique_key: "azahar:Native:00040000000F1400|/saves/phoenix".into(),
+        title_id: Some("00040000000F1400".into()),
+        launch_hint: Some(DiscoveryLaunchHint::Emulator {
+            platform: EmulatorPlatform::Azahar,
+            source: EmulatorSaveSource::Native,
+            game: Some("/roms/phoenix.3ds".into()),
+        }),
+        ..witcher()
+    };
+    let mut links = vec![DiscoveryLink {
+        repository: "repo".into(),
+        discovery_key: format!("local:{}", local.unique_key),
+        game_name: "Fire Emblem".into(),
+    }];
+    assert_eq!(linked_name(&local, &links, "repo"), None);
+    links.push(DiscoveryLink {
+        repository: "repo".into(),
+        discovery_key: discovery_key(&local),
+        game_name: "Phoenix Wright".into(),
+    });
+    assert_eq!(linked_name(&local, &links, "repo"), Some("Phoenix Wright"));
 }
 
 #[test]

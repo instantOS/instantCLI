@@ -41,6 +41,10 @@ impl DiscoveredGame for SwitchDiscoveredGame {
         self.game_path.as_ref()
     }
 
+    fn title_id(&self) -> Option<&str> {
+        Some(&self.title_id)
+    }
+
     fn launch_hint(&self) -> Option<DiscoveryLaunchHint> {
         Some(DiscoveryLaunchHint::Emulator {
             platform: self.platform,

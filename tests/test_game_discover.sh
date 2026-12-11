@@ -199,9 +199,17 @@ repo = '${TEST_ROOT}/repo'
 [[games]]
 name = 'Sable'
 EOF
-	: >"${config_dir}/installations.toml"
 
 	local menu_output
+	menu_output="$(ins game discover --menu --source epic --hide-existing)"
+	assert_output_contains "${menu_output}" "Sable (Epic)"
+
+	cat >"${config_dir}/installations.toml" <<EOF
+[[installations]]
+game_name = 'Sable'
+save_path = '${epic_save_dir}'
+EOF
+
 	menu_output="$(ins game discover --menu --source epic)"
 	assert_output_contains "${menu_output}" "Sable (Epic)"
 	assert_output_contains "${menu_output}" "[added]"
