@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 use serde::de::IgnoredAny;
+use walkdir::WalkDir;
 
 /// Root manifest structure: game_name -> GameEntry
 pub type LudusaviManifest = HashMap<String, GameEntry>;
@@ -121,6 +122,33 @@ impl DiscoveredWineSave {
 /// next is store-user-id quality, then depth and finally path length.
 type SaveRank = (bool, bool, bool, u8, usize, usize);
 
+/// A broad manifest pattern can match an empty directory or settings alone.
+/// Require a file that can serve as evidence of save data.
+pub(crate) fn has_save_data(path: &Path) -> bool {
+    WalkDir::new(path)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file())
+        .any(|entry| {
+            entry
+                .path()
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_none_or(|stem| {
+                    let stem = stem.to_ascii_lowercase();
+                    let stem = stem
+                        .strip_suffix("_backup")
+                        .or_else(|| stem.strip_suffix("-backup"))
+                        .unwrap_or(&stem);
+                    !matches!(
+                        stem,
+                        "config" | "preferences" | "prefs" | "settings" | "userprefs"
+                    ) && !stem.ends_with("_userprefs")
+                        && !stem.ends_with("-userprefs")
+                })
+        })
+}
+
 fn semantic_rank(save: &DiscoveredWineSave) -> SaveRank {
     let path = Path::new(&save.save_path);
     let is_dir = path.is_dir();
@@ -228,7 +256,10 @@ pub fn choose_primary_save(saves: Vec<DiscoveredWineSave>) -> Option<DiscoveredW
             .then_with(|| right.size().cmp(&left.size()))
     });
 
-    ranked.into_iter().next().map(|ranked| ranked.save)
+    ranked
+        .into_iter()
+        .find(|ranked| has_save_data(Path::new(&ranked.save.save_path)))
+        .map(|ranked| ranked.save)
 }
 
 #[cfg(test)]
@@ -236,10 +267,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn primary_save_skips_empty_and_settings_only_matches() -> std::io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let empty = temp.path().join("empty");
+        fs::create_dir(&empty)?;
+        fs::create_dir(empty.join("nested"))?;
+        let preferences = temp.path().join("Preferences.sav");
+        fs::write(&preferences, b"settings")?;
+        let preferences_backup = empty.join("nested").join("Preferences_backup.sav");
+        fs::write(&preferences_backup, b"settings backup")?;
+        let slot = temp.path().join("SaveSlot_1.sav");
+        let candidate = |path: &Path| {
+            DiscoveredWineSave::new(
+                "Game".into(),
+                path.display().to_string(),
+                vec!["save".into()],
+                false,
+            )
+        };
+        assert!(
+            choose_primary_save(vec![
+                candidate(&empty),
+                candidate(&preferences),
+                candidate(&preferences_backup),
+            ])
+            .is_none()
+        );
+        fs::write(&slot, b"save")?;
+        let chosen = choose_primary_save(vec![
+            candidate(&empty),
+            candidate(&preferences),
+            candidate(&slot),
+        ]);
+        assert_eq!(
+            chosen.map(|save| save.save_path),
+            Some(slot.display().to_string())
+        );
+        Ok(())
+    }
+
+    #[test]
     fn choose_primary_save_prefers_directory_over_config_file() {
         let temp = tempfile::tempdir().unwrap();
         let save_dir = temp.path().join("Terraria");
         std::fs::create_dir_all(&save_dir).unwrap();
+        std::fs::write(save_dir.join("slot.dat"), "save").unwrap();
         let config_file = save_dir.join("config.json");
         std::fs::write(&config_file, "{}").unwrap();
 

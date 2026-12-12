@@ -10,9 +10,9 @@
 //! Supports both Flatpak and native installations.
 
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use anyhow::Result;
 
@@ -95,6 +95,10 @@ impl DiscoveredGame for AzaharDiscoveredGame {
 
     fn game_path(&self) -> Option<&PathBuf> {
         self.game_path.as_ref()
+    }
+
+    fn title_id(&self) -> Option<&str> {
+        Some(&self.title_id)
     }
 
     fn launch_hint(&self) -> Option<super::DiscoveryLaunchHint> {
@@ -205,8 +209,8 @@ fn is_flatpak_installed() -> bool {
 ///
 /// 1. Scans the SDMC directory structure for title IDs.
 /// 2. Collects ROM files from Azahar's recent files and game directories.
-/// 3. Matches ROMs to saves by modification time and directory association.
-/// 4. Returns one entry per title ID, sorted by display name.
+/// 3. Uses the program ID in each ROM header to match it to saves.
+/// 4. Returns one entry per save path, sorted by display name.
 pub fn discover_azahar_games() -> Result<Vec<AzaharDiscoveredGame>> {
     if !is_azahar_installed() {
         return Ok(Vec::new());
@@ -234,11 +238,7 @@ pub fn discover_azahar_games() -> Result<Vec<AzaharDiscoveredGame>> {
         )?);
     }
 
-    results.sort_by(|a, b| {
-        a.display_name
-            .to_lowercase()
-            .cmp(&b.display_name.to_lowercase())
-    });
+    results.sort_by_cached_key(|game| (game.display_name.to_lowercase(), game.unique_key()));
 
     Ok(results)
 }
@@ -255,7 +255,7 @@ fn discover_from_installation(
     }
 
     let (recent_roms, game_dirs) = collect_rom_sources(config_dir);
-    let rom_index = build_rom_index(&recent_roms, &game_dirs, &save_dirs);
+    let rom_index = build_rom_index(&recent_roms, &game_dirs);
 
     let results: Vec<AzaharDiscoveredGame> = save_dirs
         .into_iter()
@@ -275,9 +275,9 @@ fn discover_from_installation(
     Ok(results)
 }
 
-/// Scan Azahar's SDMC directory structure and return a map of title ID → (save path, modified time).
-fn find_save_directories(data_dir: &Path) -> HashMap<String, PathBuf> {
-    let mut saves: HashMap<String, PathBuf> = HashMap::new();
+/// Keep every save path, including the same title under different SDMC profiles.
+fn find_save_directories(data_dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut saves = Vec::new();
 
     let sdmc_base = data_dir.join(SDMC_SUBPATH);
     if !sdmc_base.is_dir() {
@@ -319,7 +319,7 @@ fn find_save_directories(data_dir: &Path) -> HashMap<String, PathBuf> {
 }
 
 /// Scan title directories for save data.
-fn scan_title_directories(title_base: &Path, saves: &mut HashMap<String, PathBuf>) {
+fn scan_title_directories(title_base: &Path, saves: &mut Vec<(String, PathBuf)>) {
     let high_entries = match fs::read_dir(title_base) {
         Ok(entries) => entries,
         Err(_) => return,
@@ -350,7 +350,7 @@ fn scan_title_directories(title_base: &Path, saves: &mut HashMap<String, PathBuf
                 )
                 && let Some(title_id) = build_title_id(high, low)
             {
-                saves.entry(title_id).or_insert(data_path);
+                saves.push((title_id, data_path));
             }
         }
     }
@@ -396,135 +396,107 @@ fn is_azahar_game_file(path: &Path) -> bool {
     )
 }
 
-/// Build an index mapping title IDs to ROM paths.
-/// Matches by:
-/// 1. Title ID in filename
-/// 2. ROM in a directory that matches a save's parent folder pattern
-fn build_rom_index(
-    recent_roms: &[PathBuf],
-    game_dirs: &[PathBuf],
-    save_dirs: &HashMap<String, PathBuf>,
-) -> HashMap<String, PathBuf> {
-    let mut index: HashMap<String, PathBuf> = HashMap::new();
-
-    // First, try to match recent ROMs by title ID in filename
-    for rom_path in recent_roms {
-        if let Some(title_id) = extract_title_id_from_filename(rom_path)
-            && save_dirs.contains_key(&title_id)
-        {
-            index.entry(title_id).or_insert_with(|| rom_path.clone());
-            continue;
-        }
-    }
-
-    // Second, scan game directories and match by save modification time
-    // This associates ROMs in organized folders with their saves
-    for dir in game_dirs {
-        if let Ok(entries) = fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file()
-                    && is_azahar_game_file(&path)
-                    && let Some(title_id) = find_matching_save(&path, save_dirs)
-                {
-                    index.entry(title_id).or_insert(path);
-                }
-            }
-        }
-    }
-
-    // Third, match recent ROMs to unmatched saves by order
-    // (most recently opened ROM likely corresponds to most recently modified save)
-    let unmatched_saves: Vec<(String, PathBuf)> = save_dirs
+/// Prefer a recently opened copy when several images have the same program ID.
+fn build_rom_index(recent_roms: &[PathBuf], game_dirs: &[PathBuf]) -> HashMap<String, PathBuf> {
+    let mut library_roms: Vec<_> = game_dirs
         .iter()
-        .filter(|(tid, _)| !index.contains_key(*tid))
-        .map(|(tid, path)| (tid.clone(), path.clone()))
+        .flat_map(|dir| fs::read_dir(dir).into_iter().flatten().flatten())
+        .map(|entry| entry.path())
+        .filter(|path| is_azahar_game_file(path) && path.is_file())
         .collect();
+    library_roms.sort();
+    library_roms.dedup();
 
-    if !unmatched_saves.is_empty() && !recent_roms.is_empty() {
-        let mut saves_with_time: Vec<(String, PathBuf, SystemTime)> = unmatched_saves
-            .into_iter()
-            .filter_map(|(tid, path)| {
-                let modified = get_directory_modified_time(&path)?;
-                Some((tid, path, modified))
-            })
-            .collect();
-        saves_with_time.sort_by_key(|a| std::cmp::Reverse(a.2));
-
-        // Match recent ROMs to saves by position (most recent first)
-        for (i, rom_path) in recent_roms.iter().enumerate() {
-            if i < saves_with_time.len() {
-                let (title_id, _, _) = &saves_with_time[i];
-                index.insert(title_id.clone(), rom_path.clone());
-            }
+    let mut index = HashMap::new();
+    for path in recent_roms.iter().chain(&library_roms) {
+        if let Some(title_id) = read_program_id(path) {
+            index
+                .entry(format!("{title_id:016X}"))
+                .or_insert_with(|| path.clone());
         }
     }
-
     index
 }
 
-/// Extract a title ID from a filename if present.
-fn extract_title_id_from_filename(path: &Path) -> Option<String> {
-    let file_name = path.file_name().and_then(|n| n.to_str())?;
-    let upper = file_name.to_uppercase();
+/// NCCH contains the program ID. For an NCSD cartridge image, read it from
+/// the first NCCH partition. These fields are in the unencrypted headers.
+/// https://www.3dbrew.org/wiki/NCSD and https://www.3dbrew.org/wiki/NCCH
+fn read_program_id(path: &Path) -> Option<u64> {
+    const HEADER_SIZE: usize = 0x200;
+    const MAGIC: std::ops::Range<usize> = 0x100..0x104;
 
-    // Look for 16-character hex string
-    for i in 0..upper.len().saturating_sub(15) {
-        let candidate = &upper[i..i + 16];
-        if is_hex_string(candidate) {
-            return Some(candidate.to_string());
+    let mut file = File::open(path).ok()?;
+    let mut header = [0; HEADER_SIZE];
+    file.read_exact(&mut header).ok()?;
+    if &header[MAGIC] == b"NCSD" {
+        let start = u32::from_le_bytes(header[0x120..0x124].try_into().ok()?);
+        let length = u32::from_le_bytes(header[0x124..0x128].try_into().ok()?);
+        if start == 0 || length == 0 {
+            return None;
         }
+        file.seek(SeekFrom::Start(u64::from(start) * HEADER_SIZE as u64))
+            .ok()?;
+        file.read_exact(&mut header).ok()?;
     }
-    None
-}
-
-/// Find a recently modified save for a ROM with a readable directory and stem.
-fn find_matching_save(rom_path: &Path, save_dirs: &HashMap<String, PathBuf>) -> Option<String> {
-    rom_path.parent()?.file_name()?.to_str()?;
-    rom_path.file_stem()?.to_str()?;
-
-    for (title_id, save_path) in save_dirs {
-        // Check if save was recently modified (indicates active game)
-        if let Some(modified) = get_directory_modified_time(save_path)
-            && let Ok(elapsed) = modified.elapsed()
-        {
-            // If save was modified in last 30 days, it's likely active
-            if elapsed.as_secs() < 30 * 24 * 60 * 60 {
-                // This is a heuristic - just return the first recently active save
-                // for ROMs in game-specific directories
-                return Some(title_id.clone());
-            }
-        }
+    if &header[MAGIC] != b"NCCH" {
+        return None;
     }
-    None
-}
-
-/// Get the most recent modification time of a directory or its contents.
-fn get_directory_modified_time(dir: &Path) -> Option<SystemTime> {
-    let mut latest: Option<SystemTime> = dir.metadata().ok()?.modified().ok();
-
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            if let Ok(metadata) = entry.metadata()
-                && let Ok(modified) = metadata.modified()
-            {
-                latest = latest.map_or(Some(modified), |l| {
-                    if modified > l {
-                        Some(modified)
-                    } else {
-                        Some(l)
-                    }
-                });
-            }
-        }
-    }
-
-    latest
+    let id = u64::from_le_bytes(header[0x118..0x120].try_into().ok()?);
+    (id != 0).then_some(id)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovers_save_by_rom_header_and_keeps_each_profile() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let data = root.join(SDMC_SUBPATH);
+        for profile in ["profile-a", "profile-b"] {
+            fs::create_dir_all(data.join(profile).join("user/title/00040000/00012300/data"))?;
+        }
+        fs::create_dir_all(data.join("profile-a/user/title/00040000/00045600/data"))?;
+
+        // The cartridge's filename mentions the other title. The program ID
+        // in the first partition is the one used in the save layout.
+        let rom = root.join("Game 0004000000045600.3ds");
+        let mut bytes = vec![0; 0x600];
+        bytes[0x100..0x104].copy_from_slice(b"NCSD");
+        bytes[0x120..0x124].copy_from_slice(&2_u32.to_le_bytes());
+        bytes[0x124..0x128].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[0x500..0x504].copy_from_slice(b"NCCH");
+        bytes[0x518..0x520].copy_from_slice(&0x0004000000012300_u64.to_le_bytes());
+        fs::write(&rom, bytes)?;
+
+        let unknown = root.join("Unknown.cxi");
+        fs::write(&unknown, b"unrecognizable header")?;
+        fs::write(
+            root.join("qt-config.ini"),
+            format!(
+                "[Paths]\nrecentFiles={}, {}\n",
+                rom.display(),
+                unknown.display()
+            ),
+        )?;
+
+        let games = discover_from_installation(root, root, AzaharInstallType::Native)?;
+        assert_eq!(games.len(), 3);
+        assert_eq!(
+            games
+                .iter()
+                .filter(|game| game.game_path.as_ref() == Some(&rom))
+                .count(),
+            2
+        );
+        assert!(
+            games
+                .iter()
+                .any(|game| game.display_name == "0004000000045600" && game.game_path.is_none())
+        );
+        Ok(())
+    }
 
     #[test]
     fn build_title_id_valid() {

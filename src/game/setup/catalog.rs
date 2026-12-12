@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::game::config::InstantGameConfig;
 use crate::game::games::discover::DiscoveredGameRecord;
+use crate::game::launch_command::EmulatorPlatform;
 use crate::game::platforms::discovery::DiscoveryLaunchHint;
 
 use super::restic::{SnapshotOverview, refresh_snapshot_overview};
@@ -111,9 +112,21 @@ pub(super) fn steam_id(local: &DiscoveredGameRecord) -> Option<u32> {
 }
 
 pub(super) fn discovery_key(local: &DiscoveredGameRecord) -> String {
-    steam_id(local)
-        .map(|id| format!("steam:{id}"))
-        .unwrap_or_else(|| format!("local:{}", local.unique_key))
+    if let Some(id) = steam_id(local) {
+        return format!("steam:{id}");
+    }
+    if matches!(
+        local.launch_hint,
+        Some(DiscoveryLaunchHint::Emulator {
+            platform: EmulatorPlatform::Azahar,
+            ..
+        })
+    ) {
+        // Earlier Azahar links could have been confirmed under a guessed
+        // game's name. Require confirmation against the current discovery.
+        return format!("local:v2:{}", local.unique_key);
+    }
+    format!("local:{}", local.unique_key)
 }
 
 pub(super) fn title_words(title: &str) -> Vec<String> {

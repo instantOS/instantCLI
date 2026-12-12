@@ -16,6 +16,13 @@ pub enum EmulatorSaveSource {
 }
 
 impl EmulatorSaveSource {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Native => "Native / AppImage",
+            Self::Flatpak => "Flatpak",
+        }
+    }
+
     pub fn matches(self, launcher: &EmulatorLauncher) -> bool {
         matches!(
             (self, launcher),

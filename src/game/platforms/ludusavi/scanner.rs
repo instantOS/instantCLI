@@ -1522,6 +1522,7 @@ Black Mesa:
         let save_dir = game_root.join("profile-a");
         let config_file = game_root.join("renderer.ini");
         std::fs::create_dir_all(&save_dir).unwrap();
+        std::fs::write(save_dir.join("slot.dat"), "save").unwrap();
         std::fs::write(&config_file, "quality=high").unwrap();
 
         let selected = choose_primary_save(vec![
@@ -1551,6 +1552,8 @@ Black Mesa:
         let cache_dir = game_root.join("cache");
         std::fs::create_dir_all(&profile_dir).unwrap();
         std::fs::create_dir_all(&cache_dir).unwrap();
+        std::fs::write(profile_dir.join("slot.dat"), "save").unwrap();
+        std::fs::write(cache_dir.join("cache.bin"), "cache").unwrap();
 
         let selected = choose_primary_save(vec![
             DiscoveredWineSave::new(

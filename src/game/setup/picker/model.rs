@@ -2,6 +2,7 @@
 //! rows/status of one frame. Nothing here renders or mutates game state.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Context, Result};
@@ -9,6 +10,7 @@ use crossbeam_channel::{Receiver, bounded};
 
 use crate::game::config::{DiscoveryLink, InstallationsConfig, InstantGameConfig};
 use crate::game::games::discover::{DiscoveredGameRecord, stream_setup_games};
+use crate::game::platforms::discovery::DiscoveryLaunchHint;
 use crate::menu_utils::{ChoiceFrame, ChoiceRow, FzfSelectable, styled_separator_label};
 use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored, format_with_color};
 use crate::ui::nerd_font::NerdFont;
@@ -415,19 +417,14 @@ fn local_row(
 ) -> GameRow {
     let (platform, platform_color) = platform_icon(&game.platform_short);
     let mut meta = meta_icon(platform, platform_color);
-    let mut preview = PreviewBuilder::new()
+    let preview = PreviewBuilder::new()
         .header(NerdFont::Gamepad, &game.name)
         .line(
             platform_color,
             Some(platform),
             &format!("Found on this device: {}", game.platform),
         );
-    if let Some(path) = &game.save_path {
-        preview = preview.field("Local saves", path);
-    }
-    if let Some(path) = &game.game_path {
-        preview = preview.field("Local game", path);
-    }
+    let mut preview = local_details(preview, game);
 
     if let Some(name) = proposed {
         if let Some(history) = histories.get(name) {
@@ -515,6 +512,45 @@ fn local_row(
         preview: preview.text("Select to review the setup choices.").build(),
         action: Action::Local(game.unique_key.clone()),
     }
+}
+
+pub(super) fn local_details(
+    mut preview: PreviewBuilder,
+    game: &DiscoveredGameRecord,
+) -> PreviewBuilder {
+    match &game.launch_hint {
+        Some(DiscoveryLaunchHint::Emulator {
+            platform, source, ..
+        }) => {
+            preview = preview.field(
+                "Emulator",
+                &format!("{} ({})", platform.name(), source.label()),
+            );
+        }
+        Some(DiscoveryLaunchHint::Steam { app_id }) => {
+            preview = preview.field("Steam app ID", &app_id.to_string());
+        }
+        _ => {}
+    }
+    if let Some(title_id) = &game.title_id {
+        preview = preview.field("Title ID", title_id);
+    }
+    if let Some(prefix) = &game.prefix_path {
+        preview = preview.field("Wine prefix", prefix);
+    }
+    if let Some(path) = &game.game_path {
+        if let Some(extension) = Path::new(path).extension().and_then(|ext| ext.to_str()) {
+            preview = preview.field("Game file format", &extension.to_ascii_uppercase());
+        }
+        preview = preview.field("Local game", path);
+    }
+    if let Some(path) = &game.save_path {
+        preview = preview.field("Local saves", path);
+    }
+    if let Some(name) = &game.tracked_name {
+        preview = preview.field("Tracked as", name);
+    }
+    preview
 }
 
 fn history_rows(candidates: Vec<SetupCandidate>, related: &HashMap<String, usize>) -> Vec<GameRow> {

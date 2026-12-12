@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -9,8 +9,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use walkdir::WalkDir;
 
+use crate::game::launch_command::LaunchCommandKind;
+use crate::game::ownership::normalized_path;
 use crate::game::platforms::discovery::{
-    self as platform_discovery, DiscoveredGame, DiscoveryEvent, DiscoverySource,
+    self as platform_discovery, DiscoveredGame, DiscoveryEvent, DiscoveryLaunchHint,
+    DiscoverySource,
 };
 use crate::game::platforms::ludusavi::choose_primary_save;
 use crate::menu_utils::StreamingMenuItem;
@@ -22,7 +25,8 @@ use crate::ui::preview::FzfPreview;
 
 use super::manager::GameCreationContext;
 
-const DISCOVERY_CACHE_VERSION: u32 = 5;
+// Older records may contain guessed Azahar ROM links and empty Wine save matches.
+const DISCOVERY_CACHE_VERSION: u32 = 6;
 const DISCOVERY_CACHE_FILE: &str = "game-discovery-cache.json";
 const DISCOVERY_CACHE_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -32,6 +36,8 @@ pub struct DiscoveredGameRecord {
     pub platform: String,
     pub platform_short: String,
     pub unique_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_id: Option<String>,
     pub save_path: Option<String>,
     pub game_path: Option<String>,
     pub launch_hint: Option<crate::game::platforms::discovery::DiscoveryLaunchHint>,
@@ -101,7 +107,6 @@ pub(crate) fn stream_setup_games(
     use_cache: bool,
     mut found: impl FnMut(DiscoveredGameRecord) -> Result<()>,
 ) -> Result<()> {
-    use platform_discovery::DiscoveryLaunchHint;
     let mut steam_with_saves = HashSet::new();
     stream_discovered_records(
         &[],
@@ -119,17 +124,19 @@ pub(crate) fn stream_setup_games(
         return Ok(());
     }
     let context = GameCreationContext::load()?;
+    let tracking = TrackedGames::new(&context);
     for (app_id, name) in platform_discovery::steam::installed_steam_titles()? {
         if steam_with_saves.contains(&app_id) {
             continue;
         }
         let hint = DiscoveryLaunchHint::Steam { app_id };
-        let tracked_name = find_existing_discovery(&name, None, None, Some(&hint), &context);
+        let tracked_name = tracking.find(None, Some(&hint));
         found(DiscoveredGameRecord {
             name,
             platform: "Steam".into(),
             platform_short: "Steam".into(),
             unique_key: format!("steam:{app_id}"),
+            title_id: None,
             save_path: None,
             game_path: None,
             launch_hint: Some(hint),
@@ -339,6 +346,7 @@ where
     G: FnMut(DiscoveredGameWithPreview) -> Result<()>,
 {
     let context = GameCreationContext::load().ok();
+    let tracking = context.as_ref().map(TrackedGames::new);
     let mut seen_game_keys = HashSet::new();
     let result_root = scan_path
         .map(expand_scan_path)
@@ -354,7 +362,7 @@ where
 
     if use_cache {
         for cached in cache_entries.clone() {
-            let runtime_game = cached_into_runtime_game(cached, context.as_ref());
+            let runtime_game = cached_into_runtime_game(cached, tracking.as_ref());
             if cached_record_matches_request(&runtime_game.record, sources, result_root.as_deref())
                 && seen_game_keys.insert(runtime_game.record.unique_key.clone())
             {
@@ -390,7 +398,7 @@ where
                 Some(&root),
                 install_hint_root,
                 install_hint_root.is_some(),
-                context.as_ref(),
+                tracking.as_ref(),
                 emit_game,
             );
             if use_cache {
@@ -413,7 +421,7 @@ where
                     Some(&root),
                     None,
                     false,
-                    context.as_ref(),
+                    tracking.as_ref(),
                     &mut emit_game,
                 )?;
             }
@@ -430,7 +438,7 @@ where
         let result = platform_discovery::discover_selected_events(sources, |event| match event {
             DiscoveryEvent::SourceStarted { .. } => Ok(()),
             DiscoveryEvent::GameFound(game) => {
-                let record = into_record_with_preview(game, context.as_ref());
+                let record = into_record_with_preview(game, tracking.as_ref());
                 if record_is_under_root(&record.record, &root) {
                     if let Some(prefix_path) = record_prefix_path(&record.record) {
                         known_prefixes.push(prefix_path);
@@ -451,7 +459,7 @@ where
                 Some(&root),
                 None,
                 false,
-                context.as_ref(),
+                tracking.as_ref(),
                 &mut emit_game,
             )?;
         }
@@ -470,7 +478,7 @@ where
             ..
         } => on_progress(index, total, label),
         DiscoveryEvent::GameFound(game) => {
-            emit_game(into_record_with_preview(game, context.as_ref()))
+            emit_game(into_record_with_preview(game, tracking.as_ref()))
         }
     });
 
@@ -518,7 +526,7 @@ fn stream_generic_prefix_records<F>(
     result_root: Option<&Path>,
     install_hint_root: Option<&Path>,
     focus_manifest_entries: bool,
-    context: Option<&GameCreationContext>,
+    tracking: Option<&TrackedGames<'_>>,
     mut on_game: F,
 ) -> Result<()>
 where
@@ -541,22 +549,14 @@ where
         } else {
             save.game_name
         };
-        let save_path = PathBuf::from(save.save_path);
-        let existing_name =
-            context.and_then(|ctx| find_existing_game(&display_name, save_path.as_path(), ctx));
-
-        let mut game = crate::game::platforms::discovery::prefix::PrefixDiscoveredGame::new(
+        let game = crate::game::platforms::discovery::prefix::PrefixDiscoveredGame::new(
             crate::game::platforms::discovery::prefix::PrefixSource::Wine,
             display_name,
             prefix.to_path_buf(),
-            save_path,
+            PathBuf::from(save.save_path),
         );
 
-        if let Some(existing_name) = existing_name {
-            game.set_existing(existing_name);
-        }
-
-        let discovered = into_record_with_preview(Box::new(game), context);
+        let discovered = into_record_with_preview(Box::new(game), tracking);
         if result_root.is_none_or(|root| record_is_under_root(&discovered.record, root)) {
             on_game(discovered)?;
         }
@@ -588,16 +588,11 @@ fn record_prefix_path(record: &DiscoveredGameRecord) -> Option<PathBuf> {
 
 fn into_record_with_preview(
     mut game: Box<dyn DiscoveredGame>,
-    context: Option<&GameCreationContext>,
+    tracking: Option<&TrackedGames<'_>>,
 ) -> DiscoveredGameWithPreview {
-    if let Some(existing_name) = context.and_then(|ctx| {
-        find_existing_discovery(
-            game.display_name(),
-            game.save_path().map(|p| p.as_path()),
-            game.game_path().map(|p| p.as_path()),
-            game.launch_hint().as_ref(),
-            ctx,
-        )
+    let launch_hint = game.launch_hint();
+    if let Some(existing_name) = tracking.and_then(|tracked| {
+        tracked.find(game.save_path().map(PathBuf::as_path), launch_hint.as_ref())
     }) {
         game.set_existing(existing_name);
     }
@@ -605,11 +600,12 @@ fn into_record_with_preview(
     DiscoveredGameWithPreview {
         preview_text: preview_to_text(game.build_preview()),
         record: DiscoveredGameRecord {
-            launch_hint: game.launch_hint(),
+            launch_hint,
             name: game.display_name().to_string(),
             platform: game.platform_name().to_string(),
             platform_short: game.platform_short().to_string(),
             unique_key: game.unique_key(),
+            title_id: game.title_id().map(ToOwned::to_owned),
             save_path: game
                 .save_path()
                 .map(|path| path.to_string_lossy().to_string()),
@@ -627,18 +623,15 @@ fn into_record_with_preview(
 
 fn cached_into_runtime_game(
     mut cached: CachedDiscoveredGame,
-    context: Option<&GameCreationContext>,
+    tracking: Option<&TrackedGames<'_>>,
 ) -> DiscoveredGameWithPreview {
     cached.record.existing = false;
     cached.record.tracked_name = None;
 
-    if let Some(existing_name) = context.and_then(|ctx| {
-        find_existing_discovery(
-            &cached.record.name,
+    if let Some(existing_name) = tracking.and_then(|tracked| {
+        tracked.find(
             cached.record.save_path.as_deref().map(Path::new),
-            cached.record.game_path.as_deref().map(Path::new),
             cached.record.launch_hint.as_ref(),
-            ctx,
         )
     }) {
         cached.record.existing = true;
@@ -692,11 +685,10 @@ fn read_cache_file(path: &Path) -> Result<Option<DiscoveryCacheFile>> {
 }
 
 fn save_discovery_cache(entries: Vec<CachedDiscoveredGame>) -> Result<()> {
-    // ROM-only sources already read their emulator cache. Recheck configured
-    // paths every time rather than resurrecting removed roots or exclusions.
+    // Scan ROM-only sources and re-read Azahar's ROM headers on every run.
     let entries = entries
         .into_iter()
-        .filter(|entry| entry.record.save_path.is_some());
+        .filter(|entry| entry.record.save_path.is_some() && entry.record.platform_short != "3DS");
     // A cached record may be re-emitted by a live scan under the same key.
     // Keep the last (freshest) copy while preserving the file order.
     let mut seen_keys = HashSet::new();
@@ -722,11 +714,14 @@ fn save_discovery_cache(entries: Vec<CachedDiscoveredGame>) -> Result<()> {
 }
 
 fn is_cached_record_valid(record: &DiscoveredGameRecord) -> bool {
-    if record
-        .save_path
-        .as_deref()
-        .is_some_and(|path| !Path::new(path).exists())
-    {
+    if record.save_path.as_deref().is_some_and(|path| {
+        let path = Path::new(path);
+        if record.prefix_path.is_some() {
+            !crate::game::platforms::ludusavi::types::has_save_data(path)
+        } else {
+            !path.exists()
+        }
+    }) {
         return false;
     }
 
@@ -824,121 +819,84 @@ fn find_prefixes_under_root(root: &Path) -> Vec<PathBuf> {
     prefixes
 }
 
-fn find_existing_discovery(
-    name: &str,
-    save_path: Option<&Path>,
-    game_path: Option<&Path>,
-    hint: Option<&crate::game::platforms::discovery::DiscoveryLaunchHint>,
-    context: &GameCreationContext,
-) -> Option<String> {
-    if let Some(crate::game::platforms::discovery::DiscoveryLaunchHint::Steam { app_id }) = hint {
-        for game in &context.config.games {
-            let command = context
-                .installations
-                .installations
-                .iter()
-                .find(|entry| entry.game_name == game.name)
-                .and_then(|entry| entry.launch_command.as_ref())
-                .or(game.launch_command.as_ref());
-            if let Some(crate::game::launch_command::LaunchCommand {
-                kind: crate::game::launch_command::LaunchCommandKind::Steam(steam),
-                ..
-            }) = command
-                && steam.app_id == *app_id
-            {
-                return Some(game.name.0.clone());
-            }
+/// Associate records with local installations using save ownership or launch identity.
+struct TrackedGames<'a> {
+    context: &'a GameCreationContext,
+    save_members: HashMap<PathBuf, Vec<String>>,
+}
+
+impl<'a> TrackedGames<'a> {
+    fn new(context: &'a GameCreationContext) -> Self {
+        let config = &context.config;
+        let local = &context.installations;
+        let mut save_members = HashMap::<_, Vec<_>>::new();
+        for owner in config
+            .bound_owner_ids(local)
+            .into_iter()
+            .filter_map(|id| config.resolve_owner(local, &id).ok())
+        {
+            save_members
+                .entry(owner.saves.save_path.into_path_buf())
+                .or_default()
+                .extend(owner.members);
+        }
+        Self {
+            context,
+            save_members,
         }
     }
-    if let Some(path) = game_path {
-        let wanted = crate::game::ownership::normalized_path(path).ok()?;
-        for game in &context.config.games {
-            let command = context
+
+    fn find(&self, save: Option<&Path>, hint: Option<&DiscoveryLaunchHint>) -> Option<String> {
+        let members = match save {
+            Some(path) => Some(self.save_members.get(&normalized_path(path).ok()?)?),
+            None => None,
+        };
+        if let Some([name]) = members.map(Vec::as_slice) {
+            return Some(name.clone());
+        }
+
+        // A shared save can identify its owner without identifying an individual game.
+        let hint = hint?;
+        let image = match hint {
+            DiscoveryLaunchHint::Emulator {
+                game: Some(path), ..
+            } => Some(normalized_path(path).ok()?),
+            _ => None,
+        };
+        let mut matches = self.context.config.games.iter().filter(|game| {
+            if members.is_some_and(|members| !members.contains(&game.name.0)) {
+                return false;
+            }
+            let command = self
+                .context
                 .installations
                 .installations
                 .iter()
                 .find(|entry| entry.game_name == game.name)
                 .and_then(|entry| entry.launch_command.as_ref())
                 .or(game.launch_command.as_ref());
-            if let Some(crate::game::launch_command::LaunchCommand {
-                kind: crate::game::launch_command::LaunchCommandKind::Emulator(emulator),
-                ..
-            }) = command
-                && crate::game::ownership::normalized_path(&emulator.game)
-                    .is_ok_and(|path| path == wanted)
-                && match hint {
-                    Some(crate::game::platforms::discovery::DiscoveryLaunchHint::Emulator {
-                        platform,
-                        source,
-                        ..
-                    }) => *platform == emulator.platform && source.matches(&emulator.launcher),
-                    _ => true,
+            match (hint, command.map(|command| &command.kind)) {
+                (DiscoveryLaunchHint::Steam { app_id }, Some(LaunchCommandKind::Steam(steam))) => {
+                    *app_id == steam.app_id
                 }
-            {
-                return Some(game.name.0.clone());
+                (
+                    DiscoveryLaunchHint::Emulator {
+                        platform, source, ..
+                    },
+                    Some(LaunchCommandKind::Emulator(emulator)),
+                ) => {
+                    *platform == emulator.platform
+                        && source.matches(&emulator.launcher)
+                        && image.as_ref().is_some_and(|image| {
+                            normalized_path(&emulator.game).is_ok_and(|path| path == *image)
+                        })
+                }
+                _ => false,
             }
-        }
+        });
+        let name = &matches.next()?.name.0;
+        matches.next().is_none().then(|| name.clone())
     }
-    if game_path.is_some() && save_path.is_none() {
-        return None;
-    }
-    match save_path {
-        Some(path) => find_existing_game(name, path, context),
-        None => context
-            .config
-            .games
-            .iter()
-            .find(|game| game.name.0 == name)
-            .map(|game| game.name.0.clone()),
-    }
-}
-
-fn find_existing_game(
-    discovered_name: &str,
-    save_path: &std::path::Path,
-    context: &GameCreationContext,
-) -> Option<String> {
-    find_existing_game_for_save(save_path, context).or_else(|| {
-        context
-            .config
-            .games
-            .iter()
-            .find(|game| game.name.0 == discovered_name)
-            .map(|game| game.name.0.clone())
-    })
-}
-
-fn find_existing_game_for_save(
-    save_path: &std::path::Path,
-    context: &GameCreationContext,
-) -> Option<String> {
-    context
-        .installations
-        .installations
-        .iter()
-        .find(|inst| {
-            inst.saves
-                .as_ref()
-                .is_some_and(|saves| saves.save_path.as_path() == save_path)
-        })
-        .map(|inst| inst.game_name.0.clone())
-        .or_else(|| {
-            context
-                .installations
-                .save_groups
-                .iter()
-                .find_map(|binding| {
-                    if binding.saves.save_path.as_path() != save_path {
-                        return None;
-                    }
-                    context
-                        .config
-                        .games
-                        .iter()
-                        .find(|game| game.save_group.as_deref() == Some(binding.id.as_str()))
-                        .map(|game| game.name.0.clone())
-                })
-        })
 }
 
 fn discovered_menu_display(display_name: &str, platform_short: &str, existing: bool) -> String {
@@ -1099,6 +1057,7 @@ mod tests {
             platform: "Wine".to_string(),
             platform_short: "Wine".to_string(),
             unique_key: "wine:test".to_string(),
+            title_id: None,
             save_path: Some("/definitely/missing".to_string()),
             game_path: None,
             launch_hint: None,
@@ -1117,6 +1076,7 @@ mod tests {
             platform: "Epic Games".to_string(),
             platform_short: "Epic".to_string(),
             unique_key: "epic:test".to_string(),
+            title_id: None,
             save_path: Some("/tmp/save".to_string()),
             game_path: None,
             launch_hint: None,
@@ -1144,6 +1104,7 @@ mod tests {
             platform: "Wine Prefix".to_string(),
             platform_short: "Wine".to_string(),
             unique_key: "wine:test".to_string(),
+            title_id: None,
             save_path: Some("/tmp/save".to_string()),
             game_path: None,
             launch_hint: None,
@@ -1171,6 +1132,7 @@ mod tests {
             platform: "Wine Prefix".to_string(),
             platform_short: "Wine".to_string(),
             unique_key: "wine:test".to_string(),
+            title_id: None,
             save_path: Some("/tmp/save".to_string()),
             game_path: None,
             launch_hint: None,
@@ -1203,6 +1165,7 @@ mod tests {
             platform: "Wine Prefix".to_string(),
             platform_short: "Wine".to_string(),
             unique_key: "wine:test".to_string(),
+            title_id: None,
             save_path: Some("/tmp/save".to_string()),
             game_path: Some(install.to_string_lossy().to_string()),
             launch_hint: None,
@@ -1242,10 +1205,16 @@ mod tests {
             },
         };
         assert_eq!(
-            find_existing_game_for_save(Path::new("/tmp/shared.ps2"), &context).as_deref(),
+            TrackedGames::new(&context)
+                .find(Some(Path::new("/tmp/shared.ps2")), None)
+                .as_deref(),
             Some("Shared game")
         );
-        assert!(find_existing_game_for_save(Path::new("/tmp/private.ps2"), &context).is_none());
+        assert!(
+            TrackedGames::new(&context)
+                .find(Some(Path::new("/tmp/private.ps2")), None)
+                .is_none()
+        );
     }
 
     #[test]
@@ -1273,37 +1242,18 @@ mod tests {
             source: EmulatorSaveSource::Flatpak,
             game: Some("/games/title.iso".into()),
         };
+        let other_image = DiscoveryLaunchHint::Emulator {
+            platform: EmulatorPlatform::Pcsx2,
+            source: EmulatorSaveSource::Native,
+            game: Some("/games/another.iso".into()),
+        };
+        let tracked = TrackedGames::new(&context);
         assert_eq!(
-            find_existing_discovery(
-                "Database title",
-                None,
-                Some(Path::new("/games/title.iso")),
-                Some(&native),
-                &context
-            )
-            .as_deref(),
+            tracked.find(None, Some(&native)).as_deref(),
             Some("Renamed game")
         );
-        assert!(
-            find_existing_discovery(
-                "Renamed game",
-                None,
-                Some(Path::new("/games/title.iso")),
-                Some(&flatpak),
-                &context
-            )
-            .is_none()
-        );
-        assert!(
-            find_existing_discovery(
-                "Renamed game",
-                None,
-                Some(Path::new("/games/another.iso")),
-                Some(&native),
-                &context
-            )
-            .is_none()
-        );
+        assert!(tracked.find(None, Some(&flatpak)).is_none());
+        assert!(tracked.find(None, Some(&other_image)).is_none());
     }
 
     #[test]
@@ -1323,42 +1273,57 @@ mod tests {
         };
         let hint = DiscoveryLaunchHint::Steam { app_id: 292030 };
         assert_eq!(
-            find_existing_discovery("Witcher 3", None, None, Some(&hint), &context).as_deref(),
+            TrackedGames::new(&context)
+                .find(None, Some(&hint))
+                .as_deref(),
             Some("The Witcher 3: Wild Hunt")
         );
         let other = DiscoveryLaunchHint::Steam { app_id: 1 };
-        assert!(find_existing_discovery("Witcher 3", None, None, Some(&other), &context).is_none());
+        assert!(
+            TrackedGames::new(&context)
+                .find(None, Some(&other))
+                .is_none()
+        );
     }
 
     #[test]
-    fn existing_game_detection_falls_back_to_name_match() {
+    fn only_the_bound_save_is_tracked_even_if_launch_identity_matches() {
+        use crate::game::launch_command::LaunchCommand;
+        let mut game = Game::new("Witcher 3");
+        game.launch_command = Some(LaunchCommand::from_shell_or_manual(
+            "steam steam://rungameid/292030",
+        ));
         let context = GameCreationContext {
             config: InstantGameConfig {
-                repo: TildePath::new(PathBuf::from("/tmp/repo")),
-                repo_password: "instantgamepassword".to_string(),
-                games: vec![Game::new("STALKER Shadow of Chornobyl  (7.41 GB)")],
-                retention_policy: Default::default(),
+                games: vec![game],
                 ..Default::default()
             },
             installations: InstallationsConfig {
                 installations: vec![GameInstallation::with_kind(
-                    "Different Game",
-                    TildePath::new(PathBuf::from("/tmp/other-save")),
+                    "Witcher 3",
+                    TildePath::new(PathBuf::from("/tmp/tracked-save")),
                     crate::game::config::PathContentKind::Directory,
                 )],
                 ..Default::default()
             },
         };
-
-        let existing = find_existing_game(
-            "STALKER Shadow of Chornobyl  (7.41 GB)",
-            Path::new("/tmp/discovered-save"),
-            &context,
-        );
-
+        let hint = DiscoveryLaunchHint::Steam { app_id: 292030 };
+        let tracked = TrackedGames::new(&context);
         assert_eq!(
-            existing.as_deref(),
-            Some("STALKER Shadow of Chornobyl  (7.41 GB)")
+            tracked
+                .find(Some(Path::new("/tmp/tracked-save")), Some(&hint))
+                .as_deref(),
+            Some("Witcher 3")
+        );
+        assert!(
+            tracked
+                .find(Some(Path::new("/tmp/other-save")), Some(&hint))
+                .is_none()
+        );
+        assert!(
+            tracked
+                .find(Some(Path::new("/tmp/other-save")), None)
+                .is_none()
         );
     }
 }

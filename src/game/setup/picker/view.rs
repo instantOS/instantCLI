@@ -12,12 +12,13 @@ use crate::game::setup::restic::{SnapshotOverview, format_snapshot_timestamp};
 use crate::menu_utils::{
     ChoiceFrame, DialogOutcome, FzfSelectable, FzfWrapper, HeaderBuilder, MenuKey, MenuKeybind,
 };
-use crate::ui::catppuccin::{colors, format_icon_colored};
+use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
 use crate::ui::preview::{FzfPreview, PreviewBuilder};
 
 use super::model::{
-    Action, FrameInput, LocalScan, frame, linked_name, matches, platform_icon, trusted_match,
+    Action, FrameInput, LocalScan, frame, linked_name, local_details, matches, platform_icon,
+    trusted_match,
 };
 
 pub(super) fn browse(
@@ -163,8 +164,8 @@ impl FzfSelectable for HistoryRow {
 
 fn history_row(name: &str, history: &SnapshotOverview, reason: Option<Evidence>) -> HistoryRow {
     let mut preview = PreviewBuilder::new()
-        .header(NerdFont::BackupRestore, name)
-        .field("Snapshots", &history.snapshot_count.to_string());
+        .line(colors::MAUVE, Some(NerdFont::BackupRestore), name)
+        .blank();
     if let Some(time) = history
         .latest_snapshot_time
         .as_deref()
@@ -172,6 +173,7 @@ fn history_row(name: &str, history: &SnapshotOverview, reason: Option<Evidence>)
     {
         preview = preview.field("Latest backup", &time);
     }
+    preview = preview.field("Backups", &history.snapshot_count.to_string());
     if !history.hosts.is_empty() {
         preview = preview.field(
             "Devices",
@@ -194,18 +196,35 @@ fn history_row(name: &str, history: &SnapshotOverview, reason: Option<Evidence>)
                 .join(", "),
         );
     }
-    for path in history.unique_paths.iter().take(3) {
-        preview = preview.bullet(&path.summary());
-    }
     let reason = match reason {
-        Some(Evidence::Steam) => "Same Steam app ID",
-        Some(Evidence::Title) => "Similar title",
-        Some(Evidence::Linked) => "Previously linked",
-        None => "Existing backup history",
+        Some(Evidence::Steam) => Some("Same Steam app ID"),
+        Some(Evidence::Title) => Some("Possible match"),
+        Some(Evidence::Linked) => Some("Previously linked"),
+        None => None,
     };
+    if let Some(reason) = reason {
+        preview = preview.field("Match", reason);
+    }
+    preview = preview
+        .blank()
+        .text("Use this backup history to set up saves.");
+    if !history.unique_paths.is_empty() {
+        preview = preview.blank().title(colors::MAUVE, "Backed-up save paths");
+        for path in history.unique_paths.iter().take(3) {
+            preview = preview.bullet(&path.summary());
+        }
+        let remaining = history.unique_paths.len().saturating_sub(3);
+        if remaining > 0 {
+            preview = preview.subtext(&format!("{remaining} more"));
+        }
+    }
+    let icon = format_icon_colored(NerdFont::BackupRestore, colors::MAUVE);
     HistoryRow {
-        label: format!("{name} · {reason}"),
-        preview: preview.blank().text("Linking uses this exact backup history. No saves are moved until you choose what to do with them.").build(),
+        label: match reason {
+            Some(reason) => format!("{icon} {name} · {reason}"),
+            None => format!("{icon} {name}"),
+        },
+        preview: preview.build(),
         choice: HistoryChoice::Use(name.into()),
     }
 }
@@ -228,8 +247,12 @@ pub(super) fn choose_history(
     loop {
         // Back is the default even when one or more histories are suggested.
         let mut rows = vec![HistoryRow {
-            label: "Back".into(),
-            preview: FzfPreview::Text("Return without changing the game or its saves.".into()),
+            label: format!("{} Back", format_back_icon()),
+            preview: PreviewBuilder::new()
+                .line(colors::MAUVE, Some(NerdFont::ArrowLeft), "Back")
+                .blank()
+                .text("Return to the game list.")
+                .build(),
             choice: HistoryChoice::Back,
         }];
         if all {
@@ -247,35 +270,49 @@ pub(super) fn choose_history(
                     .map(|(name, history, reason)| history_row(name, history, Some(*reason))),
             );
         }
+        let mut new_preview = PreviewBuilder::new()
+            .line(
+                colors::MAUVE,
+                Some(NerdFont::CloudUpload),
+                "Set Up New Save Backups",
+            )
+            .blank()
+            .text("Start a new backup history using this device’s saves.");
+        if histories.contains_key(name) {
+            new_preview = new_preview
+                .blank()
+                .subtext("A backup already uses this name. Choose a new name to continue.");
+        }
         rows.push(HistoryRow {
-            label: if histories.contains_key(name) {
-                "Set up separately under a different name…".into()
-            } else {
-                "Set up as a separate game".into()
-            },
-            preview: FzfPreview::Text(
-                "Keep all existing histories separate and set up this game under its own name."
-                    .into(),
+            label: format!(
+                "{} Set up new backups…",
+                format_icon_colored(NerdFont::CloudUpload, colors::GREEN)
             ),
+            preview: new_preview.build(),
             choice: HistoryChoice::New,
         });
         if !all {
             rows.push(HistoryRow {
-                label: "Browse all backup histories…".into(),
-                preview: FzfPreview::Text(
-                    "Use this if the game was backed up under a different name.".into(),
+                label: format!(
+                    "{} Search all backups…",
+                    format_icon_colored(NerdFont::Search, colors::BLUE)
                 ),
+                preview: PreviewBuilder::new()
+                    .line(colors::MAUVE, Some(NerdFont::Search), "Search All Save Backups")
+                    .blank()
+                    .text("Look for this game’s saves, even if they were backed up under a different name.")
+                    .build(),
                 choice: HistoryChoice::Browse,
             });
         }
         let subtitle = if all {
-            "Choose the exact backup history to use."
+            "Choose a backup for this game."
         } else if matched.is_empty() {
-            "No likely match. You can still look for a backup under another name."
+            "No save backup matched this game."
         } else {
-            "These could be the same game. Choose a history only if you recognize it."
+            "Choose a backup you recognize."
         };
-        match FzfWrapper::builder()
+        let menu = FzfWrapper::builder()
             .gamepad_navigation(true)
             .header(
                 HeaderBuilder::new(NerdFont::BackupRestore, format!("Backups for {name}"))
@@ -283,9 +320,14 @@ pub(super) fn choose_history(
                     .build(),
             )
             .responsive_layout()
-            .items(rows)
-            .select_one()?
-        {
+            .prompt(if all {
+                "Find a save backup"
+            } else {
+                "Save setup"
+            })
+            .items(rows);
+        let selection = if all { menu } else { menu.padded() }.select_one()?;
+        match selection {
             DialogOutcome::Submitted(HistoryRow {
                 choice: HistoryChoice::Browse,
                 ..
@@ -424,12 +466,7 @@ impl LocalPicker<'_> {
                 } {
                     preview = preview.field("Match", reason);
                 }
-                if let Some(path) = &record.save_path {
-                    preview = preview.field("Detected saves", path);
-                }
-                if let Some(path) = &record.game_path {
-                    preview = preview.field("Local game", path);
-                }
+                let preview = local_details(preview, record);
                 LocalRow {
                     label: format!(
                         "{} {} ({})",
