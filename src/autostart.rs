@@ -475,6 +475,41 @@ mod tests {
     use super::notification_service_for;
     use crate::common::display_server::DisplayServer;
 
+    /// Restores the display variables after a test, even when an assertion
+    /// fails, so one test cannot change the environment seen by the next.
+    struct DisplayEnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+    impl DisplayEnvGuard {
+        fn clear(names: &[&'static str]) -> Self {
+            let saved = names
+                .iter()
+                .map(|&name| (name, std::env::var_os(name)))
+                .collect();
+            // SAFETY: libtest runs this suite with RUST_TEST_THREADS=1 and the
+            // guard restores every value on drop.
+            unsafe {
+                for &name in names {
+                    std::env::remove_var(name);
+                }
+            }
+            Self(saved)
+        }
+    }
+
+    impl Drop for DisplayEnvGuard {
+        fn drop(&mut self) {
+            // SAFETY: see `clear`.
+            unsafe {
+                for (name, value) in self.0.drain(..) {
+                    match value {
+                        Some(value) => std::env::set_var(name, value),
+                        None => std::env::remove_var(name),
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn autostart_lock_excludes_second_holder_until_released() {
         let dir = tempfile::tempdir().unwrap();
@@ -513,6 +548,9 @@ mod tests {
     #[test]
     fn polkit_service_checks_active_state_even_when_start_succeeds() {
         use std::os::unix::fs::PermissionsExt;
+        // Without this the developer's graphical session is imported first,
+        // and the fake systemctl below does not implement show-environment.
+        let _env = DisplayEnvGuard::clear(&["DISPLAY", "WAYLAND_DISPLAY"]);
         // Model systemd's condition-skip: start succeeds, is-active fails.
         // Also verify a real start failure is surfaced without checking active.
         for (start_exit, active_exit, succeeds) in [(0, 0, true), (0, 3, false), (1, 0, false)] {
@@ -539,6 +577,51 @@ mod tests {
                 start_exit == 0
             );
         }
+    }
+
+    #[test]
+    fn polkit_imports_the_session_environment_before_starting() {
+        use std::os::unix::fs::PermissionsExt;
+        let _env = DisplayEnvGuard::clear(&["DISPLAY", "WAYLAND_DISPLAY"]);
+        // SAFETY: the guard above restores DISPLAY on drop.
+        unsafe {
+            std::env::set_var("DISPLAY", ":42");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let executable = dir.path().join("systemctl");
+        let log = dir.path().join("calls");
+        std::fs::write(
+            &executable,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$2\" in\n  show-environment) exit 0 ;;\n  *) exit 0 ;;\nesac\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        super::start_polkit_service(&executable).unwrap();
+
+        let calls = std::fs::read_to_string(log).unwrap();
+        let lines: Vec<_> = calls.lines().collect();
+        assert_eq!(lines[0], "--user show-environment");
+        let imported = lines
+            .iter()
+            .position(|line| line.starts_with("--user set-environment "))
+            .expect("the display variables must be imported");
+        assert!(
+            lines[imported].split(' ').any(|word| word == "DISPLAY=:42"),
+            "{}",
+            lines[imported]
+        );
+        let start = lines
+            .iter()
+            .position(|line| *line == "--user start hyprpolkitagent.service")
+            .unwrap();
+        assert!(imported < start);
+        assert_eq!(
+            lines.last(),
+            Some(&"--user is-active --quiet hyprpolkitagent.service")
+        );
     }
 
     #[test]
