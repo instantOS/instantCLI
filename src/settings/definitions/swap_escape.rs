@@ -225,30 +225,28 @@ fn apply_kwin_swap_escape(ctx: &mut SettingsContext, enabled: bool, verbose: boo
     Ok(())
 }
 
-fn apply_instantwm_swap_escape(ctx: &mut SettingsContext, enabled: bool, verbose: bool) {
-    let value = if enabled { "true" } else { "false" };
-    let result = instantwmctl::run(["keyboard", "swap-escape", value]);
-
-    match result {
-        Ok(()) => {
-            if verbose {
-                ctx.notify(
-                    "Swap Escape/Caps Lock",
-                    if enabled {
-                        "Escape and Caps Lock keys swapped"
-                    } else {
-                        "Escape and Caps Lock keys restored to normal"
-                    },
-                );
-            }
-        }
-        Err(e) => {
-            if verbose {
-                let message = format!("Failed to apply the instantwmctl setting: {e}");
-                let _ = FzfWrapper::message(&message);
-            }
-        }
+fn apply_instantwm_swap_escape(
+    ctx: &mut SettingsContext,
+    enabled: bool,
+    verbose: bool,
+) -> Result<()> {
+    instantwmctl::run([
+        "keyboard",
+        "swap-escape",
+        if enabled { "true" } else { "false" },
+        "--persist",
+    ])?;
+    if verbose {
+        ctx.notify(
+            "Swap Escape/Caps Lock",
+            if enabled {
+                "Escape and Caps Lock keys swapped"
+            } else {
+                "Escape and Caps Lock keys restored to normal"
+            },
+        );
     }
+    Ok(())
 }
 
 /// Apply swap escape setting for X11 compositor
@@ -303,7 +301,7 @@ fn apply_swap_escape_setting_impl(
         CompositorType::Sway => apply_sway_swap_escape(ctx, enabled, verbose),
         CompositorType::Gnome => apply_gnome_swap_escape(ctx, enabled, verbose),
         CompositorType::KWin => apply_kwin_swap_escape(ctx, enabled, verbose)?,
-        CompositorType::InstantWM => apply_instantwm_swap_escape(ctx, enabled, verbose),
+        CompositorType::InstantWM => apply_instantwm_swap_escape(ctx, enabled, verbose)?,
         _ if compositor.is_x11() => apply_x11_swap_escape(ctx, enabled, verbose),
         _ => {
             if verbose {
@@ -345,9 +343,11 @@ impl Setting for SwapEscape {
     }
 
     fn apply(&self, ctx: &mut SettingsContext) -> Result<()> {
-        let current = ctx.bool(Self::KEY);
+        let current = ctx.current_toggle(Self::KEY)?;
         let enabled = !current;
-        ctx.set_bool(Self::KEY, enabled);
+        if !crate::settings::instantwm::active() {
+            ctx.set_bool(Self::KEY, enabled);
+        }
         self.apply_value(ctx, enabled)
     }
 
@@ -356,6 +356,9 @@ impl Setting for SwapEscape {
     }
 
     fn restore(&self, ctx: &mut SettingsContext) -> Option<Result<()>> {
+        if crate::settings::instantwm::active() {
+            return None;
+        }
         let enabled = ctx.bool(Self::KEY);
         if !enabled {
             return None;

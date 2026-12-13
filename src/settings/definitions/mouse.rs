@@ -40,9 +40,11 @@ impl Setting for NaturalScroll {
     }
 
     fn apply(&self, ctx: &mut SettingsContext) -> Result<()> {
-        let current = ctx.bool(Self::KEY);
+        let current = ctx.current_toggle(Self::KEY)?;
         let enabled = !current;
-        ctx.set_bool(Self::KEY, enabled);
+        if !crate::settings::instantwm::active() {
+            ctx.set_bool(Self::KEY, enabled);
+        }
         self.apply_value(ctx, enabled)
     }
 
@@ -51,6 +53,9 @@ impl Setting for NaturalScroll {
     }
 
     fn restore(&self, ctx: &mut SettingsContext) -> Option<Result<()>> {
+        if crate::settings::instantwm::active() {
+            return None;
+        }
         let enabled = ctx.bool(Self::KEY);
         if !enabled {
             return None;
@@ -85,9 +90,11 @@ impl Setting for SwapButtons {
     }
 
     fn apply(&self, ctx: &mut SettingsContext) -> Result<()> {
-        let current = ctx.bool(Self::KEY);
+        let current = ctx.current_toggle(Self::KEY)?;
         let enabled = !current;
-        ctx.set_bool(Self::KEY, enabled);
+        if !crate::settings::instantwm::active() {
+            ctx.set_bool(Self::KEY, enabled);
+        }
         self.apply_value(ctx, enabled)
     }
 
@@ -96,6 +103,9 @@ impl Setting for SwapButtons {
     }
 
     fn restore(&self, ctx: &mut SettingsContext) -> Option<Result<()>> {
+        if crate::settings::instantwm::active() {
+            return None;
+        }
         let enabled = ctx.bool(Self::KEY);
         if !enabled {
             return None;
@@ -130,9 +140,11 @@ impl Setting for TapToClick {
     }
 
     fn apply(&self, ctx: &mut SettingsContext) -> Result<()> {
-        let current = ctx.bool(Self::KEY);
+        let current = ctx.current_toggle(Self::KEY)?;
         let enabled = !current;
-        ctx.set_bool(Self::KEY, enabled);
+        if !crate::settings::instantwm::active() {
+            ctx.set_bool(Self::KEY, enabled);
+        }
         self.apply_value(ctx, enabled)
     }
 
@@ -141,6 +153,9 @@ impl Setting for TapToClick {
     }
 
     fn restore(&self, ctx: &mut SettingsContext) -> Option<Result<()>> {
+        if crate::settings::instantwm::active() {
+            return None;
+        }
         let enabled = ctx.bool(Self::KEY);
         if !enabled {
             return None;
@@ -217,7 +232,9 @@ impl Setting for AccelProfile {
 
                     match display.choice {
                         Some(choice) => {
-                            ctx.set_string(Self::KEY, choice.value);
+                            if !crate::settings::instantwm::active() {
+                                ctx.set_string(Self::KEY, choice.value);
+                            }
                             apply_accel_profile(ctx, choice.value)?;
                         }
                         None => break,
@@ -231,6 +248,9 @@ impl Setting for AccelProfile {
     }
 
     fn restore(&self, ctx: &mut SettingsContext) -> Option<Result<()>> {
+        if crate::settings::instantwm::active() {
+            return None;
+        }
         let compositor = CompositorType::detect();
         if !matches!(
             compositor,
@@ -290,14 +310,26 @@ impl Setting for ScrollFactor {
             command: args,
         };
 
-        if let crate::menu_utils::DialogOutcome::Submitted(value) = client.slide(request)? {
-            ctx.set_int(Self::KEY, value);
+        let outcome = if crate::settings::instantwm::active() {
+            crate::settings::instantwm::slide(Self::KEY.key, "scroll_factor", || {
+                client.slide(request)
+            })?
+        } else {
+            client.slide(request)?
+        };
+        if let crate::menu_utils::DialogOutcome::Submitted(value) = outcome {
+            if !crate::settings::instantwm::active() {
+                ctx.set_int(Self::KEY, value);
+            }
             ctx.notify("Scroll Speed", &format!("Scroll factor set to {}%", value));
         }
         Ok(())
     }
 
     fn restore(&self, ctx: &mut SettingsContext) -> Option<Result<()>> {
+        if crate::settings::instantwm::active() {
+            return None;
+        }
         if !ctx.contains(Self::KEY.key) {
             return None;
         }
@@ -361,7 +393,9 @@ impl Setting for MouseSensitivity {
         if let crate::menu_utils::DialogOutcome::Submitted(value) =
             crate::assist::actions::mouse::run_mouse_speed_slider(initial_value)?
         {
-            ctx.set_int(Self::KEY, value);
+            if !crate::settings::instantwm::active() {
+                ctx.set_int(Self::KEY, value);
+            }
             ctx.notify(
                 "Mouse Sensitivity",
                 &format!("Mouse sensitivity set to {}", value),
@@ -371,6 +405,9 @@ impl Setting for MouseSensitivity {
     }
 
     fn restore(&self, ctx: &mut SettingsContext) -> Option<Result<()>> {
+        if crate::settings::instantwm::active() {
+            return None;
+        }
         if !ctx.contains(Self::KEY.key) {
             return None;
         }
@@ -444,19 +481,7 @@ pub fn apply_natural_scrolling(ctx: &mut SettingsContext, enabled: bool) -> Resu
             },
         );
     } else if is_instantwm {
-        let pointer_result = instantwm::set_natural_scroll(instantwm::POINTER, enabled);
-        let touchpad_result = instantwm::set_natural_scroll(instantwm::TOUCHPAD, enabled);
-
-        if let (Err(e1), Err(e2)) = (&pointer_result, &touchpad_result) {
-            ctx.emit_info(
-                "settings.mouse.natural_scroll.instantwm_failed",
-                &format!(
-                    "Failed to apply natural scrolling in instantWM: pointer: {e1}, touchpad: {e2}"
-                ),
-            );
-            return Ok(());
-        }
-
+        crate::settings::instantwm::save("mouse.natural_scroll", enabled)?;
         ctx.notify(
             "Natural Scrolling",
             if enabled {
@@ -511,19 +536,7 @@ pub fn apply_swap_buttons(ctx: &mut SettingsContext, enabled: bool) -> Result<()
     }
 
     if is_instantwm {
-        let pointer_result = instantwm::set_left_handed(instantwm::POINTER, enabled);
-        let touchpad_result = instantwm::set_left_handed(instantwm::TOUCHPAD, enabled);
-
-        if let (Err(e1), Err(e2)) = (&pointer_result, &touchpad_result) {
-            ctx.emit_info(
-                "settings.mouse.swap_buttons.instantwm_failed",
-                &format!(
-                    "Failed to apply swap mouse buttons in instantWM: pointer: {e1}, touchpad: {e2}"
-                ),
-            );
-            return Ok(());
-        }
-
+        crate::settings::instantwm::save("mouse.swap_buttons", enabled)?;
         ctx.notify(
             "Swap Mouse Buttons",
             if enabled {
@@ -697,15 +710,7 @@ fn apply_tap_to_click(ctx: &mut SettingsContext, enabled: bool) -> Result<()> {
 
     match compositor {
         CompositorType::InstantWM => {
-            // Tap-to-click is a touchpad capability; instantWM applies a
-            // device's `type:` entry and ignores `*` whenever one exists.
-            if let Err(e) = instantwm::set_tap(instantwm::TOUCHPAD, enabled) {
-                ctx.emit_info(
-                    "settings.mouse.tap.instantwm_failed",
-                    &format!("Failed to apply tap-to-click in instantWM: {e}"),
-                );
-                return Ok(());
-            }
+            crate::settings::instantwm::save("mouse.tap", enabled)?;
         }
         CompositorType::Niri => {
             if let Err(e) = niri::set_touchpad_tap(enabled) {
@@ -768,19 +773,7 @@ fn apply_accel_profile(ctx: &mut SettingsContext, profile: &str) -> Result<()> {
             }
         }
         CompositorType::InstantWM => {
-            // Mirror the Sway branch above: profiles are per input type.
-            let pointer_result = instantwm::set_accel_profile(instantwm::POINTER, profile);
-            let touchpad_result = instantwm::set_accel_profile(instantwm::TOUCHPAD, profile);
-
-            if let (Err(e1), Err(e2)) = (&pointer_result, &touchpad_result) {
-                ctx.emit_info(
-                    "settings.mouse.accel_profile.instantwm_failed",
-                    &format!(
-                        "Failed to apply acceleration profile in instantWM: pointer: {e1}, touchpad: {e2}"
-                    ),
-                );
-                return Ok(());
-            }
+            crate::settings::instantwm::save("mouse.accel_profile", profile)?;
         }
         CompositorType::Niri => {
             if let Err(e) = niri::set_mouse_accel_profile(profile) {

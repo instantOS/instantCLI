@@ -560,7 +560,11 @@ impl Setting for KeyboardLayout {
             keys.x11
         };
 
-        let stored_codes = split_layout_codes(&ctx.string(current_layout_key));
+        let stored_codes = if is_instantwm {
+            Vec::new()
+        } else {
+            split_layout_codes(&ctx.string(current_layout_key))
+        };
         let mut active_codes = if stored_codes.is_empty() {
             if is_sway {
                 current_sway_layout_names()
@@ -649,6 +653,9 @@ impl Setting for KeyboardLayout {
 
         if changed && !active_codes.is_empty() {
             if let Err(e) = apply_keyboard_layouts(&active_codes, &compositor) {
+                if is_instantwm {
+                    return Err(e);
+                }
                 ctx.emit_info(
                     "settings.keyboard.apply_error",
                     &format!("Failed to apply keyboard layout: {e}"),
@@ -657,7 +664,9 @@ impl Setting for KeyboardLayout {
             }
 
             let joined = join_layout_codes(&active_codes);
-            ctx.set_string(current_layout_key, &joined);
+            if !is_instantwm {
+                ctx.set_string(current_layout_key, &joined);
+            }
             ctx.notify("Keyboard Layout", &format!("Set to: {joined}"));
         }
 
@@ -669,6 +678,9 @@ impl Setting for KeyboardLayout {
     }
 
     fn restore(&self, ctx: &mut SettingsContext) -> Option<Result<()>> {
+        if crate::settings::instantwm::active() {
+            return None;
+        }
         let compositor = CompositorType::detect();
         let is_sway = matches!(compositor, CompositorType::Sway);
         let is_gnome = matches!(compositor, CompositorType::Gnome);

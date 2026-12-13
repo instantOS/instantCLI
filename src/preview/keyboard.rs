@@ -20,7 +20,14 @@ pub(crate) fn render_keyboard_layout_preview() -> Result<String> {
         .blank()
         .text("Current State");
 
-    let lines = if is_sway_session() {
+    let lines = if crate::settings::instantwm::active() {
+        let codes =
+            crate::settings::definitions::keyboard::current_instantwm_layouts().unwrap_or_default();
+        vec![
+            "Session: instantWM".into(),
+            format!("Layouts: {}", codes.join(", ")),
+        ]
+    } else if is_sway_session() {
         sway_keyboard_lines()
     } else if is_niri_session() {
         niri_keyboard_lines()
@@ -39,7 +46,7 @@ pub(crate) fn render_keyboard_layout_preview() -> Result<String> {
         .blank()
         .text("Info")
         .text("Wayland compositors can expose multiple active layouts.")
-        .text("Applies via niri config reload (niri), swaymsg (Sway), gsettings (GNOME), or setxkbmap (X11).")
+        .text("Applies via instantwmctl (instantWM), niri config reload (niri), swaymsg (Sway), gsettings (GNOME), or setxkbmap (X11).")
         .text("Saved value is reapplied on login.");
 
     Ok(builder.build_string())

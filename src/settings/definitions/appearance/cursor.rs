@@ -77,7 +77,11 @@ impl Setting for CursorTheme {
 
         match selected {
             crate::menu_utils::DialogOutcome::Submitted(selection) => {
-                ctx.set_string(Self::KEY, &selection);
+                if matches!(compositor, CompositorType::InstantWM) {
+                    instantwmctl::run(["config", "set", "cursor.theme", &selection, "--persist"])?;
+                } else {
+                    ctx.set_string(Self::KEY, &selection);
+                }
                 apply_cursor_theme_changes(ctx, &compositor, &selection);
                 Ok(())
             }
@@ -86,6 +90,9 @@ impl Setting for CursorTheme {
     }
 
     fn restore(&self, ctx: &mut SettingsContext) -> Option<Result<()>> {
+        if crate::settings::instantwm::active() {
+            return None;
+        }
         let compositor = CompositorType::detect();
         if !supports_cursor_theme(&compositor) {
             return None;
@@ -141,25 +148,14 @@ fn apply_cursor_theme_changes(ctx: &mut SettingsContext, compositor: &Compositor
     }
 
     // 2. Apply it to the running compositor.
-    match compositor {
-        CompositorType::Sway => {
-            // setup_sway reads the cursor theme from GSettings and reloads Sway.
-            use crate::setup::{SetupCommands, handle_setup_command};
-            if let Err(e) = handle_setup_command(SetupCommands::Sway) {
-                ctx.emit_failure(
-                    "settings.appearance.cursor_theme.sway_config_error",
-                    &format!("Failed to update Sway config: {e}"),
-                );
-            }
+    if let CompositorType::Sway = compositor {
+        // setup_sway reads the cursor theme from GSettings and reloads Sway.
+        use crate::setup::{SetupCommands, handle_setup_command};
+        if let Err(e) = handle_setup_command(SetupCommands::Sway) {
+            ctx.emit_failure(
+                "settings.appearance.cursor_theme.sway_config_error",
+                &format!("Failed to update Sway config: {e}"),
+            );
         }
-        CompositorType::InstantWM => {
-            if let Err(e) = instantwmctl::run(["config", "set", "cursor.theme", theme]) {
-                ctx.emit_failure(
-                    "settings.appearance.cursor_theme.instantwm_error",
-                    &format!("Failed to apply cursor theme to instantWM: {e}"),
-                );
-            }
-        }
-        _ => {}
     }
 }

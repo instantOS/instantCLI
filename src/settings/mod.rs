@@ -11,6 +11,7 @@ pub mod firmware;
 pub mod flatpak_list;
 pub mod installable_packages;
 pub mod installed_packages_manager;
+pub(crate) mod instantwm;
 pub mod language;
 pub mod network;
 pub mod package_list;

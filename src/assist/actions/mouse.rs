@@ -29,10 +29,7 @@ pub fn run_mouse_speed_slider(
                 .context("Failed to set mouse accel profile to flat")?;
         }
         CompositorType::Gnome => {}
-        CompositorType::InstantWM => {
-            instantwm::set_accel_profile(instantwm::POINTER, "flat")
-                .context("Failed to set mouse accel profile to flat")?;
-        }
+        CompositorType::InstantWM => {}
         CompositorType::Niri => {}
         _ if compositor.is_x11() => {}
         _ => {
@@ -80,6 +77,13 @@ pub fn run_mouse_speed_slider(
         command: args,
     };
 
+    if matches!(compositor, CompositorType::InstantWM) {
+        return crate::settings::instantwm::slide(
+            MOUSE_SENSITIVITY_KEY.key,
+            "pointer_accel",
+            || client.slide(request),
+        );
+    }
     client.slide(request)
 }
 
@@ -121,12 +125,12 @@ pub fn set_mouse_speed(value: i64) -> Result<()> {
                 .output()
                 .context("Failed to set touchpad speed")?;
         }
+        CompositorType::InstantWM => {
+            return instantwm::set_pointer_accel(instantwm::POINTER, speed)
+                .context("Failed to set mouse speed via instantwmctl");
+        }
         _ if compositor.is_x11() => {
             set_x11_mouse_speed(speed)?;
-        }
-        CompositorType::InstantWM => {
-            instantwm::set_pointer_accel(instantwm::POINTER, speed)
-                .context("Failed to set mouse speed via instantwmctl")?;
         }
         CompositorType::Niri => {
             niri::set_mouse_speed(speed).context("Failed to set mouse speed via niri")?;
@@ -149,15 +153,8 @@ pub fn set_mouse_speed(value: i64) -> Result<()> {
 }
 
 pub fn get_instantwm_mouse_speed() -> Result<f64> {
-    if let Some(speed) = instantwm::pointer_accel()? {
+    if let Some(speed) = instantwm::pointer_value("pointer_accel")? {
         return Ok(speed);
-    }
-
-    if let Ok(store) = SettingsStore::load()
-        && store.contains(MOUSE_SENSITIVITY_KEY.key)
-    {
-        let val = store.int(MOUSE_SENSITIVITY_KEY);
-        return Ok((val as f64 / 50.0) - 1.0);
     }
 
     Ok(0.0) // Default
