@@ -159,7 +159,7 @@ enum Commands {
         #[arg(long)]
         list: bool,
         /// Open the pass picker in a GUI terminal window
-        #[arg(long = "gui")]
+        #[arg(long = "gui", conflicts_with = "list")]
         gui: bool,
         /// Open a compact picker using Instant Menu (no terminal required)
         #[arg(long, conflicts_with_all = ["gui", "list"])]
@@ -372,8 +372,17 @@ fn dispatch_command(cli: &Cli) -> Result<()> {
             instantmenu,
             command,
         }) => {
-            let exit_code =
-                pass::handle_pass_command(*gui, *instantmenu, cli.debug, *list, command.clone())?;
+            use pass::PassInterface;
+            let interface = if *gui {
+                PassInterface::Gui
+            } else if *instantmenu {
+                PassInterface::InstantMenu
+            } else if *list {
+                PassInterface::List
+            } else {
+                PassInterface::Terminal
+            };
+            let exit_code = pass::handle_pass_command(interface, cli.debug, command.clone())?;
             std::process::exit(exit_code);
         }
         Some(Commands::Assist {
@@ -654,7 +663,8 @@ mod cli_tests {
     }
 
     #[test]
-    fn pass_instantmenu_is_exclusive_with_other_pickers() {
+    fn pass_interfaces_are_mutually_exclusive() {
+        assert!(Cli::try_parse_from(["ins", "pass", "--gui", "--list"]).is_err());
         let cli = Cli::try_parse_from(["ins", "pass", "--instantmenu"]).unwrap();
         assert!(matches!(
             cli.command,

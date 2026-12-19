@@ -123,15 +123,24 @@ fn auto_setup_applies(command: Option<&PassCommands>, list_only: bool, terminal:
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PassInterface {
+    Terminal,
+    Gui,
+    InstantMenu,
+    List,
+}
+
 pub fn handle_pass_command(
-    gui: bool,
-    instantmenu: bool,
+    interface: PassInterface,
     debug: bool,
-    list_only: bool,
     command: Option<PassCommands>,
 ) -> Result<i32> {
-    if auto_setup_applies(command.as_ref(), list_only, setup::interactive_terminal())
-        && !setup::onboard_if_new(debug)?
+    if auto_setup_applies(
+        command.as_ref(),
+        interface == PassInterface::List,
+        setup::interactive_terminal(),
+    ) && !setup::onboard_if_new(debug)?
     {
         return Ok(1);
     }
@@ -179,27 +188,29 @@ pub fn handle_pass_command(
             clipboard::run_clipboard_owner(after, wayland)?;
             Ok(0)
         }
-        None if instantmenu => {
-            let result = interactive_pass_menu_instantmenu(debug);
-            if let Err(error) = &result
-                && let Err(dialog_error) = crate::menu::instantmenu::InstantmenuBackend::message(
-                    Some("INS Pass"),
-                    &format!("{error:#}"),
-                )
-            {
-                eprintln!("Could not display error: {dialog_error:#}");
+        None => match interface {
+            PassInterface::InstantMenu => {
+                let result = interactive_pass_menu_instantmenu(debug);
+                if let Err(error) = &result
+                    && let Err(dialog_error) = crate::menu::instantmenu::InstantmenuBackend::message(
+                        Some("INS Pass"),
+                        &format!("{error:#}"),
+                    )
+                {
+                    eprintln!("Could not display error: {dialog_error:#}");
+                }
+                result
             }
-            result
-        }
-        None if list_only => {
-            ensure_core_dependencies()?;
-            let store_dir = ensure_password_store_dir()?;
-            for entry in load_entries(&store_dir)? {
-                println!("{}", entry.display_name);
+            PassInterface::List => {
+                ensure_core_dependencies()?;
+                let store_dir = ensure_password_store_dir()?;
+                for entry in load_entries(&store_dir)? {
+                    println!("{}", entry.display_name);
+                }
+                Ok(0)
             }
-            Ok(0)
-        }
-        None if gui => interactive_pass_menu_server(),
-        None => interactive_pass_menu(),
+            PassInterface::Gui => interactive_pass_menu_server(),
+            PassInterface::Terminal => interactive_pass_menu(),
+        },
     }
 }
