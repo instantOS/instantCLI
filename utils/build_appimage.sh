@@ -13,8 +13,21 @@ done
 
 RESTIC_VERSION="${RESTIC_VERSION:-0.20.0}"
 RCLONE_VERSION="${RCLONE_VERSION:-1.76.0}"
-FZF_VERSION="${FZF_VERSION:-0.68.0}"
+FZF_VERSION="${FZF_VERSION:-0.76.0}"
 GUM_VERSION="${GUM_VERSION:-0.17.0}"
+
+# The bundled fzf is prepended to PATH by AppRun, so it shadows any system or
+# mise installation. Refuse to build an AppImage whose fzf is older than the
+# minimum required by the Rust code.
+FZF_MIN_VERSION="$(sed -nE 's/.*MIN_FZF_VERSION: \(u32, u32, u32\) = \(([0-9]+), ([0-9]+), ([0-9]+)\);.*/\1.\2.\3/p' src/menu_utils/mod.rs | head -n1)"
+if [[ -z "${FZF_MIN_VERSION}" ]]; then
+	echo "unable to determine minimum fzf version from src/menu_utils/mod.rs" >&2
+	exit 1
+fi
+if [[ "$(printf '%s\n%s\n' "${FZF_MIN_VERSION}" "${FZF_VERSION}" | LC_ALL=C sort -V | head -n1)" != "${FZF_MIN_VERSION}" ]]; then
+	echo "fzf ${FZF_VERSION} is older than the required minimum ${FZF_MIN_VERSION}" >&2
+	exit 1
+fi
 
 INS_VERSION="$(cargo metadata --format-version 1 --no-deps | jq -r '.packages[] | select(.name=="ins") | .version' | head -n1)"
 
