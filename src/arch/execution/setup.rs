@@ -350,7 +350,7 @@ fn enable_services(executor: &dyn CommandRunner, options: &SetupOptions) -> Resu
         .map(|service| service.service_name)
         .collect();
 
-    let selected_dm = options.session.display_manager;
+    let selected_dm = options.session.effective_display_manager();
     let selected_dm_service = selected_dm.answer_value();
 
     // Check if other display managers are enabled. The abstraction knows how
@@ -373,14 +373,14 @@ fn enable_services(executor: &dyn CommandRunner, options: &SetupOptions) -> Resu
             crate::arch::config::DisplayManager::Gdm => {
                 services.push(selected_dm_service);
                 configure_gdm_session(options, executor)?;
-                if options.session.autologin {
+                if options.session.autologin_enabled() {
                     configure_gdm_autologin(options, executor)?;
                 }
             }
             crate::arch::config::DisplayManager::Lightdm => {
                 services.push(selected_dm_service);
                 configure_lightdm_session(options, executor)?;
-                if options.session.autologin {
+                if options.session.autologin_enabled() {
                     configure_lightdm_autologin(options, executor)?;
                 }
             }
@@ -583,7 +583,7 @@ fn setup_backlight_udev_rule(executor: &dyn CommandRunner) -> Result<()> {
 
 fn configure_gdm_session(options: &SetupOptions, executor: &dyn CommandRunner) -> Result<()> {
     let desktop = options.session.desktop;
-    let session_name = if options.session.use_xorg {
+    let session_name = if options.session.xorg_enabled() {
         desktop.session_name()
     } else {
         desktop.gdm_session_name()

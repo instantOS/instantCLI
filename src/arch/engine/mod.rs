@@ -22,6 +22,7 @@ pub(crate) use install_plan::{
     FREE_SPACE_ANSWER, HomePartition, InstallInputs, SessionAnswers, partition_action,
 };
 pub use step::{AskPolicy, AsyncDataProvider, StepOutcome, WizardStep};
+pub(super) use summary::build_setup_summary_with_variant;
 pub(crate) use summary::{InstallSummary, build_install_summary};
 pub use types::{
     AnswerPrivacy, BootMode, CpuVendor, GpuKind, Kernel, PartitioningMethod, StepId, SystemInfo,

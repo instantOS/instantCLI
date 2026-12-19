@@ -206,10 +206,10 @@ fn field_help(id: StepId) -> Option<String> {
             "Optional. Use `yes` or `no`. Defaults to `yes` where Plymouth is supported. Artix skips Plymouth."
         }
         StepId::Autologin => {
-            "Optional. Use `yes` or `no`. Defaults to `yes` with automatic encryption and `no` otherwise. Omit for DesktopEnvironment `none/tty`."
+            "Optional. Use `yes` or `no`. Defaults to `yes` with automatic encryption and `no` otherwise. Omit for DesktopEnvironment `none/tty` or DisplayManager `none`."
         }
         StepId::UseXorg => {
-            "Optional. Use `yes` or `no`. Defaults to `yes` with LightDM and `no` otherwise. Omit for DesktopEnvironment `none/tty`."
+            "Optional. Use `yes` or `no`. Defaults to `no`. Omit for DesktopEnvironment `none/tty` or DisplayManager `lightdm`. LightDM always installs Xorg."
         }
         StepId::MinimalMode => {
             "Optional. Use `yes` for a vanilla install or `no` for instantOS. Default `no`."

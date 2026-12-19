@@ -135,7 +135,7 @@ fn collect_extended_packages(inputs: &InstallInputs, system: &SystemConfiguratio
 
         if desktop.requires_display_manager() {
             packages.push("xorg-xwayland".to_string());
-            let dm = inputs.session.display_manager;
+            let dm = inputs.session.effective_display_manager();
             match dm {
                 crate::arch::config::DisplayManager::Gdm => {
                     packages.push("gdm".to_string());
@@ -148,8 +148,7 @@ fn collect_extended_packages(inputs: &InstallInputs, system: &SystemConfiguratio
                 crate::arch::config::DisplayManager::None => {}
             }
 
-            let use_xorg = inputs.session.use_xorg;
-            if use_xorg || dm == crate::arch::config::DisplayManager::Lightdm {
+            if inputs.session.xorg_enabled() {
                 packages.push("xorg-server".to_string());
             }
         }

@@ -518,14 +518,38 @@ impl StoragePlan {
 #[derive(Debug, Clone, Copy)]
 pub struct SessionAnswers {
     pub desktop: DesktopEnvironment,
-    pub display_manager: DisplayManager,
-    pub use_plymouth: bool,
-    pub autologin: bool,
-    pub use_xorg: bool,
+    pub(super) display_manager: DisplayManager,
+    pub(in crate::arch) use_plymouth: bool,
+    autologin: bool,
+    pub(super) use_xorg: bool,
     pub minimal_mode: bool,
 }
 
 impl SessionAnswers {
+    pub fn graphical(self) -> bool {
+        !self.minimal_mode && self.desktop.requires_display_manager()
+    }
+
+    pub fn effective_display_manager(self) -> DisplayManager {
+        if self.graphical() {
+            self.display_manager
+        } else {
+            DisplayManager::None
+        }
+    }
+
+    pub fn autologin_enabled(self) -> bool {
+        self.effective_display_manager() != DisplayManager::None && self.autologin
+    }
+
+    pub fn xorg_enabled(self) -> bool {
+        self.graphical() && (self.use_xorg || self.display_manager == DisplayManager::Lightdm)
+    }
+
+    pub fn plymouth_enabled(self, variant: ArchLinuxVariant) -> bool {
+        !self.minimal_mode && self.use_plymouth && variant.supports_plymouth_configuration()
+    }
+
     pub fn from_context(context: &InstallContext, autologin_default: bool) -> Result<Self> {
         let desktop = context
             .get_answer(&StepId::DesktopEnvironment)
@@ -551,9 +575,7 @@ impl SessionAnswers {
             autologin: context
                 .bool_answer(StepId::Autologin)?
                 .unwrap_or(autologin_default),
-            use_xorg: context
-                .bool_answer(StepId::UseXorg)?
-                .unwrap_or(display_manager == DisplayManager::Lightdm),
+            use_xorg: context.bool_answer(StepId::UseXorg)?.unwrap_or(false),
             minimal_mode: context.bool_answer(StepId::MinimalMode)?.unwrap_or(false),
         })
     }
