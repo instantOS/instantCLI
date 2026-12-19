@@ -7,6 +7,7 @@ use anyhow::Result;
 use colored::Colorize;
 
 use crate::dot::config::DotfileConfig;
+use crate::dot::operations::AddPolicy;
 use crate::dot::sources;
 use crate::menu_utils::{FzfWrapper, MenuCursor};
 use crate::ui::prelude::*;
@@ -110,7 +111,7 @@ pub(crate) fn run_browse_menu(dir: &Path, display: &str, mode: BrowseMode) -> Re
                             &selected.target_path,
                             &selected.display_path,
                             &sources,
-                            false,
+                            AddPolicy::PLAIN,
                             None,
                         )?
                     }
@@ -138,7 +139,7 @@ pub(crate) fn run_browse_menu(dir: &Path, display: &str, mode: BrowseMode) -> Re
                     let file_display = to_display_path(&path);
                     let sources = sources::list_sources_for_target(&config, &path)?;
                     let create_result =
-                        run_create_flow(&path, &file_display, &sources, false, None)?;
+                        run_create_flow(&path, &file_display, &sources, AddPolicy::PLAIN, None)?;
                     if matches!(create_result, Flow::Done | Flow::Cancelled) {
                         preselect = Some(file_display);
                     }

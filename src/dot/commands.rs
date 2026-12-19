@@ -4,7 +4,7 @@ use colored::Colorize;
 
 use super::config::DotfileConfig;
 use super::db::Database;
-use super::operations::{AddOptions, ConvertOptions};
+use super::operations::{AddDestination, AddOptions, AddPolicy, ConvertOptions};
 use super::repo::cli::{CloneArgs, RepoCommands};
 use crate::ui::prelude::*;
 
@@ -858,11 +858,24 @@ pub fn handle_dot_command(
             // We pass true here to allow adding root files, since Add should handle both automatically.
             let options = AddOptions {
                 add_all: *all,
-                choose: *choose,
-                repo: repo.clone(),
-                subdir: subdir.clone(),
-                force: *force,
-                encrypt: *encrypt,
+                destination: if *choose {
+                    AddDestination::Choose
+                } else if let Some(name) = repo {
+                    AddDestination::Repository {
+                        name,
+                        subdir: subdir.as_deref(),
+                    }
+                } else {
+                    AddDestination::Prompt
+                },
+                policy: AddPolicy {
+                    force: *force,
+                    kind: if *encrypt {
+                        super::dotfile::SourceKind::Age
+                    } else {
+                        super::dotfile::SourceKind::Plain
+                    },
+                },
                 include_root: true, // include_root = true allows absolute paths outside home
             };
             super::add_dotfile(&config, &db, path, &options, config_path, debug)?;

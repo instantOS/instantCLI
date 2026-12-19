@@ -8,6 +8,7 @@ use colored::Colorize;
 
 use crate::dot::config::DotfileConfig;
 use crate::dot::db::Database;
+use crate::dot::operations::AddPolicy;
 use crate::dot::override_config::{DotfileSource, OverrideConfig};
 use crate::dot::sources;
 use crate::menu_utils::{FzfWrapper, MenuCursor};
@@ -22,15 +23,13 @@ use super::picker::{CreateMenuItem, SourceOption};
 pub fn pick_destination_and_add(
     config: &DotfileConfig,
     path: &Path,
-    force: bool,
+    policy: AddPolicy,
     config_path: Option<&str>,
-) -> Result<bool> {
+) -> Result<()> {
     let display = to_display_path(path);
     let existing = sources::list_sources_for_target(config, path)?;
-    match run_create_flow(path, &display, &existing, force, config_path)? {
-        Flow::Done => Ok(true),
-        _ => Ok(false),
-    }
+    run_create_flow(path, &display, &existing, policy, config_path)?;
+    Ok(())
 }
 
 // Create flow - adding a file to a new destination.
@@ -38,14 +37,14 @@ pub(crate) fn run_create_flow(
     path: &Path,
     display: &str,
     existing: &[DotfileSource],
-    force: bool,
+    policy: AddPolicy,
     config_path: Option<&str>,
 ) -> Result<Flow> {
     let mut cursor = MenuCursor::new();
     let mut warned_ignored_repos = HashSet::new();
 
     loop {
-        let config = DotfileConfig::load(None)?;
+        let config = DotfileConfig::load(config_path)?;
         let is_root_target = !path.starts_with(crate::dot::sources::home_dir());
         let destinations: Vec<DotfileSource> = get_destinations(&config)
             .into_iter()
@@ -54,7 +53,7 @@ pub(crate) fn run_create_flow(
                     return false;
                 }
 
-                if force {
+                if policy.force {
                     return true;
                 }
 
@@ -117,7 +116,10 @@ pub(crate) fn run_create_flow(
             });
         }
 
-        menu.push(CreateMenuItem::CloneRepo);
+        // The clone command saves to the default configuration only.
+        if config_path.is_none() {
+            menu.push(CreateMenuItem::CloneRepo);
+        }
         menu.push(CreateMenuItem::Cancel);
 
         let mut builder = FzfWrapper::builder()
@@ -131,7 +133,7 @@ pub(crate) fn run_create_flow(
         match builder.items(menu.clone()).select_one()? {
             crate::menu_utils::DialogOutcome::Submitted(CreateMenuItem::Destination(item)) => {
                 cursor.update(&CreateMenuItem::Destination(item.clone()), &menu);
-                match add_file_to_destination(&config, path, display, &item, force)? {
+                match add_file_to_destination(&config, path, display, &item, policy)? {
                     Flow::Continue => continue,
                     other => return Ok(other),
                 }
@@ -177,7 +179,7 @@ fn add_file_to_destination(
     path: &Path,
     display: &str,
     item: &SourceOption,
-    force: bool,
+    policy: AddPolicy,
 ) -> Result<Flow> {
     // Already exists at this destination
     if item.exists {
@@ -196,7 +198,7 @@ fn add_file_to_destination(
     };
 
     // Copy the file
-    let added = match add_to_destination(config, &db, path, &item.source, force, None) {
+    let added = match add_to_destination(config, &db, path, &item.source, policy) {
         Ok(added) => added,
         Err(e) => {
             return message_and_continue(&format!(
@@ -213,8 +215,7 @@ fn add_file_to_destination(
     }
 
     // Check how many sources exist now
-    let config = DotfileConfig::load(None)?;
-    let sources = sources::list_sources_for_target(&config, path)?;
+    let sources = sources::list_sources_for_target(config, path)?;
 
     if sources.len() <= 1 {
         // Only one source - just tracking, no override needed

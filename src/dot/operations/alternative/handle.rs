@@ -5,6 +5,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use crate::dot::config::DotfileConfig;
+use crate::dot::operations::AddPolicy;
 use crate::dot::sources;
 use crate::dot::utils::resolve_dotfile_path;
 
@@ -59,7 +60,7 @@ fn handle_file(config: &DotfileConfig, path: &Path, display: &str, action: Actio
         }
         Action::Create => {
             let sources = sources::list_sources_for_target(config, path)?;
-            run_create_flow(path, display, &sources, false, None)?;
+            run_create_flow(path, display, &sources, AddPolicy::PLAIN, None)?;
             Ok(())
         }
         Action::Select => {

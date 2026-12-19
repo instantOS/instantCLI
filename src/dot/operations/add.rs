@@ -1,7 +1,7 @@
 use crate::common::home_dir;
 use crate::dot::config::{self, DotfileConfig};
 use crate::dot::db::Database;
-use crate::dot::dotfile::Dotfile;
+use crate::dot::dotfile::{Dotfile, SourceKind};
 use crate::dot::dotfilerepo::{DotfileDir, DotfileRepo};
 use crate::dot::menu::repo_actions::build_repo_preview;
 use crate::dot::types::{DotsDirSelectItem, RepoMenuItem};
@@ -212,21 +212,32 @@ fn select_dots_dir(
     }
 }
 
-/// Options controlling the `add` (track/update) operation.
-#[derive(Debug, Default, Clone)]
-pub struct AddOptions {
-    /// Recursively add all files in a directory, including untracked ones
-    pub add_all: bool,
-    /// Choose which repository/subdirectory to add the file to
-    pub choose: bool,
-    /// Add untracked files to this repository instead of prompting
-    pub repo: Option<String>,
-    /// Subdirectory within `repo` (prompts if omitted and the repo has several)
-    pub subdir: Option<String>,
-    /// Override .insignore rules when adding files
+pub enum AddDestination<'a> {
+    Prompt,
+    Choose,
+    Repository {
+        name: &'a str,
+        subdir: Option<&'a str>,
+    },
+}
+
+#[derive(Clone, Copy)]
+pub struct AddPolicy {
     pub force: bool,
-    /// Encrypt the file while adding it to the repository (stores a `.age` file)
-    pub encrypt: bool,
+    pub kind: SourceKind,
+}
+
+impl AddPolicy {
+    pub const PLAIN: Self = Self {
+        force: false,
+        kind: SourceKind::Plain,
+    };
+}
+
+pub struct AddOptions<'a> {
+    pub add_all: bool,
+    pub destination: AddDestination<'a>,
+    pub policy: AddPolicy,
     /// Allow adding/updating root-owned dotfiles
     pub include_root: bool,
 }
@@ -254,10 +265,21 @@ pub fn add_dotfile(
     // Get tracked dotfiles within the specified path
     let tracked_dotfiles = filter_dotfiles_by_path(&all_dotfiles, &target_path);
 
-    // Handle --choose flag for single files
-    if options.choose && target_path.is_file() {
+    if options.policy.kind == SourceKind::Age
+        && let Some(file) = tracked_dotfiles
+            .iter()
+            .find(|file| file.kind == SourceKind::Plain)
+    {
+        anyhow::bail!(
+            "{} is already tracked as plaintext. Convert it with 'ins dot encrypt' before using --encrypt.",
+            file.target_path.display()
+        );
+    }
+
+    if matches!(options.destination, AddDestination::Choose) {
+        anyhow::ensure!(target_path.is_file(), "--choose requires a single file");
         if tracked_dotfiles.is_empty()
-            && !options.force
+            && !options.policy.force
             && let Some(ignore_file) = crate::dot::insignore::match_home_path(&target_path)?
         {
             println!(
@@ -267,7 +289,12 @@ pub fn add_dotfile(
             return Ok(());
         }
 
-        return add_with_destination_picker(config, &target_path, options.force, config_path);
+        return super::alternative::pick_destination_and_add(
+            config,
+            &target_path,
+            options.policy,
+            config_path,
+        );
     }
 
     let mut stats = DirectoryAddStats::new();
@@ -281,7 +308,7 @@ pub fn add_dotfile(
     if options.add_all {
         // Scan for untracked files and add them
         let (_, untracked_files) =
-            scan_and_categorize_files(&target_path, &all_dotfiles, options.force)?;
+            scan_and_categorize_files(&target_path, &all_dotfiles, options.policy.force)?;
         add_untracked_files(
             &untracked_files,
             config,
@@ -291,7 +318,7 @@ pub fn add_dotfile(
             config_path,
         )?;
     } else if target_path.is_file() && tracked_dotfiles.is_empty() {
-        if !options.force
+        if !options.policy.force
             && let Some(ignore_file) = crate::dot::insignore::match_home_path(&target_path)?
         {
             println!(
@@ -329,18 +356,6 @@ pub fn add_dotfile(
     Ok(())
 }
 
-/// Add a file with a destination picker (for --choose flag).
-/// Delegates to the shared picker in the alternative module.
-fn add_with_destination_picker(
-    config: &DotfileConfig,
-    target_path: &Path,
-    force: bool,
-    config_path: Option<&str>,
-) -> Result<()> {
-    super::alternative::pick_destination_and_add(config, target_path, force, config_path)?;
-    Ok(())
-}
-
 /// Add a new untracked file and return the repo path
 fn add_new_file(
     config: &DotfileConfig,
@@ -352,15 +367,14 @@ fn add_new_file(
     use super::alternative::add_to_destination;
     use crate::dot::dotfilerepo::DotfileRepo;
     use crate::dot::override_config::DotfileSource;
-    use anyhow::Context;
-
-    if options.subdir.is_some() && options.repo.is_none() {
-        anyhow::bail!("--subdir requires --repo");
-    }
 
     let home = home_dir();
 
-    let (repo_config, dotfile_repo, chosen_dir) = if let Some(repo_name) = options.repo.as_deref() {
+    let (repo_config, dotfile_repo, chosen_dir) = if let AddDestination::Repository {
+        name: repo_name,
+        subdir,
+    } = options.destination
+    {
         let repo_config = config
             .repos
             .iter()
@@ -374,12 +388,12 @@ fn add_new_file(
         if repo_config.read_only {
             anyhow::bail!("Repository '{}' is read-only", repo_name);
         }
-        if !options.force && is_path_ignored_by_repo(config, &repo_config.name, full_path)? {
+        if !options.policy.force && is_path_ignored_by_repo(config, &repo_config.name, full_path)? {
             return Ok(None);
         }
 
         let dotfile_repo = DotfileRepo::new(config, repo_config.name.clone())?;
-        let chosen_dir = match options.subdir.as_deref() {
+        let chosen_dir = match subdir {
             Some(subdir) => {
                 let is_root_target = !full_path.starts_with(&home);
                 dotfile_repo
@@ -408,7 +422,9 @@ fn add_new_file(
             let repo_config = select_repo(config, db, full_path)?;
             let dotfile_repo = DotfileRepo::new(config, repo_config.name.clone())?;
 
-            if !options.force && is_path_ignored_by_repo(config, &repo_config.name, full_path)? {
+            if !options.policy.force
+                && is_path_ignored_by_repo(config, &repo_config.name, full_path)?
+            {
                 return Ok(None);
             }
 
@@ -432,29 +448,7 @@ fn add_new_file(
         source_path: chosen_dir.path.clone(),
     };
 
-    let recipients = if options.encrypt {
-        let parsed = crate::dot::encryption::parse_recipients(&dotfile_repo.meta.encryption_recipients)
-            .with_context(|| {
-                format!(
-                    "repository '{}' has no usable encryption_recipients configured in instantdots.toml.\n\
-                     Please authorize decryption keys first using 'ins dot keys authorize'.",
-                    repo_config.name
-                )
-            })?;
-        Some(parsed)
-    } else {
-        None
-    };
-
-    // Use shared add function
-    if add_to_destination(
-        config,
-        db,
-        full_path,
-        &dest,
-        options.force,
-        recipients.as_deref(),
-    )? {
+    if add_to_destination(config, db, full_path, &dest, options.policy)? {
         Ok(Some(repo_base))
     } else {
         Ok(None)
@@ -676,5 +670,112 @@ fn print_directory_add_summary(stats: &DirectoryAddStats) {
             &format!("{} No changes to process", char::from(NerdFont::Info)),
             None,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::dot::{encryption, test_util::setup_encrypt_test_env};
+    use crate::menu_utils::MockQueue;
+
+    const ENCRYPT: AddPolicy = AddPolicy {
+        force: true,
+        kind: SourceKind::Age,
+    };
+
+    #[test]
+    #[serial_test::serial]
+    fn encrypted_add_requires_recipients_and_preserves_encryption_through_picker() -> Result<()> {
+        let env = setup_encrypt_test_env();
+        let target = env.home.join("secret");
+        fs::write(&target, "private data")?;
+        let encrypted = env.dots_dir.join("secret.age");
+        let path = env.home.join("custom.toml");
+        let options = AddOptions {
+            add_all: false,
+            destination: AddDestination::Repository {
+                name: "test-repo",
+                subdir: Some("dots"),
+            },
+            policy: ENCRYPT,
+            include_root: true,
+        };
+        let mut missing_keys = env.config.clone();
+        missing_keys.repos[0]
+            .metadata
+            .as_mut()
+            .unwrap()
+            .encryption_recipients
+            .clear();
+        let error = add_dotfile(
+            &missing_keys,
+            &env.db,
+            &target.to_string_lossy(),
+            &options,
+            path.to_str(),
+            false,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("keys authorize"), "{error:#}");
+        assert!(!env.dots_dir.join("secret").exists());
+        assert!(!encrypted.exists());
+
+        env.config.save(path.to_str())?;
+        let options = AddOptions {
+            destination: AddDestination::Choose,
+            ..options
+        };
+        let _menu = MockQueue::new().select_index(0).message_ack().guard();
+        add_dotfile(
+            &env.config,
+            &env.db,
+            &target.to_string_lossy(),
+            &options,
+            path.to_str(),
+            false,
+        )?;
+        assert!(!env.dots_dir.join("secret").exists());
+        assert_eq!(
+            encryption::decrypt_file_to_bytes(&encrypted, &encryption::load_identities()?)?,
+            b"private data"
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn encrypt_rejects_tracked_plaintext_before_fetch_or_picker() -> Result<()> {
+        let env = setup_encrypt_test_env();
+        let target = env.home.join("secret");
+        let source = env.dots_dir.join("secret");
+        fs::write(&target, "private data")?;
+        fs::write(&source, "old")?;
+        for (path, destination) in [
+            (&target, AddDestination::Prompt),
+            (&target, AddDestination::Choose),
+            (&env.home, AddDestination::Prompt),
+        ] {
+            let options = AddOptions {
+                add_all: path.is_dir(),
+                destination,
+                policy: ENCRYPT,
+                include_root: true,
+            };
+            let error = add_dotfile(
+                &env.config,
+                &env.db,
+                &path.to_string_lossy(),
+                &options,
+                None,
+                false,
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("ins dot encrypt"), "{error:#}");
+            assert_eq!(fs::read_to_string(&source)?, "old");
+        }
+        Ok(())
     }
 }
