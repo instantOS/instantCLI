@@ -9,12 +9,13 @@ use crate::game::config::{InstallationsConfig, InstantGameConfig};
 use crate::game::games::{AddGameOptions, GameManager, prompt_scan_directory};
 use crate::game::setup::catalog::RepositoryLookup;
 use crate::game::setup::{CandidateCategory, CandidateCollector, handle_candidate};
-use crate::menu_utils::{DialogOutcome, FzfWrapper};
+use crate::menu_utils::{DialogOutcome, FzfWrapper, MenuCursor, choose_sort};
 
 use super::actions::{CheckBackups, check_before_adding, configure_launch_only, setup_existing};
 use super::model::{Action, LocalScan};
+use super::sort::SetupSort;
 use super::view::{
-    HistoryChoice, LocalChoice, browse, choose_history, choose_local, separate_name,
+    BrowseOptions, HistoryChoice, LocalChoice, browse, choose_history, choose_local, separate_name,
 };
 
 pub(crate) fn run(options: AddGameOptions) -> Result<()> {
@@ -33,6 +34,8 @@ struct Session {
     local: LocalScan,
     scan: Option<(String, LocalScan)>,
     hide_existing: bool,
+    sort: SetupSort,
+    cursor: MenuCursor,
     options: AddGameOptions,
 }
 
@@ -49,6 +52,8 @@ impl Session {
             local,
             scan: None,
             hide_existing: false,
+            sort: SetupSort::default(),
+            cursor: MenuCursor::new(),
             options,
         })
     }
@@ -77,6 +82,12 @@ impl Session {
                     self.hide_existing = !self.hide_existing;
                     false
                 }
+                Action::Sort => {
+                    if let Some(chosen) = choose_sort(self.sort)? {
+                        self.sort = chosen;
+                    }
+                    false
+                }
                 Action::Manual => matches!(self.handle_manual()?, Flow::Done),
                 Action::Local(key) => matches!(self.handle_local(&key)?, Flow::Done),
                 Action::Existing(name) => matches!(self.handle_existing(&name)?, Flow::Done),
@@ -95,15 +106,23 @@ impl Session {
             .unwrap_or(&self.local)
     }
 
-    fn browse(&self) -> Result<Option<Action>> {
+    fn browse(&mut self) -> Result<Option<Action>> {
         let path = self.scan.as_ref().map(|(path, _)| path.as_str());
+        let local = match &self.scan {
+            Some((_, scan)) => scan,
+            None => &self.local,
+        };
         browse(
             &self.config,
             &self.installations,
-            self.active_local(),
+            local,
             &self.repo,
-            path,
-            self.hide_existing,
+            BrowseOptions {
+                path,
+                hide_existing: self.hide_existing,
+                sort: self.sort,
+            },
+            &mut self.cursor,
         )
     }
 
