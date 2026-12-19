@@ -8,6 +8,7 @@ use tempfile::{Builder as TempFileBuilder, NamedTempFile};
 use which::which;
 
 use super::fzf::{DialogOutcome, FzfWrapper};
+use crate::menu_utils::YaziController;
 use crate::menu_utils::process::tracked_spawn;
 
 const YAZI_INIT_LUA: &str = include_str!("yazi_init.lua");
@@ -351,12 +352,18 @@ impl FilePickerBuilder {
         chooser_path: &Path,
         initial_selection: Option<&Path>,
     ) -> Result<std::process::ExitStatus> {
+        let controller = YaziController::prepare(yazi_path, self.multi)?;
         let mut cmd = Command::new(yazi_path);
         cmd.arg("--chooser-file")
             .arg(chooser_path)
             .env("YAZI_CONFIG_HOME", config_dir)
             .env("INS_MENU_PICKER_MULTI", if self.multi { "1" } else { "0" })
             .env("INS_MENU_PICKER_SCOPE", self.scope.as_env_value());
+
+        if let Some(controller) = &controller {
+            controller.add_client_id(&mut cmd);
+            cmd.env("INS_MENU_PICKER_GAMEPAD_HINT", controller.picker_hint());
+        }
 
         if let Some(ref hint) = self.custom_hint {
             cmd.env("INS_MENU_PICKER_HINT", hint);
@@ -432,6 +439,7 @@ impl FilePickerBuilder {
             )
         })?;
 
+        let _controller_reader = controller.as_ref().and_then(YaziController::attach);
         let status = tracked.wait().context("Failed to wait for Yazi process")?;
 
         Ok(status)

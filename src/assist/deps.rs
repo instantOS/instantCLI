@@ -11,7 +11,7 @@ use crate::common::requirements::InstallTest;
 // =============================================================================
 
 /// Yazi file manager, used by the wallpaper "set from file" picker.
-pub use crate::settings::deps::YAZI;
+pub use crate::settings::deps::{YAZI, YAZI_CLI};
 
 /// Playerctl - MPRIS media player controller
 pub static PLAYERCTL: Dependency = Dependency {

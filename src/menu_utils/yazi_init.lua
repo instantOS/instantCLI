@@ -17,6 +17,11 @@ local function build_hint()
         hint = hint .. " • selecting directories"
     end
 
+    local gamepad_hint = os.getenv("INS_MENU_PICKER_GAMEPAD_HINT") or ""
+    if gamepad_hint ~= "" then
+        hint = hint .. " • " .. gamepad_hint
+    end
+
     return hint
 end
 

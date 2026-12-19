@@ -132,10 +132,11 @@ pub(super) fn render_hint<A>(
     hints: &[MenuHint],
     responsive_layout: bool,
 ) -> String {
-    let layout = keybinds
-        .iter()
-        .any(|bind| bind.gamepad.is_some())
-        .then(super::gamepad::label_layout);
+    let layout = if keybinds.iter().any(|bind| bind.gamepad.is_some()) {
+        super::gamepad::label_layout()
+    } else {
+        None
+    };
     render_hint_at_width_with_gamepad(keybinds, hints, hint_width(responsive_layout), layout)
 }
 
@@ -296,8 +297,26 @@ mod tests {
     }
 
     #[test]
+    fn gamepad_hints_are_hidden_when_no_controller_is_detected() -> Result<()> {
+        use crate::menu_utils::GamepadButton;
+
+        let sort =
+            MenuKeybind::new(MenuKey::new("ctrl-s")?, "Sort", 1).with_gamepad(GamepadButton::West);
+        let details = MenuKeybind::gamepad(GamepadButton::North, "Details", 2);
+        let binds = [sort, details];
+        let rendered = default_fzf_key(&render_hint_at_width_with_gamepad(&binds, &[], 90, None));
+        assert!(rendered.contains(char::from(NerdFont::Keyboard)));
+        assert!(!rendered.contains(char::from(NerdFont::Gamepad)));
+        assert!(rendered.contains("Ctrl S   Sort"));
+        assert!(!rendered.contains("Details"));
+        assert!(!rendered.contains("Square"));
+        Ok(())
+    }
+
+    #[test]
     fn gamepad_hints_share_the_action_label_and_duplicate_buttons_are_rejected() -> Result<()> {
-        use super::super::{gamepad::LabelLayout, types::GamepadButton};
+        use super::super::gamepad::LabelLayout;
+        use crate::menu_utils::GamepadButton;
 
         let sort =
             MenuKeybind::new(MenuKey::new("ctrl-s")?, "Sort", 1).with_gamepad(GamepadButton::West);

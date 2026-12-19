@@ -9,7 +9,7 @@ use crate::common::compositor::CompositorType;
 use crate::common::format::format_size;
 use crate::menu_utils::{FilePickerBuilder, FzfWrapper};
 use crate::settings::context::SettingsContext;
-use crate::settings::deps::{YAZI, ZENITY};
+use crate::settings::deps::{YAZI, YAZI_CLI, ZENITY};
 use crate::settings::setting::{Setting, SettingMetadata, SettingType};
 use crate::settings::store::{
     BoolSettingKey, OptionalStringSettingKey, SettingsStore, WALLPAPER_PATH_KEY,
@@ -68,7 +68,7 @@ impl Setting for SetWallpaper {
             .title("Wallpaper")
             .icon(NerdFont::Image)
             .summary("Select and set a new wallpaper image.")
-            .requirements(vec![&YAZI])
+            .requirements(vec![&YAZI, &YAZI_CLI])
             .build()
     }
 

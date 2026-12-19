@@ -7,6 +7,7 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::process::Command;
 
+use crate::menu_utils::GamepadButton;
 use crate::ui::catppuccin::{colors, hex_to_ansi_fg};
 
 pub use crate::ui::preview::FzfPreview;
@@ -562,16 +563,6 @@ pub struct MenuKeybind<A> {
     pub(super) gamepad: Option<GamepadButton>,
     pub label: String,
     pub action: A,
-}
-
-/// Physical buttons available for custom shortcuts. The D-pad and the
-/// bottom and right face buttons are reserved for navigation, confirm, and back.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum GamepadButton {
-    West,
-    North,
-    LeftShoulder,
-    RightShoulder,
 }
 
 impl<A> MenuKeybind<A> {

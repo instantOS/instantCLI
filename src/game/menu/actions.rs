@@ -631,11 +631,19 @@ fn run_yazi_in_current_terminal(yazi_path: &Path, path: &Path) -> Result<()> {
         .try_clone()
         .context("Failed to duplicate terminal error output for yazi")?;
 
-    let status = Command::new(yazi_path)
-        .arg(path)
+    let controller = crate::menu_utils::YaziController::prepare(yazi_path, false)?;
+    let mut cmd = Command::new(yazi_path);
+    if let Some(controller) = &controller {
+        controller.add_client_id(&mut cmd);
+    }
+    cmd.arg(path)
         .stdin(Stdio::from(stdin))
         .stdout(Stdio::from(stdout))
-        .stderr(Stdio::from(stderr))
+        .stderr(Stdio::from(stderr));
+    let _controller_reader = controller
+        .as_ref()
+        .and_then(|controller| controller.attach());
+    let status = cmd
         .status()
         .with_context(|| format!("Failed to run yazi for {}", path.display()))?;
     anyhow::ensure!(

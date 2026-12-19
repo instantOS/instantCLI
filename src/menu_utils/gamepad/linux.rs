@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs::{File, read_dir};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -11,39 +11,17 @@ use evdev::{AbsoluteAxisCode, Device, EventSummary, InputEvent, KeyCode};
 use nix::poll::{PollFd, PollFlags, poll};
 use nix::unistd::{getpgrp, tcgetpgrp};
 
-use super::{GamepadButton, LabelLayout};
+use super::{Control, GamepadButton, LabelLayout, publish_label_layout};
 
 const RESCAN_INTERVAL: Duration = Duration::from_secs(1);
-const SOCKET_TIMEOUT: Duration = Duration::from_millis(100);
-const HAT: AbsoluteAxisCode = AbsoluteAxisCode::ABS_HAT0Y;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Control {
-    Up,
-    Down,
-    Confirm,
-    Back,
-    Shortcut(GamepadButton),
-}
-
-impl Control {
-    fn action(self, bindings: &[(GamepadButton, String)]) -> Option<&str> {
-        match self {
-            Self::Up => Some("trigger(up)"),
-            Self::Down => Some("trigger(down)"),
-            Self::Confirm => Some("trigger(enter)"),
-            Self::Back => Some("trigger(esc)"),
-            Self::Shortcut(button) => bindings
-                .iter()
-                .find_map(|(candidate, action)| (*candidate == button).then_some(action.as_str())),
-        }
-    }
-}
+const HAT_X: AbsoluteAxisCode = AbsoluteAxisCode::ABS_HAT0X;
+const HAT_Y: AbsoluteAxisCode = AbsoluteAxisCode::ABS_HAT0Y;
 
 struct Pad {
     device: Device,
     layout: LabelLayout,
-    hat: Option<i32>,
+    hat_x: Option<i32>,
+    hat_y: Option<i32>,
 }
 
 impl Pad {
@@ -55,12 +33,28 @@ impl Pad {
         }
         device.set_nonblocking(true).ok()?;
 
-        // Some drivers report both representations of the same D-pad.
-        let digital = keys.contains(KeyCode::BTN_DPAD_UP) && keys.contains(KeyCode::BTN_DPAD_DOWN);
-        let hat = (!digital)
-            .then(|| device.get_absinfo().ok()?.find(|(axis, _)| *axis == HAT))
-            .flatten()
-            .map(|(_, info)| info.value().signum());
+        // Some drivers report both the digital button and the analogue hat
+        // for the same D-pad. Prefer the digital buttons when both are
+        // advertised; otherwise the hat axis owns that direction so a single
+        // press is not emitted twice.
+        let digital_x =
+            keys.contains(KeyCode::BTN_DPAD_LEFT) && keys.contains(KeyCode::BTN_DPAD_RIGHT);
+        let digital_y =
+            keys.contains(KeyCode::BTN_DPAD_UP) && keys.contains(KeyCode::BTN_DPAD_DOWN);
+        let mut hat_x = None;
+        let mut hat_y = None;
+        if (!digital_x || !digital_y)
+            && let Ok(absinfo) = device.get_absinfo()
+        {
+            for (axis, info) in absinfo {
+                let value = info.value().signum();
+                if axis == HAT_X && !digital_x {
+                    hat_x = Some(value);
+                } else if axis == HAT_Y && !digital_y {
+                    hat_y = Some(value);
+                }
+            }
+        }
         let layout = device_layout(
             device.input_id().vendor(),
             device.name().unwrap_or_default(),
@@ -68,7 +62,8 @@ impl Pad {
         Some(Self {
             device,
             layout,
-            hat,
+            hat_x,
+            hat_y,
         })
     }
 }
@@ -88,7 +83,12 @@ fn device_layout(vendor: u16, name: &str) -> LabelLayout {
     }
 }
 
-fn control(event: InputEvent, layout: LabelLayout, hat: &mut Option<i32>) -> Option<Control> {
+fn control(
+    event: InputEvent,
+    layout: LabelLayout,
+    hat_y: &mut Option<i32>,
+    hat_x: &mut Option<i32>,
+) -> Option<Control> {
     use Control::*;
     use GamepadButton::*;
     match event.destructure() {
@@ -101,17 +101,29 @@ fn control(event: InputEvent, layout: LabelLayout, hat: &mut Option<i32>) -> Opt
             KeyCode::BTN_NORTH => Shortcut(North),
             KeyCode::BTN_TL => Shortcut(LeftShoulder),
             KeyCode::BTN_TR => Shortcut(RightShoulder),
-            KeyCode::BTN_DPAD_UP if hat.is_none() => Up,
-            KeyCode::BTN_DPAD_DOWN if hat.is_none() => Down,
+            KeyCode::BTN_DPAD_UP if hat_y.is_none() => Up,
+            KeyCode::BTN_DPAD_DOWN if hat_y.is_none() => Down,
+            KeyCode::BTN_DPAD_LEFT if hat_x.is_none() => Left,
+            KeyCode::BTN_DPAD_RIGHT if hat_x.is_none() => Right,
             _ => return None,
         }),
-        EventSummary::AbsoluteAxis(_, HAT, value) => {
-            let previous = hat.as_mut()?;
+        EventSummary::AbsoluteAxis(_, HAT_Y, value) => {
+            let previous = hat_y.as_mut()?;
             let direction = value.signum();
             let previous = std::mem::replace(previous, direction);
             match direction {
                 -1 if previous != direction => Some(Up),
                 1 if previous != direction => Some(Down),
+                _ => None,
+            }
+        }
+        EventSummary::AbsoluteAxis(_, HAT_X, value) => {
+            let previous = hat_x.as_mut()?;
+            let direction = value.signum();
+            let previous = std::mem::replace(previous, direction);
+            match direction {
+                -1 if previous != direction => Some(Left),
+                1 if previous != direction => Some(Right),
                 _ => None,
             }
         }
@@ -135,32 +147,42 @@ fn scan(pads: &mut BTreeMap<PathBuf, Pad>) {
     }
 }
 
-pub(super) fn label_layout() -> LabelLayout {
-    let mut pads = BTreeMap::new();
-    scan(&mut pads);
+fn pads_layout(pads: &BTreeMap<PathBuf, Pad>) -> Option<LabelLayout> {
     let mut layouts = pads.values().map(|pad| pad.layout);
-    let first = layouts.next().unwrap_or(LabelLayout::Generic);
+    let first = layouts.next()?;
     if layouts.all(|layout| layout == first) {
-        first
+        Some(first)
     } else {
-        LabelLayout::Generic
+        Some(LabelLayout::Generic)
     }
 }
 
-pub(in crate::menu_utils::fzf) struct Reader {
+fn scan_and_publish(pads: &mut BTreeMap<PathBuf, Pad>) {
+    scan(pads);
+    publish_label_layout(pads_layout(pads));
+}
+
+pub(super) fn detect_label_layout() -> Option<LabelLayout> {
+    let mut pads = BTreeMap::new();
+    scan(&mut pads);
+    pads_layout(&pads)
+}
+
+pub(crate) struct Reader {
     cancel: Option<UnixStream>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl Reader {
-    pub(super) fn start(socket: &Path, bindings: &[(GamepadButton, String)]) -> Option<Self> {
+    /// Start listening for controller input. `handler` runs on the listener
+    /// thread and returns true only when the input was accepted (used to
+    /// deduplicate a physical controller and its virtual Steam pad).
+    pub(crate) fn start(handler: impl Fn(Control) -> bool + Send + 'static) -> Option<Self> {
         let result = (|| {
             let (cancel, wake) = UnixStream::pair()?;
-            let socket = socket.to_owned();
-            let bindings = bindings.to_vec();
             let worker = thread::Builder::new()
-                .name("ins-fzf-gamepad".into())
-                .spawn(move || listen(&socket, &bindings, &wake))?;
+                .name("ins-gamepad".into())
+                .spawn(move || listen(handler, &wake))?;
             Ok::<_, io::Error>(Self {
                 cancel: Some(cancel),
                 worker: Some(worker),
@@ -185,14 +207,14 @@ impl Drop for Reader {
     }
 }
 
-fn listen(socket: &Path, bindings: &[(GamepadButton, String)], wake: &UnixStream) {
+fn listen(handler: impl Fn(Control) -> bool, wake: &UnixStream) {
     let mut pads = BTreeMap::new();
     let mut active = None;
     let mut next_scan = Instant::now();
     let tty = File::open("/dev/tty").ok();
     loop {
         if Instant::now() >= next_scan {
-            scan(&mut pads);
+            scan_and_publish(&mut pads);
             next_scan = Instant::now() + RESCAN_INTERVAL;
         }
 
@@ -215,7 +237,7 @@ fn listen(socket: &Path, bindings: &[(GamepadButton, String)], wake: &UnixStream
             }
         };
 
-        // Avoid reacting while the shell has suspended or backgrounded the picker.
+        // Avoid reacting while the shell has suspended or backgrounded the UI.
         let foreground = tty
             .as_ref()
             .is_none_or(|tty| tcgetpgrp(tty).is_ok_and(|group| group == getpgrp()));
@@ -231,14 +253,14 @@ fn listen(socket: &Path, bindings: &[(GamepadButton, String)], wake: &UnixStream
             match pad.device.fetch_events() {
                 Ok(events) => {
                     for event in events {
-                        if let Some(action) = control(event, pad.layout, &mut pad.hat)
-                            .and_then(|event| event.action(bindings))
+                        if let Some(control) =
+                            control(event, pad.layout, &mut pad.hat_y, &mut pad.hat_x)
                             && foreground
                             && active.as_ref().is_none_or(|owner| owner == path)
-                            && post_action(socket, action).is_ok()
+                            && handler(control)
                         {
                             // A physical controller and its Steam virtual pad can
-                            // report the same press. Use one device per picker.
+                            // report the same press. Use one device per UI.
                             active.get_or_insert_with(|| path.clone());
                         }
                     }
@@ -247,30 +269,17 @@ fn listen(socket: &Path, bindings: &[(GamepadButton, String)], wake: &UnixStream
                 Err(_) => disconnected.push(path.clone()),
             }
         }
+        let mut removed = false;
         for path in disconnected {
             pads.remove(&path);
+            removed = true;
             if active.as_ref() == Some(&path) {
                 active = None;
             }
         }
-    }
-}
-
-fn post_action(socket: &Path, action: &str) -> io::Result<()> {
-    let mut conn = UnixStream::connect(socket)?;
-    conn.set_read_timeout(Some(SOCKET_TIMEOUT))?;
-    conn.set_write_timeout(Some(SOCKET_TIMEOUT))?;
-    write!(
-        conn,
-        "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{action}",
-        action.len()
-    )?;
-    let mut status = String::new();
-    BufReader::new(conn).read_line(&mut status)?;
-    if status.starts_with("HTTP/1.1 200 ") {
-        Ok(())
-    } else {
-        Err(io::Error::other("fzf did not accept the gamepad action"))
+        if removed {
+            publish_label_layout(pads_layout(&pads));
+        }
     }
 }
 
@@ -281,7 +290,8 @@ mod tests {
 
     #[test]
     fn face_buttons_follow_physical_position_on_xbox_and_playstation() {
-        let button = |code, layout| control(KeyEvent::new(code, 1).into(), layout, &mut None);
+        let button =
+            |code, layout| control(KeyEvent::new(code, 1).into(), layout, &mut None, &mut None);
         let xbox = device_layout(0x045e, "Xbox Wireless Controller");
         let deck = device_layout(0x28de, "Steam Deck");
         let playstation = device_layout(0x054c, "DualSense Wireless Controller");
@@ -308,8 +318,8 @@ mod tests {
     }
 
     #[test]
-    fn dpad_accepts_one_representation_and_ignores_held_buttons() {
-        let mut hat = Some(-1);
+    fn dpad_y_accepts_one_representation_and_ignores_held_buttons() {
+        let mut hat_y = Some(-1);
         for (value, expected) in [
             (-1, None),
             (0, None),
@@ -319,31 +329,100 @@ mod tests {
         ] {
             assert_eq!(
                 control(
-                    AbsoluteAxisEvent::new(HAT, value).into(),
+                    AbsoluteAxisEvent::new(HAT_Y, value).into(),
                     LabelLayout::Xbox,
-                    &mut hat
+                    &mut hat_y,
+                    &mut None,
                 ),
                 expected
             );
         }
         let down = KeyCode::BTN_DPAD_DOWN;
         assert_eq!(
-            control(KeyEvent::new(down, 1).into(), LabelLayout::Xbox, &mut hat),
-            None
-        );
-        assert_eq!(
-            control(KeyEvent::new(down, 1).into(), LabelLayout::Xbox, &mut None),
-            Some(Control::Down)
-        );
-        assert_eq!(
-            control(KeyEvent::new(down, 2).into(), LabelLayout::Xbox, &mut None),
+            control(
+                KeyEvent::new(down, 1).into(),
+                LabelLayout::Xbox,
+                &mut hat_y,
+                &mut None,
+            ),
             None
         );
         assert_eq!(
             control(
-                AbsoluteAxisEvent::new(HAT, 1).into(),
+                KeyEvent::new(down, 1).into(),
                 LabelLayout::Xbox,
-                &mut None
+                &mut None,
+                &mut None,
+            ),
+            Some(Control::Down)
+        );
+        assert_eq!(
+            control(
+                KeyEvent::new(down, 2).into(),
+                LabelLayout::Xbox,
+                &mut None,
+                &mut None,
+            ),
+            None
+        );
+        assert_eq!(
+            control(
+                AbsoluteAxisEvent::new(HAT_Y, 1).into(),
+                LabelLayout::Xbox,
+                &mut None,
+                &mut None,
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn dpad_x_accepts_one_representation_and_emits_left_right() {
+        let mut hat_x = Some(0);
+        for (value, expected) in [
+            (0, None),
+            (-1, Some(Control::Left)),
+            (-1, None),
+            (0, None),
+            (1, Some(Control::Right)),
+            (1, None),
+            (-1, Some(Control::Left)),
+        ] {
+            assert_eq!(
+                control(
+                    AbsoluteAxisEvent::new(HAT_X, value).into(),
+                    LabelLayout::PlayStation,
+                    &mut None,
+                    &mut hat_x,
+                ),
+                expected
+            );
+        }
+        let right = KeyCode::BTN_DPAD_RIGHT;
+        assert_eq!(
+            control(
+                KeyEvent::new(right, 1).into(),
+                LabelLayout::Xbox,
+                &mut None,
+                &mut hat_x,
+            ),
+            None
+        );
+        assert_eq!(
+            control(
+                KeyEvent::new(right, 1).into(),
+                LabelLayout::Xbox,
+                &mut None,
+                &mut None,
+            ),
+            Some(Control::Right)
+        );
+        assert_eq!(
+            control(
+                AbsoluteAxisEvent::new(HAT_X, 1).into(),
+                LabelLayout::Xbox,
+                &mut None,
+                &mut None,
             ),
             None
         );
