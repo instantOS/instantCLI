@@ -307,7 +307,7 @@ impl Session {
             return Ok(Flow::Done);
         };
         if matches!(candidate.category, CandidateCategory::MissingDependencies) {
-            handle_candidate(candidate, &mut self.config, &mut self.installations)?;
+            handle_candidate(&candidate, &mut self.config, &mut self.installations)?;
             return Ok(Flow::Done);
         }
 

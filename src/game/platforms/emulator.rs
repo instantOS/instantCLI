@@ -174,7 +174,7 @@ pub(super) fn build_switch_launch_from_save(
     if let Some(command) = hint.prefilled_command()? {
         match FzfWrapper::builder()
             .gamepad_navigation(true)
-            .confirm(&format!(
+            .confirm(format!(
                 "Found a {} ROM for save title ID {title_id}.\n\n{command}\n\nUse this launch command?",
                 platform.name()
             ))

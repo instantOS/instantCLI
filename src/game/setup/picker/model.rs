@@ -239,16 +239,11 @@ pub(super) fn matches<'a>(
             .find(|link| link.repository == repository && link.discovery_key == key)
             .map(|link| link.game_name.as_str())
     };
-    // Precompute each history's words once; the picker rebuilds this list for
-    // every discovery update.
-    let indexed: Vec<_> = histories
+    let mut matched: Vec<_> = histories
         .iter()
-        .map(|(name, history)| (name.as_str(), title_words(name), history))
-        .collect();
-    let mut matched: Vec<_> = indexed
-        .into_iter()
-        .filter_map(|(name, history_words, history)| {
-            let strength = evidence(&words, steam, linked, name, &history_words, history)?;
+        .filter_map(|(name, history)| {
+            let name = name.as_str();
+            let strength = evidence(&words, steam, linked, name, &title_words(name), history)?;
             Some((name, history, strength))
         })
         .collect();

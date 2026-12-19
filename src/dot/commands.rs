@@ -921,9 +921,11 @@ pub fn handle_dot_command(
                 &config,
                 path.as_deref(),
                 &db,
-                *all,
-                *show_sources,
-                root_flags.include_root,
+                super::git::StatusOptions {
+                    show_all: *all,
+                    show_sources: *show_sources,
+                    include_root: root_flags.include_root,
+                },
             )?;
         }
         DotCommands::Init {
@@ -958,7 +960,7 @@ pub fn handle_dot_command(
             let pulled_commits = super::git_pull_all(&config, args, debug)?;
             if pulled_commits {
                 println!();
-                super::status_all(&config, None, &db, false, false, false)?;
+                super::status_all(&config, None, &db, Default::default())?;
                 println!(
                     "\n{} New commits were pulled. Use {} to apply the changes.",
                     char::from(NerdFont::Info).to_string().blue(),

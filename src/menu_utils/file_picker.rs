@@ -82,6 +82,7 @@ impl FilePickerScope {
     }
 }
 
+#[derive(Default)]
 pub struct FilePickerBuilder {
     start_dir: Option<PathBuf>,
     start_path: Option<PathBuf>,
@@ -93,14 +94,7 @@ pub struct FilePickerBuilder {
 
 impl FilePickerBuilder {
     pub fn new() -> Self {
-        Self {
-            start_dir: None,
-            start_path: None,
-            scope: FilePickerScope::Files,
-            multi: false,
-            custom_hint: None,
-            show_hidden: false,
-        }
+        Self::default()
     }
 
     pub fn start_dir<P: Into<PathBuf>>(mut self, dir: P) -> Self {

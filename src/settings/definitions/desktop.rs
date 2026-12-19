@@ -483,7 +483,7 @@ fn run_audio_source_mode_menu(
 
         let selection = FzfWrapper::menu()
             .cursor(initial_index)
-            .items(items.clone())
+            .items(items)
             .padded()
             .select_one()?;
         let crate::menu_utils::DialogOutcome::Submitted(choice) = selection else {

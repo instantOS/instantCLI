@@ -299,7 +299,7 @@ impl Setting for ScrollFactor {
         let start_value = initial_value.unwrap_or(100);
 
         let client = HostedMenuClient::new();
-        let args = assist_command_argv(AssistInternalCommand::ScrollFactorSet)?;
+        let args = assist_command_argv(AssistInternalCommand::ScrollFactor)?;
         let request = SliderRequest {
             min: 0,
             max: 300,

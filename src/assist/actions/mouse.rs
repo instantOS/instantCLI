@@ -65,7 +65,7 @@ pub fn run_mouse_speed_slider(
     let client = HostedMenuClient::new();
     // We need a command that the slider can execute.
     // We'll use "ins assist mouse-set"
-    let args = assist_command_argv(AssistInternalCommand::MouseSet)?;
+    let args = assist_command_argv(AssistInternalCommand::Mouse)?;
 
     let request = SliderRequest {
         min: 0,

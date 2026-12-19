@@ -1,6 +1,7 @@
 //! Browse flow for selecting dotfiles in a directory.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::Result;
 use colored::Colorize;
@@ -79,7 +80,12 @@ pub(crate) fn run_browse_menu(dir: &Path, display: &str, mode: BrowseMode) -> Re
             menu.push(BrowseMenuItem::PickNewFile);
         }
         menu.push(BrowseMenuItem::Cancel);
-        menu.extend(dotfiles.into_iter().map(BrowseMenuItem::Dotfile));
+        menu.extend(
+            dotfiles
+                .into_iter()
+                .map(Arc::new)
+                .map(BrowseMenuItem::Dotfile),
+        );
 
         let mut builder = FzfWrapper::builder()
             .prompt(format!("Select dotfile in {}: ", display))
@@ -117,7 +123,7 @@ pub(crate) fn run_browse_menu(dir: &Path, display: &str, mode: BrowseMode) -> Re
                     Flow::Done => {
                         // In create mode, stay in menu to allow more operations
                         if matches!(mode, BrowseMode::CreateAlternative) {
-                            preselect = Some(selected.display_path);
+                            preselect = Some(selected.display_path.clone());
                             continue;
                         }
                         return Ok(());

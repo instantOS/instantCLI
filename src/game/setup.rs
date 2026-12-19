@@ -2,6 +2,7 @@ use crate::ui::prelude::*;
 use anyhow::{Context, Result, anyhow};
 use std::collections::{BTreeSet, HashMap};
 use std::io::IsTerminal;
+use std::sync::Arc;
 
 use crate::game::config::{
     Game, GameDependency, GameInstallation, InstallationsConfig, InstantGameConfig, PathContentKind,
@@ -66,26 +67,26 @@ pub fn setup_uninstalled_games() -> Result<()> {
                 }
                 return Ok(());
             }
-            prompt_installation_choice(&candidates, &mut cursor)?
+            prompt_installation_choice(candidates, &mut cursor)?
         };
 
         match selection {
-            Selection::Candidate(candidate) => {
-                handle_candidate(candidate, &mut game_config, &mut installations)?;
+            DialogOutcome::Submitted(CandidateOption::Candidate(candidate)) => {
+                handle_candidate(&candidate, &mut game_config, &mut installations)?;
 
                 game_config =
                     InstantGameConfig::load().context("Failed to reload game configuration")?;
                 installations = InstallationsConfig::load()
                     .context("Failed to reload installations configuration")?;
             }
-            Selection::Manual => {
+            DialogOutcome::Submitted(CandidateOption::Manual) => {
                 GameManager::add_game(AddGameOptions::default())?;
                 game_config =
                     InstantGameConfig::load().context("Failed to reload game configuration")?;
                 installations = InstallationsConfig::load()
                     .context("Failed to reload installations configuration")?;
             }
-            Selection::Back | Selection::Cancelled => break,
+            DialogOutcome::Submitted(CandidateOption::Back) | DialogOutcome::Cancelled => break,
         }
     }
 
@@ -198,84 +199,56 @@ impl CandidateCategory {
 }
 
 #[derive(Clone)]
-enum Selection {
-    Candidate(SetupCandidate),
-    Manual,
-    Back,
-    Cancelled,
-}
-
-#[derive(Clone)]
-struct CandidateOption {
-    kind: CandidateOptionKind,
-}
-
-#[derive(Clone)]
-enum CandidateOptionKind {
-    Candidate(SetupCandidate),
+enum CandidateOption {
+    Candidate(Arc<SetupCandidate>),
     Manual,
     Back,
 }
 
 impl CandidateOption {
     fn candidate(candidate: SetupCandidate) -> Self {
-        Self {
-            kind: CandidateOptionKind::Candidate(candidate),
-        }
-    }
-
-    fn manual() -> Self {
-        Self {
-            kind: CandidateOptionKind::Manual,
-        }
-    }
-
-    fn back() -> Self {
-        Self {
-            kind: CandidateOptionKind::Back,
-        }
+        Self::Candidate(Arc::new(candidate))
     }
 }
 
 /// Rows of the setup list: every candidate, then the manual entry and the
 /// way back to the game menu.
-fn candidate_options(candidates: &[SetupCandidate]) -> Vec<CandidateOption> {
+fn candidate_options(candidates: Vec<SetupCandidate>) -> Vec<CandidateOption> {
     let mut options: Vec<CandidateOption> = candidates
-        .iter()
-        .cloned()
+        .into_iter()
         .map(CandidateOption::candidate)
         .collect();
-    options.push(CandidateOption::manual());
-    options.push(CandidateOption::back());
+    options.push(CandidateOption::Manual);
+    options.push(CandidateOption::Back);
     options
 }
 
 impl FzfSelectable for CandidateOption {
     fn fzf_display_text(&self) -> String {
-        match &self.kind {
-            CandidateOptionKind::Candidate(candidate) => candidate.summary_line(),
-            CandidateOptionKind::Manual => format!(
+        match self {
+            Self::Candidate(candidate) => candidate.summary_line(),
+            Self::Manual => format!(
                 "{} Enter a new game manually",
                 format_icon_colored(NerdFont::Edit, colors::BLUE)
             ),
-            CandidateOptionKind::Back => format!("{} Back", format_back_icon()),
+            Self::Back => format!("{} Back", format_back_icon()),
         }
     }
 
     /// A candidate is identified by its game, so the cursor can follow it
     /// when its pending task changes and its label with it.
     fn fzf_key(&self) -> String {
-        match &self.kind {
-            CandidateOptionKind::Candidate(candidate) => candidate.name.clone(),
-            CandidateOptionKind::Manual => "!__manual__".to_string(),
-            CandidateOptionKind::Back => "!__back__".to_string(),
+        match self {
+            Self::Candidate(candidate) => candidate.name.clone(),
+            Self::Manual => "!__manual__".to_string(),
+            Self::Back => "!__back__".to_string(),
         }
     }
 
     fn fzf_preview(&self) -> protocol::FzfPreview {
-        match &self.kind {
-            CandidateOptionKind::Candidate(candidate) => candidate.preview(),
-            CandidateOptionKind::Manual => PreviewBuilder::new()
+        match self {
+            Self::Candidate(candidate) => candidate.preview(),
+            Self::Manual => PreviewBuilder::new()
                 .header(NerdFont::Edit, "Manual Entry")
                 .text("Enter the game's details by hand.")
                 .blank()
@@ -285,7 +258,7 @@ impl FzfSelectable for CandidateOption {
                 .bullet("Launch command (optional)")
                 .bullet("Save data path")
                 .build(),
-            CandidateOptionKind::Back => PreviewBuilder::new()
+            Self::Back => PreviewBuilder::new()
                 .header(NerdFont::ArrowLeft, "Back")
                 .text("Leave the setup assistant.")
                 .blank()
@@ -710,11 +683,9 @@ impl FzfSelectable for TaskOption {
 }
 
 fn prompt_installation_choice(
-    candidates: &[SetupCandidate],
+    candidates: Vec<SetupCandidate>,
     cursor: &mut MenuCursor,
-) -> Result<Selection> {
-    let options = candidate_options(candidates);
-
+) -> Result<DialogOutcome<CandidateOption>> {
     let subtitle = if candidates.is_empty() {
         "No pending games detected. Choose an option below.".to_string()
     } else {
@@ -728,6 +699,7 @@ fn prompt_installation_choice(
             }
         )
     };
+    let options = candidate_options(candidates);
     let header = HeaderBuilder::new(NerdFont::Wrench, "Set Up Games")
         .subtitle(subtitle)
         .build();
@@ -743,32 +715,21 @@ fn prompt_installation_choice(
 
     let selection = builder.items(options.clone()).padded().select_one()?;
 
-    Ok(match selection {
-        DialogOutcome::Submitted(option) => {
-            cursor.update(&option, &options);
-            setup_selection(option)
-        }
-        DialogOutcome::Cancelled => Selection::Cancelled,
-    })
-}
-
-fn setup_selection(option: CandidateOption) -> Selection {
-    match option.kind {
-        CandidateOptionKind::Candidate(candidate) => Selection::Candidate(candidate),
-        CandidateOptionKind::Manual => Selection::Manual,
-        CandidateOptionKind::Back => Selection::Back,
+    if let DialogOutcome::Submitted(option) = &selection {
+        cursor.update(option, &options);
     }
+    Ok(selection)
 }
 
 fn handle_candidate(
-    candidate: SetupCandidate,
+    candidate: &SetupCandidate,
     game_config: &mut InstantGameConfig,
     installations: &mut InstallationsConfig,
 ) -> Result<()> {
     let game_name = candidate.name.clone();
 
     if candidate.game.is_none() {
-        if !ensure_game_entry(&candidate, game_config)? {
+        if !ensure_game_entry(candidate, game_config)? {
             return Ok(());
         }
         *game_config = InstantGameConfig::load().context("Failed to reload game configuration")?;
@@ -913,61 +874,40 @@ impl<'a> CandidateCollector<'a> {
 
     fn add_registered_game_candidates(&mut self) {
         for game in &self.game_config.games {
-            let name = game.name.0.clone();
+            let name = &game.name.0;
+            self.seen.insert(name.clone());
             let installation = self
                 .installations
                 .installations
                 .iter()
-                .find(|inst| inst.game_name.0 == name)
-                .cloned();
-            let snapshot = self.snapshot_overview.get(&name).cloned();
-            let missing_dependencies = missing_dependencies_for_game(game, installation.as_ref());
-
-            if installation
-                .as_ref()
+                .find(|inst| inst.game_name.0 == *name);
+            let missing_dependencies = missing_dependencies_for_game(game, installation);
+            let category = if installation
                 .and_then(|install| install.saves.as_ref())
                 .is_none()
                 && game.save_group.is_none()
             {
-                self.push_candidate(SetupCandidate {
-                    name: name.clone(),
-                    category: CandidateCategory::MissingInstallation,
-                    game: Some(game.clone()),
-                    installation,
-                    snapshot,
-                    missing_dependencies: missing_dependencies.clone(),
-                });
-                self.seen.insert(name);
+                CandidateCategory::MissingInstallation
+            } else if !missing_dependencies.is_empty() {
+                CandidateCategory::MissingDependencies
+            } else {
                 continue;
-            }
+            };
 
-            if !missing_dependencies.is_empty() {
-                self.push_candidate(SetupCandidate {
-                    name: name.clone(),
-                    category: CandidateCategory::MissingDependencies,
-                    game: Some(game.clone()),
-                    installation: installation.clone(),
-                    snapshot: snapshot.clone(),
-                    missing_dependencies,
-                });
-            }
-
-            self.seen.insert(name);
+            self.candidates.push(SetupCandidate {
+                name: name.clone(),
+                category,
+                game: Some(game.clone()),
+                installation: installation.cloned(),
+                snapshot: self.snapshot_overview.get(name).cloned(),
+                missing_dependencies,
+            });
         }
     }
 
     fn add_snapshot_only_candidates(&mut self) {
         for (name, snapshot) in self.snapshot_overview {
             if self.seen.contains(name) {
-                continue;
-            }
-
-            if self
-                .game_config
-                .games
-                .iter()
-                .any(|game| &game.name.0 == name)
-            {
                 continue;
             }
 
@@ -986,15 +926,6 @@ impl<'a> CandidateCollector<'a> {
         for installation in &self.installations.installations {
             let name = installation.game_name.0.clone();
             if self.seen.contains(&name) {
-                continue;
-            }
-
-            if self
-                .game_config
-                .games
-                .iter()
-                .any(|game| game.name.0 == name)
-            {
                 continue;
             }
 
@@ -1159,13 +1090,13 @@ mod tests {
 
         assert_eq!(key, "Hades");
         assert_eq!(CandidateOption::candidate(dependencies).fzf_key(), key);
-        assert_eq!(CandidateOption::manual().fzf_key(), "!__manual__");
-        assert_eq!(CandidateOption::back().fzf_key(), "!__back__");
+        assert_eq!(CandidateOption::Manual.fzf_key(), "!__manual__");
+        assert_eq!(CandidateOption::Back.fzf_key(), "!__back__");
     }
 
     #[test]
     fn fixed_rows_match_the_other_game_menus() {
-        let manual = CandidateOption::manual();
+        let manual = CandidateOption::Manual;
         assert!(
             manual
                 .fzf_display_text()
@@ -1173,7 +1104,7 @@ mod tests {
         );
         assert!(plain_preview(&manual).contains("Game name"));
 
-        let back = CandidateOption::back();
+        let back = CandidateOption::Back;
         assert!(back.fzf_display_text().contains(&format_back_icon()));
         assert!(plain_preview(&back).contains("Leave the setup assistant."));
     }
@@ -1189,24 +1120,24 @@ mod tests {
         let _mock = MockQueue::new().select_index(1).cancel_selection().guard();
 
         assert!(matches!(
-            prompt_installation_choice(&candidates, &mut cursor)?,
-            Selection::Candidate(picked) if picked.name == "Beta"
+            prompt_installation_choice(candidates.to_vec(), &mut cursor)?,
+            DialogOutcome::Submitted(CandidateOption::Candidate(picked)) if picked.name == "Beta"
         ));
         assert_eq!(
-            cursor.initial_index(&candidate_options(&candidates)),
+            cursor.initial_index(&candidate_options(candidates.to_vec())),
             Some(1),
             "a cancelled task reopens the list on the same game"
         );
         // Beta is finished, so the game that took its row is focused next.
         let remaining = [candidates[0].clone(), candidates[2].clone()];
         assert_eq!(
-            cursor.initial_index(&candidate_options(&remaining)),
+            cursor.initial_index(&candidate_options(remaining.to_vec())),
             Some(1)
         );
 
         assert!(matches!(
-            prompt_installation_choice(&candidates, &mut cursor)?,
-            Selection::Cancelled
+            prompt_installation_choice(candidates.to_vec(), &mut cursor)?,
+            DialogOutcome::Cancelled
         ));
         assert_eq!(scripted_responses_remaining(), 0);
         Ok(())

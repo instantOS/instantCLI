@@ -360,13 +360,12 @@ fn handle_init(
     )?;
     if interactive && outcome == super::repository::manager::InitOutcome::Ready {
         use crate::menu_utils::{DialogOutcome, FzfWrapper};
-        match FzfWrapper::builder()
+        if let DialogOutcome::Submitted("Set up games") = FzfWrapper::builder()
             .header("Backup storage is ready. What next?")
             .items(vec!["Finish", "Set up games"])
             .select_one()?
         {
-            DialogOutcome::Submitted("Set up games") => setup::setup_uninstalled_games()?,
-            _ => {}
+            setup::setup_uninstalled_games()?
         }
     }
     Ok(())

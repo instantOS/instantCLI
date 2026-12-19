@@ -32,9 +32,7 @@ pub(crate) fn unregister_menu_process(pid: u32) {
 /// Uses SIGINT to simulate the same behavior as pressing ESC
 pub(crate) fn kill_active_menu_processes() -> Result<usize> {
     let processes = if let Ok(mut procs) = ACTIVE_MENU_PROCESSES.lock() {
-        let current = procs.clone();
-        procs.clear(); // Clear the list since we're killing them all
-        current
+        std::mem::take(&mut *procs)
     } else {
         return Ok(0); // If we can't lock, just return
     };
