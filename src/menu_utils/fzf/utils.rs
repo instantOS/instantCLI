@@ -133,7 +133,9 @@ pub(crate) fn fallback_preview_columns() -> usize {
 
 #[cfg(test)]
 pub(crate) fn fallback_preview_columns() -> usize {
-    estimated_preview_columns(get_terminal_dimensions(), true)
+    // Content assertions should not wrap differently on narrow terminals.
+    // Layout tests can request a specific width with PreviewWidthGuard.
+    DEFAULT_PREVIEW_COLUMNS
 }
 
 pub(crate) fn refresh_fallback_preview_columns(dimensions: Option<(u16, u16)>) {
