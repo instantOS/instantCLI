@@ -85,71 +85,50 @@ pub(crate) fn apply_markdown_edits(cues: &mut [TranscriptCue], document: &VideoD
             None => cues
                 .iter_mut()
                 .filter(|cue| cue.source_id == segment.source_id)
-                .max_by_key(|cue| {
-                    let overlap_start = cue.start.max(segment.range.start);
-                    let overlap_end = cue.end.min(segment.range.end);
-                    if overlap_end > overlap_start {
-                        (overlap_end - overlap_start).as_millis()
-                    } else {
-                        0
-                    }
-                }),
+                .filter_map(|cue| {
+                    let start = cue.start.max(segment.range.start);
+                    let end = cue.end.min(segment.range.end);
+                    (end > start).then(|| (end - start, cue))
+                })
+                .max_by_key(|(overlap, _)| *overlap)
+                .map(|(_, cue)| cue),
         };
 
         let Some(cue) = best else {
             continue;
         };
 
-        let original = cue.text.trim().to_string();
-        let edited = segment.text.trim().to_string();
-
-        if original == edited {
+        let edited = segment.text.trim();
+        if cue.text.trim() == edited {
             continue;
         }
 
-        // Text was edited — replace and redistribute word timings.
-        let new_words: Vec<&str> = edited.split_whitespace().collect();
-
-        if cue.words.is_empty() || new_words.is_empty() {
-            // No word timings to redistribute — just replace the text.
-            cue.text = edited;
-            patched += 1;
-            continue;
+        // Redistribute existing timings across the edited words. If the word
+        // span is empty or reversed, use both boundaries of the cue instead.
+        if let (Some(first), Some(last)) = (cue.words.first(), cue.words.last()) {
+            let (start, end) = if last.end > first.start {
+                (first.start, last.end)
+            } else {
+                (cue.start, cue.end)
+            };
+            let count = edited.split_whitespace().count();
+            if count == 0 || end <= start {
+                cue.words.clear();
+            } else {
+                let span = end - start;
+                let boundary = |i: usize| start + span.mul_f64(i as f64 / count as f64);
+                cue.words = edited
+                    .split_whitespace()
+                    .enumerate()
+                    .map(|(i, word)| WordTiming {
+                        word: word.to_owned(),
+                        start: boundary(i),
+                        end: boundary(i + 1),
+                    })
+                    .collect();
+            }
         }
-
-        let span_start = cue.words.first().unwrap().start;
-        let span_end = cue.words.last().unwrap().end;
-        let total_span = (span_end - span_start).as_secs_f64();
-        let new_count = new_words.len();
-
-        // Proportional redistribution: divide the original word-timing span
-        // evenly across the new words. This keeps karaoke highlighting flowing
-        // smoothly even when the word count changes (e.g. ASR split "unbelievable"
-        // into "un believe able" and the user fixed it back).
-        let per_word = if total_span > 0.0 {
-            total_span / new_count as f64
-        } else {
-            // Fallback: distribute across the cue's overall range.
-
-            (cue.end - cue.start).as_secs_f64() / new_count as f64
-        };
-
-        cue.words = new_words
-            .iter()
-            .enumerate()
-            .map(|(i, word)| {
-                let start = span_start + std::time::Duration::from_secs_f64(per_word * i as f64);
-                let end =
-                    span_start + std::time::Duration::from_secs_f64(per_word * (i + 1) as f64);
-                WordTiming {
-                    word: word.to_string(),
-                    start,
-                    end,
-                }
-            })
-            .collect();
-
-        cue.text = edited;
+        edited.clone_into(&mut cue.text);
         patched += 1;
     }
 
@@ -321,6 +300,28 @@ mod tests {
         assert_eq!(cues[0].words[1].start, Duration::from_secs_f64(2.0));
         assert_eq!(cues[0].words[2].word, "world");
         assert_eq!(cues[0].words[2].start, Duration::from_secs_f64(3.0));
+    }
+
+    #[test]
+    fn legacy_edits_require_positive_overlap_even_for_the_same_source() {
+        let t = Duration::from_secs;
+        let doc = doc_with_segments(vec![("a".into(), t(2), t(3), "edited".into())]);
+        let mut cues = [cue("a", t(1), t(2), "original", vec![])];
+        apply_markdown_edits(&mut cues, &doc);
+        assert_eq!(cues[0].text, "original");
+    }
+
+    #[test]
+    fn invalid_word_spans_fall_back_to_the_cue_boundaries() {
+        let t = Duration::from_secs;
+        let doc = doc_with_segments(vec![("a".into(), t(1), t(5), "two words".into())]);
+        for end in [t(2), t(3)] {
+            let mut cues = [cue("a", t(1), t(5), "old", vec![("old", t(3), end)])];
+            apply_markdown_edits(&mut cues, &doc);
+            assert_eq!(cues[0].words[0].start, t(1));
+            assert_eq!(cues[0].words[0].end, t(3));
+            assert_eq!(cues[0].words[1].end, t(5));
+        }
     }
 
     #[test]
