@@ -638,6 +638,22 @@ mod cli_tests {
     }
 
     #[test]
+    fn clone_access_modes_are_mutually_exclusive() {
+        for prefix in [
+            vec!["ins", "dot", "clone"],
+            vec!["ins", "dot", "repo", "clone"],
+        ] {
+            let error = Cli::try_parse_from(prefix.into_iter().chain([
+                "local",
+                "--read-only",
+                "--force-write",
+            ]))
+            .unwrap_err();
+            assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+        }
+    }
+
+    #[test]
     fn pass_instantmenu_is_exclusive_with_other_pickers() {
         let cli = Cli::try_parse_from(["ins", "pass", "--instantmenu"]).unwrap();
         assert!(matches!(

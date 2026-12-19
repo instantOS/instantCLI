@@ -97,7 +97,7 @@ pub struct CloneArgs {
     /// (clone from a local snapshot while later updates pull from the network).
     #[arg(long)]
     pub origin: Option<String>,
-    #[arg(long)]
+    #[arg(long, conflicts_with = "force_write")]
     pub read_only: bool,
     #[arg(long)]
     pub force_write: bool,

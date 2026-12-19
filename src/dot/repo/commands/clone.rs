@@ -95,6 +95,13 @@ fn handle_read_only_metadata(
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RepositoryAccess {
+    Inherit,
+    ReadOnly,
+    ForceWrite,
+}
+
 /// Options for cloning a repository
 pub struct CloneOptions<'a> {
     pub url: &'a str,
@@ -102,8 +109,7 @@ pub struct CloneOptions<'a> {
     pub origin: Option<&'a str>,
     pub name: Option<&'a str>,
     pub branch: Option<&'a str>,
-    pub read_only: bool,
-    pub force_write: bool,
+    pub access: RepositoryAccess,
     pub debug: bool,
     pub root_flags: &'a crate::dot::commands::RootFlags,
 }
@@ -116,8 +122,13 @@ impl<'a> CloneOptions<'a> {
             origin: args.origin.as_deref(),
             name: args.name.as_deref(),
             branch: args.branch.as_deref(),
-            read_only: args.read_only,
-            force_write: args.force_write,
+            access: if args.read_only {
+                RepositoryAccess::ReadOnly
+            } else if args.force_write {
+                RepositoryAccess::ForceWrite
+            } else {
+                RepositoryAccess::Inherit
+            },
             debug,
             root_flags: &args.root_flags,
         }
@@ -130,12 +141,6 @@ pub fn clone_repository(
     db: &Database,
     opts: CloneOptions<'_>,
 ) -> Result<()> {
-    if opts.read_only && opts.force_write {
-        return Err(anyhow::anyhow!(
-            "Cannot use both --read-only and --force-write flags at the same time"
-        ));
-    }
-
     let repo_name = resolve_repo_name(opts.url, opts.name);
 
     let repo_config = crate::dot::config::Repo {
@@ -144,7 +149,7 @@ pub fn clone_repository(
         branch: opts.branch.map(|s| s.to_string()),
         active_subdirectories: None,
         enabled: true,
-        read_only: opts.read_only,
+        read_only: opts.access == RepositoryAccess::ReadOnly,
         metadata: None,
     };
 
@@ -193,7 +198,11 @@ pub fn clone_repository(
 
             // Detect and configure external (yadm/stow) repos
             if !path.join("instantdots.toml").exists() {
-                configure_external_repo(config, &repo_name, opts.read_only)?;
+                configure_external_repo(
+                    config,
+                    &repo_name,
+                    opts.access == RepositoryAccess::ReadOnly,
+                )?;
             }
 
             // Apply dotfiles
@@ -224,7 +233,7 @@ pub fn clone_repository(
             }
 
             // Handle read-only metadata request
-            if !opts.read_only && !opts.force_write {
+            if opts.access == RepositoryAccess::Inherit {
                 handle_read_only_metadata(config, db, &repo_name)?;
             }
         }

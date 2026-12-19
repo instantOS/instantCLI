@@ -116,10 +116,9 @@ fn setup_dotfiles(debug: bool) -> Result<()> {
                 origin: None,
                 name: Some(repo_name),
                 branch: None, // Default branch
-                read_only: true,
-                force_write: false,
+                access: crate::dot::repo::commands::RepositoryAccess::ReadOnly,
                 debug,
-                root_flags: &Default::default(),
+                root_flags: &crate::dot::commands::RootFlags::default(),
             },
         )?;
     }

@@ -13,7 +13,7 @@ use crate::dot::config::DotfileConfig;
 use crate::dot::db::Database;
 use anyhow::Result;
 
-pub use clone::{CloneOptions, clone_repository};
+pub use clone::{CloneOptions, RepositoryAccess, clone_repository};
 pub use toggle::set_read_only_status;
 
 /// Handle repository subcommands
