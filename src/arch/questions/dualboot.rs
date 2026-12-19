@@ -54,7 +54,9 @@ impl FzfSelectable for DualBootPartitionOption {
         let resize_info = self.info.resize_info.as_ref();
         let (resize_status, resize_color) = match resize_info.map(|info| &info.shrinkability) {
             Some(Shrinkability::Shrinkable { .. }) => ("Shrinkable", colors::GREEN),
-            Some(Shrinkability::MinUnknown { .. }) => ("Shrinkable (min unknown)", colors::YELLOW),
+            Some(Shrinkability::MinUnknown { .. }) => {
+                ("Resize unavailable (minimum unknown)", colors::YELLOW)
+            }
             _ => ("Not shrinkable", colors::YELLOW),
         };
 
@@ -165,7 +167,7 @@ impl WizardStep for DualBootPartitionQuestion {
         let shrinkable_partitions: Vec<crate::arch::dualboot::PartitionInfo> = disk_info
             .partitions
             .iter()
-            .filter(|p| p.is_dualboot_feasible())
+            .filter(|p| p.resize_capacity() >= disk_info.minimum_linux_space())
             .cloned()
             .collect();
 
@@ -183,7 +185,7 @@ impl WizardStep for DualBootPartitionQuestion {
                 FzfWrapper::message(&format!(
                     "{} No partition resize needed!\n\n\
                      Largest contiguous free region: {}.\n\
-                     This is enough for a Linux installation (minimum 10 GB).\n\n\
+                     This is enough for a Linux installation.\n\n\
                      {} Proceeding to installation...",
                     NerdFont::Check,
                     format_size(free_space_bytes),
@@ -193,7 +195,7 @@ impl WizardStep for DualBootPartitionQuestion {
             } else {
                 let mut message = format!(
                     "{} No shrinkable partitions found on {} and not enough contiguous free space.\n\
-                     Largest contiguous free region: {} (need at least 10 GB)",
+                     Largest contiguous free region: {}",
                     NerdFont::Warning,
                     disk_path,
                     format_size(free_space_bytes)
@@ -318,26 +320,8 @@ impl WizardStep for DualBootSizeQuestion {
             .find(|p| p.device == *part_path)
             .context("Selected partition not found on disk")?;
 
-        let resize_info = partition
-            .resize_info
-            .as_ref()
-            .context("No resize info for partition")?;
-
-        let partition_size = partition.size_bytes;
-        let min_existing = match &resize_info.shrinkability {
-            Shrinkability::Shrinkable { min_size_bytes } => *min_size_bytes,
-            Shrinkability::MinUnknown { reason } => {
-                bail!("Cannot determine minimum size for this partition: {reason}");
-            }
-            Shrinkability::NotShrinkable { reason } => {
-                bail!("Partition is not shrinkable: {reason}");
-            }
-        };
-
-        const GB: u64 = 1024 * 1024 * 1024;
-        let min_total = crate::arch::dualboot::MIN_DUAL_BOOT_RESIZE_BYTES;
-
-        let max_linux = partition_size.saturating_sub(min_existing);
+        let min_total = disk_info.minimum_linux_space();
+        let max_linux = partition.resize_capacity();
 
         if max_linux < min_total {
             return Ok(StepOutcome::revisit(
@@ -350,9 +334,13 @@ impl WizardStep for DualBootSizeQuestion {
             ));
         }
 
-        // Convert to GB for slider (easier to read/manage)
-        let min_gb = min_total.div_ceil(GB);
-        let max_gb = max_linux / GB;
+        use crate::arch::dualboot::GIB;
+        let min_gb = min_total.div_ceil(GIB);
+        let max_gb = max_linux / GIB;
+        if max_gb < min_gb {
+            // The interval is narrower than one slider step.
+            return Ok(StepOutcome::Answer(min_total.to_string()));
+        }
         let default_gb = (min_gb + max_gb) / 2;
 
         let config = SliderConfig::builder()
@@ -361,7 +349,7 @@ impl WizardStep for DualBootSizeQuestion {
             .value(Some(default_gb as i64))
             .step(Some(1)) // Step 1 GB
             .large_step(Some(10)) // Big step 10 GB
-            .label(Some("Linux Size (GB)".to_string()))
+            .label(Some("Linux Size (GiB)".to_string()))
             .build()?;
 
         // Run slider in sync task since it uses TUI
@@ -369,7 +357,9 @@ impl WizardStep for DualBootSizeQuestion {
 
         match result {
             Ok(crate::menu_utils::DialogOutcome::Submitted(gb)) => {
-                let bytes = gb as u64 * GB;
+                let bytes = u64::try_from(gb)?
+                    .checked_mul(GIB)
+                    .context("Invalid slider size")?;
                 Ok(StepOutcome::Answer(bytes.to_string()))
             }
             Ok(crate::menu_utils::DialogOutcome::Cancelled) => Ok(StepOutcome::Pause),

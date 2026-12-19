@@ -52,6 +52,29 @@ To use existing free space, set `PartitioningMethod = "dual_boot"` and
 `DualBootSize` to the chosen byte count as a string. Review the proposed disk,
 partition, and size before running the install.
 
+Back up the existing installation before resizing. Run `ins arch check --target`
+with the config on the install host to validate the proposed layout. The
+installer checks again before writing. It needs one contiguous region for
+30 GiB of root space, at least 1 GiB of swap, and another 260 MiB if it
+cannot reuse an EFI system partition. An existing gap immediately after the
+selected partition counts toward the requested space. Root fills the
+remaining gap after the EFI and swap allocations.
+
+Automatic shrinking requires a verified minimum and a supported filesystem.
+The ext family uses `dumpe2fs` and `resize2fs`. NTFS must pass an
+`ntfsresize` trial run. Btrfs requires a separate, mounted single-device
+filesystem on a target the installer is allowed to use. It must be possible
+to unmount it after shrinking. The installer never mounts an unknown Btrfs
+volume during discovery. The bootstrap protects disks mounted by the host.
+For those disks, use a separate installation environment or prepare free
+space first.
+
+For a manual resize, set `DualBootInstructions = "confirmed"` and name the
+partition that was resized. The installer checks the filesystem size and
+requires sufficient space immediately after that partition. If a resize
+stops after the filesystem has changed, inspect the filesystem and partition
+table before retrying. The installer does not roll back disk writes.
+
 After reviewing the plan, use `sudo ins arch exec -f questions.toml` to install.
 Foreign hosts support complete installations. Individual execution steps need a
 persistent Arch environment. `exec --dry-run` previews the execution steps.

@@ -332,8 +332,8 @@ impl DualBootSize {
         let bytes = value
             .parse::<u64>()
             .context("dual-boot size is not a byte count")?;
-        if bytes == 0 {
-            bail!("dual-boot size cannot be zero");
+        if bytes < crate::arch::dualboot::MIN_DUAL_BOOT_RESIZE_BYTES {
+            bail!("dual-boot requires at least 31 GiB for root and swap");
         }
         Ok(Self(bytes))
     }
@@ -410,6 +410,7 @@ pub enum DualBootTarget {
     },
     ResizedManually {
         partition: PartitionPath,
+        desired_free_space_bytes: Option<DualBootSize>,
     },
 }
 
@@ -701,9 +702,13 @@ impl InstallPlan {
                                 desired_free_space_bytes,
                             }
                         }
-                        DualBootResizeMethod::Confirmed => {
-                            DualBootTarget::ResizedManually { partition }
-                        }
+                        DualBootResizeMethod::Confirmed => DualBootTarget::ResizedManually {
+                            partition,
+                            desired_free_space_bytes: context
+                                .get_answer(&StepId::DualBootSize)
+                                .map(|size| DualBootSize::parse(size))
+                                .transpose()?,
+                        },
                     }
                 };
                 StoragePlan::DualBoot {

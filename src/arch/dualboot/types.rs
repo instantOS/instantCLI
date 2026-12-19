@@ -6,9 +6,6 @@ use serde::{Deserialize, Serialize};
 /// Minimum ESP size for dual boot (260 MB recommended for multi-OS)
 pub const MIN_ESP_SIZE: u64 = 260 * 1024 * 1024;
 
-/// Minimum size for a partition to be considered a valid shrink candidate (2 GB)
-const MIN_SHRINK_CANDIDATE_SIZE: u64 = 2 * 1024 * 1024 * 1024;
-
 /// Information about a physical disk
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiskInfo {
@@ -30,7 +27,9 @@ impl DiskInfo {
 
     /// Total size claimed by the partition list.
     pub fn partitioned_bytes(&self) -> u64 {
-        self.partitions.iter().map(|p| p.size_bytes).sum()
+        self.partitions
+            .iter()
+            .fold(0u64, |sum, p| sum.saturating_add(p.size_bytes))
     }
 
     /// Disk size not covered by any partition.
@@ -45,10 +44,21 @@ impl DiskInfo {
         self.size_bytes.saturating_sub(self.partitioned_bytes())
     }
 
+    pub fn minimum_linux_space(&self) -> u64 {
+        super::MIN_DUAL_BOOT_RESIZE_BYTES
+            + if self.find_reusable_esp().is_some() {
+                0
+            } else {
+                MIN_ESP_SIZE
+            }
+    }
+
     pub fn has_sufficient_free_space(&self) -> bool {
         self.max_contiguous_free_space_bytes
             .as_ref()
-            .is_ok_and(|bytes| *bytes >= crate::arch::dualboot::MIN_LINUX_SIZE)
+            .is_ok_and(|bytes| {
+                *bytes >= self.minimum_linux_space() && *bytes <= self.unpartitioned_bytes()
+            })
     }
 
     pub fn require_contiguous_free_space(&self) -> anyhow::Result<u64> {
@@ -63,9 +73,11 @@ impl DiskInfo {
     /// Find a suitable EFI partition for reuse in dual boot
     /// Returns the first ESP that is at least MIN_ESP_SIZE
     pub fn find_reusable_esp(&self) -> Option<&PartitionInfo> {
-        self.partitions
-            .iter()
-            .find(|p| p.is_efi && p.size_bytes >= MIN_ESP_SIZE)
+        self.partitions.iter().find(|p| {
+            p.is_efi
+                && p.size_bytes >= MIN_ESP_SIZE
+                && p.filesystem.as_ref().is_some_and(|fs| fs.fs_type.is_esp())
+        })
     }
 
     pub fn check_disk_dualboot_feasibility(&self) -> DualBootFeasibility {
@@ -82,7 +94,7 @@ impl DiskInfo {
         let feasible_partitions: Vec<String> = self
             .partitions
             .iter()
-            .filter(|p| p.is_dualboot_feasible())
+            .filter(|p| p.resize_capacity() >= self.minimum_linux_space())
             .map(|p| p.device.clone())
             .collect();
 
@@ -112,42 +124,13 @@ impl DiskInfo {
                     )),
                 }
             } else {
-                let shrinkable: Vec<_> = self
-                    .partitions
-                    .iter()
-                    .filter(|p| {
-                        !p.is_efi
-                            && p.resize_info
-                                .as_ref()
-                                .is_some_and(|r| r.shrinkability.maybe_shrinkable())
-                    })
-                    .collect();
-
-                // Filter out partitions that are way too small (e.g. < 2GB) to be relevant candidates
-                // This prevents misleading messages like "shrinkable partitions found" when only a tiny /boot exists
-                let valid_candidates: Vec<_> = shrinkable
-                    .iter()
-                    .filter(|p| p.size_bytes >= MIN_SHRINK_CANDIDATE_SIZE)
-                    .collect();
-
-                if valid_candidates.is_empty() {
-                    DualBootFeasibility {
-                        feasible: false,
-                        feasible_partitions: vec![],
-                        reason: Some(
-                            "No suitable partitions found (too small or not shrinkable)"
-                                .to_string(),
-                        ),
-                    }
-                } else {
-                    DualBootFeasibility {
-                        feasible: false,
-                        feasible_partitions: vec![],
-                        reason: Some(format!(
-                            "Shrinkable partitions found, but none have enough free space for Linux (need {})",
-                            format_size(crate::arch::dualboot::MIN_LINUX_SIZE)
-                        )),
-                    }
+                DualBootFeasibility {
+                    feasible: false,
+                    feasible_partitions: vec![],
+                    reason: Some(format!(
+                        "No verified resize option or contiguous gap can provide {}",
+                        format_size(self.minimum_linux_space())
+                    )),
                 }
             }
         } else {
@@ -204,32 +187,39 @@ impl PartitionInfo {
         format_size(self.size_bytes)
     }
 
-    pub fn is_dualboot_feasible(&self) -> bool {
-        if self.is_efi {
-            return false;
+    /// Largest amount we can release while leaving a whole MiB-aligned
+    /// filesystem at or above its estimated minimum.
+    pub fn resize_capacity(&self) -> u64 {
+        if self.is_efi
+            || !self
+                .filesystem
+                .as_ref()
+                .is_some_and(|fs| fs.fs_type.shrink_support().is_supported())
+        {
+            return 0;
         }
-
-        if !is_supported_auto_resize_fs(self) {
-            return false;
+        let Some(Shrinkability::Shrinkable { min_size_bytes }) =
+            self.resize_info.as_ref().map(|r| &r.shrinkability)
+        else {
+            return 0;
+        };
+        if *min_size_bytes == 0 {
+            return 0;
         }
-
-        // Must be shrinkable with a known minimum size
-        let Some(resize_info) = self.resize_info.as_ref() else {
-            return false;
-        };
-        let Shrinkability::Shrinkable { min_size_bytes } = resize_info.shrinkability else {
-            return false;
-        };
-
-        self.size_bytes.saturating_sub(min_size_bytes) >= crate::arch::dualboot::MIN_LINUX_SIZE
+        min_size_bytes
+            .checked_next_multiple_of(super::MIB)
+            .map_or(0, |min| self.size_bytes.saturating_sub(min))
     }
-}
 
-fn is_supported_auto_resize_fs(partition: &PartitionInfo) -> bool {
-    matches!(
-        partition.filesystem.as_ref().map(|fs| fs.fs_type.as_str()),
-        Some("ntfs") | Some("ext4") | Some("ext3") | Some("ext2")
-    )
+    pub fn resize_target(&self, release: u64) -> anyhow::Result<u64> {
+        anyhow::ensure!(
+            release > 0 && release <= self.resize_capacity(),
+            "Cannot safely release {release} bytes from {}",
+            self.device
+        );
+        let remaining = self.size_bytes - release;
+        Ok(remaining - remaining % super::MIB)
+    }
 }
 
 /// Filesystem information
@@ -300,13 +290,6 @@ pub enum Shrinkability {
     },
 }
 
-impl Shrinkability {
-    /// Whether the partition may be shrinkable (known minimum or not)
-    pub fn maybe_shrinkable(&self) -> bool {
-        !matches!(self, Shrinkability::NotShrinkable { .. })
-    }
-}
-
 impl ResizeInfo {
     pub fn min_size_human(&self) -> Option<String> {
         match self.shrinkability {
@@ -364,7 +347,9 @@ mod tests {
             size_bytes: 500 * 1024 * 1024 * 1024,
             partition_table: PartitionTableType::GPT,
             partitions: vec![],
-            max_contiguous_free_space_bytes: Ok(crate::arch::dualboot::MIN_LINUX_SIZE),
+            max_contiguous_free_space_bytes: Ok(
+                crate::arch::dualboot::MIN_DUAL_BOOT_RESIZE_BYTES + MIN_ESP_SIZE
+            ),
         };
         assert!(disk.has_sufficient_free_space());
     }

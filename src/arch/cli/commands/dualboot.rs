@@ -6,10 +6,7 @@ use colored::Colorize;
 use serde_json::{Value, json};
 
 use crate::arch::disks::{ensure_not_running_disk, probe_exclusive_access};
-use crate::arch::dualboot::{
-    DiskAnalysis, MIN_DUAL_BOOT_RESIZE_BYTES, MIN_LINUX_SIZE, Shrinkability, analyze_all_disks,
-    display_disks,
-};
+use crate::arch::dualboot::{DiskAnalysis, Shrinkability, analyze_all_disks, display_disks};
 use crate::ui::nerd_font::NerdFont;
 
 /// Handle dual boot info display
@@ -195,11 +192,11 @@ fn disk_report(analysis: &DiskAnalysis, target: Result<()>) -> Value {
                 continue;
             };
             if let Shrinkability::Shrinkable { min_size_bytes } = info.shrinkability {
-                let max_size = partition.size_bytes.saturating_sub(min_size_bytes);
-                if max_size >= MIN_DUAL_BOOT_RESIZE_BYTES {
+                let max_size = partition.resize_capacity();
+                if max_size >= disk.minimum_linux_space() {
                     resize_options.push(json!({
                         "partition": partition.device,
-                        "minimum_linux_space_bytes": MIN_DUAL_BOOT_RESIZE_BYTES,
+                        "minimum_linux_space_bytes": disk.minimum_linux_space(),
                         "maximum_linux_space_bytes": max_size,
                         "minimum_remaining_partition_bytes": min_size_bytes,
                         "prerequisites": info.prerequisites,
@@ -223,7 +220,7 @@ fn disk_report(analysis: &DiskAnalysis, target: Result<()>) -> Value {
         "dual_boot": {
             "available": auto_partitioning_available && (existing_free_space || !resize_options.is_empty()),
             "can_use_existing_free_space": existing_free_space,
-            "minimum_linux_space_bytes": MIN_LINUX_SIZE,
+            "minimum_linux_space_bytes": disk.minimum_linux_space(),
             "reusable_efi_partition": disk.find_reusable_esp().map(|partition| &partition.device),
             "resize_options": resize_options,
         },
@@ -232,11 +229,12 @@ fn disk_report(analysis: &DiskAnalysis, target: Result<()>) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{MIN_DUAL_BOOT_RESIZE_BYTES, MIN_LINUX_SIZE, disk_report};
+    use super::disk_report;
     use crate::arch::dualboot::{
         DiskAnalysis, DiskInfo, FilesystemInfo, PartitionInfo, PartitionTableType, ResizeInfo,
         Shrinkability,
     };
+    use crate::arch::dualboot::{MIN_DUAL_BOOT_RESIZE_BYTES, MIN_ESP_SIZE};
     use crate::common::blockdev::Filesystem;
 
     #[test]
@@ -247,7 +245,7 @@ mod tests {
             partition_table: PartitionTableType::GPT,
             partitions: vec![PartitionInfo {
                 device: "/dev/test1".into(),
-                size_bytes: 2 * MIN_DUAL_BOOT_RESIZE_BYTES,
+                size_bytes: 2 * MIN_DUAL_BOOT_RESIZE_BYTES + MIN_ESP_SIZE,
                 filesystem: Some(FilesystemInfo {
                     fs_type: Filesystem::parse("ext4"),
                     uuid: None,
@@ -264,7 +262,7 @@ mod tests {
                 is_efi: false,
                 partition_type: None,
             }],
-            max_contiguous_free_space_bytes: Ok(MIN_LINUX_SIZE),
+            max_contiguous_free_space_bytes: Ok(MIN_DUAL_BOOT_RESIZE_BYTES + MIN_ESP_SIZE),
         };
         let mut analysis = DiskAnalysis {
             feasibility: disk.check_disk_dualboot_feasibility(),
@@ -279,7 +277,7 @@ mod tests {
         assert_eq!(option["partition"], "/dev/test1");
         assert_eq!(
             option["maximum_linux_space_bytes"],
-            MIN_DUAL_BOOT_RESIZE_BYTES
+            MIN_DUAL_BOOT_RESIZE_BYTES + MIN_ESP_SIZE
         );
 
         let blocked = disk_report(&analysis, Err(anyhow::anyhow!("device is mounted")));
