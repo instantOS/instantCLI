@@ -2,7 +2,39 @@ use colored::Colorize;
 
 use crate::arch::arch_linux_variant::ArchLinuxVariant;
 
-use super::types::{BootMode, GpuKind, SystemInfo};
+use super::types::{BootMode, CpuVendor, GpuKind, SystemInfo};
+
+impl CpuVendor {
+    fn from_cpuinfo(cpuinfo: &str) -> Self {
+        let mut vendors = cpuinfo.lines().filter_map(|line| {
+            let (field, value) = line.split_once(':')?;
+            (field.trim() == "vendor_id").then(|| value.trim())
+        });
+        let Some(first) = vendors.next() else {
+            return Self::Unknown;
+        };
+        if vendors.any(|id| id != first) {
+            return Self::Unknown;
+        }
+        match first {
+            "AuthenticAMD" => Self::Amd,
+            "GenuineIntel" => Self::Intel,
+            "" => Self::Unknown,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl std::fmt::Display for CpuVendor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Amd => "AMD",
+            Self::Intel => "Intel",
+            Self::Other => "Other",
+            Self::Unknown => "Unknown",
+        })
+    }
+}
 
 impl std::fmt::Display for BootMode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -226,8 +258,7 @@ impl SystemInfo {
 
         // CPU check
         if let Ok(cpuinfo) = std::fs::read_to_string("/proc/cpuinfo") {
-            info.has_amd_cpu = cpuinfo.contains("AuthenticAMD");
-            info.has_intel_cpu = cpuinfo.contains("GenuineIntel");
+            info.cpu_vendor = CpuVendor::from_cpuinfo(&cpuinfo);
         }
 
         let pci_ids = std::fs::read_to_string("/usr/share/hwdata/pci.ids").unwrap_or_default();
@@ -339,19 +370,13 @@ impl SystemInfo {
             );
         }
 
-        if self.has_intel_cpu {
-            print_row(
-                NerdFont::Cpu.to_string().bright_blue(),
-                "CPU:",
-                &"Intel".bright_blue(),
-            );
-        } else if self.has_amd_cpu {
-            print_row(
-                NerdFont::Cpu.to_string().bright_red(),
-                "CPU:",
-                &"AMD".bright_red(),
-            );
-        }
+        let vendor = self.cpu_vendor.to_string();
+        let label = match self.cpu_vendor {
+            CpuVendor::Intel => vendor.bright_blue(),
+            CpuVendor::Amd => vendor.bright_red(),
+            _ => vendor.normal(),
+        };
+        print_row(NerdFont::Cpu.to_string().bright_blue(), "CPU:", &label);
 
         if !self.gpus.is_empty() {
             let colored_gpu_str = if self.gpus.len() == 1 {
@@ -413,7 +438,43 @@ impl SystemInfo {
 
 #[cfg(test)]
 mod tests {
-    use super::{GpuKind, SystemInfo, detect_pci_gpus, vm_type_from_dmi};
+    use super::{CpuVendor, GpuKind, SystemInfo, detect_pci_gpus, vm_type_from_dmi};
+
+    #[test]
+    fn cpu_vendor_round_trips_as_one_required_field() -> anyhow::Result<()> {
+        let info = SystemInfo {
+            cpu_vendor: CpuVendor::Intel,
+            ..SystemInfo::default()
+        };
+        let saved = toml::to_string(&info)?;
+        assert!(saved.contains("cpu_vendor = \"intel\""));
+        assert_eq!(toml::from_str::<SystemInfo>(&saved)?, info);
+        let old = saved.replace(
+            "cpu_vendor = \"intel\"",
+            "has_intel_cpu = true\nhas_amd_cpu = false",
+        );
+        assert!(toml::from_str::<SystemInfo>(&old).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn cpu_vendor_requires_consistent_vendor_fields() {
+        for (text, expected) in [
+            (
+                "vendor_id  : AuthenticAMD\nvendor_id: AuthenticAMD",
+                CpuVendor::Amd,
+            ),
+            ("vendor_id: GenuineIntel", CpuVendor::Intel),
+            ("vendor_id: OtherVendor", CpuVendor::Other),
+            ("model name: GenuineIntel", CpuVendor::Unknown),
+            (
+                "vendor_id: AuthenticAMD\nvendor_id: GenuineIntel",
+                CpuVendor::Unknown,
+            ),
+        ] {
+            assert_eq!(CpuVendor::from_cpuinfo(text), expected);
+        }
+    }
 
     #[test]
     fn pci_detection_distinguishes_pascal_and_turing_without_counting_audio() -> anyhow::Result<()>

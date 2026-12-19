@@ -30,6 +30,11 @@ machine that will run the installer so its boot mode and hardware are recorded.
 ins arch config explain PartitioningMethod
 ```
 
+For older configs, regenerate the `[system_info]` table on the install host.
+A single `cpu_vendor` value (`amd`, `intel`, `other`, or `unknown`) replaces
+`has_amd_cpu` and `has_intel_cpu`. Previous installation checkpoints are
+incompatible with this format.
+
 Edit the disk and credentials, then run `ins arch check -f questions.toml`.
 The check validates the config and prints the resolved storage operation without
 executing install steps. It uses the current environment's timezone database and

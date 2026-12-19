@@ -17,7 +17,7 @@ use crate::common::commands::run_status;
 const IDENTITY_SCHEMA_VERSION: u32 = 2;
 /// Version for the resumable-state digest. Bump it when its inputs change so
 /// state written by an older installer is not reused across the change.
-const RESUME_SCHEMA_VERSION: u32 = 1;
+const RESUME_SCHEMA_VERSION: u32 = 2;
 pub const INSTALLATION_MARKER: &str = "/etc/instant/installation.toml";
 
 #[derive(Debug, Serialize)]
@@ -330,7 +330,7 @@ mod tests {
         let mut context = InstallContext::new();
         context.system_info = SystemInfo {
             boot_mode: BootMode::UEFI64,
-            has_intel_cpu: true,
+            cpu_vendor: crate::arch::engine::CpuVendor::Intel,
             gpus: vec![GpuKind::Intel, GpuKind::Nvidia],
             architecture: "x86_64".to_string(),
             ..SystemInfo::default()

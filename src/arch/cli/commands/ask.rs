@@ -276,8 +276,7 @@ fn print_system_checks(
             crate::arch::offline::Mode::Strict => "offline bundle (strict, no network)".to_owned(),
         }
     );
-    println!("  AMD CPU: {}", system_info.has_amd_cpu);
-    println!("  Intel CPU: {}", system_info.has_intel_cpu);
+    println!("  CPU vendor: {}", system_info.cpu_vendor);
     println!("  GPUs: {:?}", system_info.gpus);
     if let Some(notice) = system_info.nvidia_fallback_notice(Some(linux_variant)) {
         println!("  {notice}");
