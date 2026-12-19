@@ -6,9 +6,10 @@
 //! Structured content shares a text column, with icons hanging in a gutter to
 //! its left. Use `field_indented`, `indented_line` and `bullet` for nested content
 //! instead of adding spaces at call sites. Continuations align with their text
-//! or field value, and rules follow the pane width (`FZF_PREVIEW_COLUMNS`, or
-//! an explicit builder width). `raw` and `shell` deliberately bypass this layout
-//! for preformatted output and terminal graphics.
+//! or field value, and rules follow the pane width (`FZF_PREVIEW_COLUMNS`, a
+//! parent-process layout estimate, or an explicit builder width). `raw` and
+//! `shell` deliberately bypass this layout for preformatted output and terminal
+//! graphics.
 //!
 //! The builder can output:
 //! - Static text via [`PreviewBuilder::build`] for inline previews
@@ -16,6 +17,7 @@
 //! - Streaming output via [`PreviewBuilder::streaming`] for incremental rendering
 
 use std::io::{BufWriter, Stdout, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -105,13 +107,45 @@ pub struct PreviewBuilder {
     writer: PreviewWriter,
 }
 
+/// Parent-process estimate for the current menu's preview pane.
+///
+/// Previews rendered inside fzf's preview process read
+/// `FZF_PREVIEW_COLUMNS` directly; previews rendered in the parent before fzf
+/// starts use this scoped estimate instead.
+static PREVIEW_WIDTH_OVERRIDE: AtomicUsize = AtomicUsize::new(0);
+
+/// Restores the previous preview width when the scoped menu finishes.
+/// Interactive menus are serialized by the terminal, so one process-wide
+/// override is safe; nested guards restore the enclosing menu's estimate.
+#[must_use = "dropping the guard immediately restores the previous width"]
+pub(crate) struct PreviewWidthGuard {
+    previous: usize,
+}
+
+impl PreviewWidthGuard {
+    pub(crate) fn set(columns: usize) -> Self {
+        let previous = PREVIEW_WIDTH_OVERRIDE.swap(columns.max(1), Ordering::Relaxed);
+        Self { previous }
+    }
+}
+
+impl Drop for PreviewWidthGuard {
+    fn drop(&mut self) {
+        PREVIEW_WIDTH_OVERRIDE.store(self.previous, Ordering::Relaxed);
+    }
+}
+
 fn preview_columns() -> usize {
+    let override_columns = PREVIEW_WIDTH_OVERRIDE.load(Ordering::Relaxed);
+    if override_columns > 0 {
+        return override_columns;
+    }
     std::env::var("FZF_PREVIEW_COLUMNS")
         .ok()
         .and_then(|value| value.parse::<u16>().ok())
         .filter(|&columns| columns > 0)
         .map(usize::from)
-        .unwrap_or(80)
+        .unwrap_or_else(crate::menu_utils::fallback_preview_columns)
 }
 
 impl PreviewWriter {
@@ -623,6 +657,26 @@ mod tests {
         assert!(output.status.success());
         assert_eq!(String::from_utf8(output.stdout)?, expected);
         Ok(())
+    }
+
+    #[test]
+    fn scoped_preview_width_overrides_and_restores_nested_layouts() {
+        let outer = PreviewWidthGuard::set(48);
+        let preview = strip_ansi(&PreviewBuilder::new().separator().build_string());
+        let rule = preview.lines().find(|line| line.contains('┄')).unwrap();
+        assert_eq!(display_width(rule), 48);
+
+        {
+            let _inner = PreviewWidthGuard::set(24);
+            let preview = strip_ansi(&PreviewBuilder::new().separator().build_string());
+            let rule = preview.lines().find(|line| line.contains('┄')).unwrap();
+            assert_eq!(display_width(rule), 24);
+        }
+
+        let preview = strip_ansi(&PreviewBuilder::new().separator().build_string());
+        let rule = preview.lines().find(|line| line.contains('┄')).unwrap();
+        assert_eq!(display_width(rule), 48);
+        drop(outer);
     }
 
     #[test]

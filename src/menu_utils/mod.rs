@@ -27,7 +27,9 @@ pub use fzf::{
     HeaderBuilder, ItemSelection, LiveSelection, MenuItem, MenuKey, MenuKeybind, MenuSelection,
     StreamingCommand, StreamingMenuItem, default_fzf_key,
 };
-pub(crate) use fzf::{FzfBuilder, SelectionHandoff, styled_separator_label};
+pub(crate) use fzf::{
+    FzfBuilder, SelectionHandoff, fallback_preview_columns, styled_separator_label,
+};
 pub use keychord::{KeyChord, KeyChordAction, KeyChordChild, KeyChordNode};
 pub use path_input::{PathInputBuilder, PathInputSelection, SuggestionProducer};
 pub use slider::{SliderCommand, SliderConfig};

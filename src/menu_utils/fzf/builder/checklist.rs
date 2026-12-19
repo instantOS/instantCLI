@@ -11,7 +11,7 @@ use crate::menu_utils::fzf::types::{
     ChecklistAction, ChecklistConfirm, ChecklistItem, ChecklistResult, ChecklistSelection,
     ConfirmResult, FzfSelectable,
 };
-use crate::menu_utils::fzf::wrapper::{FzfWrapper, fzf_was_cancelled};
+use crate::menu_utils::fzf::wrapper::{FzfWrapper, fzf_was_cancelled, preview_width_guard};
 
 impl ChecklistBuilder {
     //BOZO: should this function be refactored? It is quite long
@@ -58,6 +58,7 @@ impl ChecklistBuilder {
             return Ok(ChecklistResult::Cancelled);
         }
 
+        let _preview_width = preview_width_guard(&self.shared);
         let confirm_text = self.confirm_text.clone();
         let allow_empty = self.allow_empty;
 

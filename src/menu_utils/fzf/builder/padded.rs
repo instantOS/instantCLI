@@ -18,7 +18,8 @@ use crate::menu_utils::fzf::types::{
     DialogOutcome, FzfPreview, FzfSelectable, InitialCursor, MenuKeybind, MenuSelection,
 };
 use crate::menu_utils::fzf::wrapper::{
-    finish_menu_child, fzf_was_cancelled, run_fzf_with_input, spawn_menu_child, write_menu_input,
+    finish_menu_child, fzf_was_cancelled, preview_width_guard, run_fzf_with_input,
+    spawn_menu_child, write_menu_input,
 };
 
 // A preview narrows the item list. A full-width list needs more padding.
@@ -43,6 +44,7 @@ impl FzfBuilder {
             return Ok(DialogOutcome::Cancelled);
         }
 
+        let _preview_width = preview_width_guard(&self.shared);
         let has_non_selectable = items.iter().any(|item| !item.fzf_is_selectable());
         if has_non_selectable {
             let requested_index = self
@@ -133,6 +135,8 @@ impl FzfBuilder {
                 resp, items, keybinds,
             ));
         }
+
+        let _preview_width = preview_width_guard(&self.shared);
 
         // The cursor can only land on rows fzf already has, so preselecting
         // snaps to the nearest selectable initial row.

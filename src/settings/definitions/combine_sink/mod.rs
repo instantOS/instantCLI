@@ -117,6 +117,7 @@ impl Setting for CombinedAudioSink {
             let result = FzfWrapper::builder()
                 .prompt("Select action")
                 .header(header)
+                .responsive_layout()
                 .items(items_with_preview)
                 .padded()
                 .select_one()?;

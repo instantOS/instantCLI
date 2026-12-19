@@ -4,9 +4,32 @@ use crossterm::terminal;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(not(test))]
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Set on retried processes so a failed recovery cannot restart itself forever.
 const FZF_RETRY_ENV: &str = "INS_FZF_RETRY_ATTEMPTED";
+
+/// Fallback width used when no terminal geometry is available.
+const DEFAULT_PREVIEW_COLUMNS: usize = 80;
+
+// Keep these in sync with the shared fzf theme in `theme.rs` and the
+// responsive layout below. The estimate mirrors fzf's window geometry:
+// horizontal margin (2% on each side), `--padding=1,2` (2 cells per side),
+// `--preview-border=left` (border glyph + fzf's border width of 1), and the
+// default scrollbar column that fzf reserves when the preview has no right
+// border.
+const PREVIEW_MARGIN_HORIZONTAL_PERCENT: usize = 2;
+const PREVIEW_PADDING_HORIZONTAL: usize = 4;
+const PREVIEW_BORDER_COLUMNS: usize = 2;
+const PREVIEW_SCROLLBAR_COLUMNS: usize = 1;
+const PREVIEW_RESERVED_COLUMNS: usize = PREVIEW_BORDER_COLUMNS + PREVIEW_SCROLLBAR_COLUMNS;
+const MIN_PREVIEW_WIDTH: usize = 1 + PREVIEW_BORDER_COLUMNS;
+const MIN_LIST_WIDTH: usize = 4;
+const PREVIEW_SIZE_HALF: f64 = 0.5;
+
+#[cfg(not(test))]
+static FALLBACK_PREVIEW_COLUMNS: AtomicUsize = AtomicUsize::new(0);
 
 /// Base fzf invocation used by every wrapper path: a plain `fzf` command with
 /// `FZF_DEFAULT_OPTS` cleared so user/system-wide options cannot inject
@@ -46,6 +69,81 @@ pub(crate) struct ResponsiveLayout {
     /// Conservative width available to list-pane content after margins and
     /// an optional side preview.
     pub list_width: usize,
+    /// Estimated inner width of the preview pane, matching the
+    /// `FZF_PREVIEW_COLUMNS` value fzf will export to child preview processes.
+    pub preview_columns: usize,
+}
+
+fn uses_stacked_preview(cols: u16, rows: u16) -> bool {
+    let ratio = cols as f32 / rows as f32;
+    // Use bottom if: too narrow (<60 cols) OR aspect ratio <2:1
+    cols < 60 || ratio < 2.0
+}
+
+fn preview_band_width(screen_columns: usize) -> usize {
+    // fzf truncates percentage dimensions to int before subtracting them.
+    let margin = (screen_columns as f64 * 0.01 * PREVIEW_MARGIN_HORIZONTAL_PERCENT as f64) as usize;
+    screen_columns.saturating_sub(margin.saturating_mul(2) + PREVIEW_PADDING_HORIZONTAL)
+}
+
+fn stacked_preview_columns(screen_columns: usize) -> usize {
+    preview_band_width(screen_columns)
+        .saturating_sub(PREVIEW_RESERVED_COLUMNS)
+        .max(1)
+}
+
+fn side_preview_columns(screen_columns: usize) -> usize {
+    let band = preview_band_width(screen_columns);
+    let max_width = band.saturating_sub(MIN_LIST_WIDTH).max(MIN_PREVIEW_WIDTH);
+    let width = ((band as f64 * PREVIEW_SIZE_HALF) as usize).clamp(MIN_PREVIEW_WIDTH, max_width);
+    width.saturating_sub(PREVIEW_RESERVED_COLUMNS).max(1)
+}
+
+/// Estimate the preview pane width fzf will allocate for a menu rendered in
+/// the current terminal.
+///
+/// `responsive_layout` selects the stacked/right-half placement used by
+/// [`get_responsive_layout`]; without it fzf uses its default `right:50%`.
+pub(crate) fn estimated_preview_columns(
+    dimensions: Option<(u16, u16)>,
+    responsive_layout: bool,
+) -> usize {
+    if responsive_layout {
+        return responsive_layout_for_dimensions(dimensions).preview_columns;
+    }
+    match dimensions {
+        Some((cols, rows)) if cols > 0 && rows > 0 => side_preview_columns(usize::from(cols)),
+        _ => DEFAULT_PREVIEW_COLUMNS,
+    }
+}
+
+/// Estimate used by previews built before a menu runner can scope the exact
+/// layout (for example items that pre-render their previews). Cached on real
+/// terminals to keep preview construction free of repeated ioctls.
+#[cfg(not(test))]
+pub(crate) fn fallback_preview_columns() -> usize {
+    let cached = FALLBACK_PREVIEW_COLUMNS.load(Ordering::Relaxed);
+    if cached > 0 {
+        return cached;
+    }
+    let columns = estimated_preview_columns(get_terminal_dimensions(), true);
+    FALLBACK_PREVIEW_COLUMNS.store(columns, Ordering::Relaxed);
+    columns
+}
+
+#[cfg(test)]
+pub(crate) fn fallback_preview_columns() -> usize {
+    estimated_preview_columns(get_terminal_dimensions(), true)
+}
+
+pub(crate) fn refresh_fallback_preview_columns(dimensions: Option<(u16, u16)>) {
+    #[cfg(not(test))]
+    FALLBACK_PREVIEW_COLUMNS.store(
+        estimated_preview_columns(dimensions, true),
+        Ordering::Relaxed,
+    );
+    #[cfg(test)]
+    let _ = dimensions;
 }
 
 /// Get the responsive layout settings based on terminal dimensions.
@@ -61,20 +159,28 @@ pub(crate) fn get_responsive_layout() -> ResponsiveLayout {
 
 fn responsive_layout_for_dimensions(dimensions: Option<(u16, u16)>) -> ResponsiveLayout {
     if let Some((cols, rows)) = dimensions {
-        let ratio = cols as f32 / rows as f32;
-        // Use bottom if: too narrow (<60 cols) OR aspect ratio <2:1
-        if cols < 60 || ratio < 2.0 {
-            ResponsiveLayout {
-                preview_window: "--preview-window=down:50%:wrap-word",
-                margin: "2%,2%", // Minimal vertical margins for stacked layout
-                list_width: usize::from(cols).saturating_sub(4),
-            }
-        } else {
-            ResponsiveLayout {
-                preview_window: "--preview-window=right:50%:wrap-word",
-                margin: "10%,2%", // More vertical margin when side-by-side layout allows it
-                list_width: usize::from(cols / 2).saturating_sub(4),
-            }
+        let cols_usize = usize::from(cols);
+        let (preview_window, margin, list_width, preview_columns) =
+            if uses_stacked_preview(cols, rows) {
+                (
+                    "--preview-window=down:50%:wrap-word",
+                    "2%,2%", // Minimal vertical margins for stacked layout
+                    cols_usize.saturating_sub(4),
+                    stacked_preview_columns(cols_usize),
+                )
+            } else {
+                (
+                    "--preview-window=right:50%:wrap-word",
+                    "10%,2%", // More vertical margin when side-by-side layout allows it
+                    usize::from(cols / 2).saturating_sub(4),
+                    side_preview_columns(cols_usize),
+                )
+            };
+        ResponsiveLayout {
+            preview_window,
+            margin,
+            list_width,
+            preview_columns,
         }
     } else {
         // Fallback to down if terminal size can't be detected - safer for narrow terminals
@@ -82,6 +188,7 @@ fn responsive_layout_for_dimensions(dimensions: Option<(u16, u16)>) -> Responsiv
             preview_window: "--preview-window=down:50%:wrap-word",
             margin: "2%,2%",
             list_width: 76,
+            preview_columns: DEFAULT_PREVIEW_COLUMNS,
         }
     }
 }
@@ -535,6 +642,7 @@ mod tests {
             "--preview-window=down:50%:wrap-word"
         );
         assert_eq!(stacked.list_width, 76);
+        assert_eq!(stacked.preview_columns, 71);
 
         let side_by_side = responsive_layout_for_dimensions(Some((160, 40)));
         assert_eq!(
@@ -542,9 +650,33 @@ mod tests {
             "--preview-window=right:50%:wrap-word"
         );
         assert_eq!(side_by_side.list_width, 76);
+        assert_eq!(side_by_side.preview_columns, 72);
 
         let fallback = responsive_layout_for_dimensions(None);
         assert_eq!(fallback.list_width, 76);
+        assert_eq!(fallback.preview_columns, 80);
+    }
+
+    #[test]
+    fn preview_column_estimate_matches_fzf_pane_geometry() {
+        // Stacked preview: full content band minus left border and scrollbar.
+        assert_eq!(
+            responsive_layout_for_dimensions(Some((70, 40))).preview_columns,
+            61
+        );
+        assert_eq!(
+            responsive_layout_for_dimensions(Some((50, 24))).preview_columns,
+            41
+        );
+
+        // Side-by-side preview: half the band minus the same chrome.
+        assert_eq!(
+            responsive_layout_for_dimensions(Some((128, 30))).preview_columns,
+            57
+        );
+        assert_eq!(estimated_preview_columns(Some((80, 24)), false), 34);
+        assert_eq!(estimated_preview_columns(Some((160, 40)), false), 72);
+        assert_eq!(estimated_preview_columns(None, false), 80);
     }
 
     #[test]

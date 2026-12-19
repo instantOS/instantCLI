@@ -185,6 +185,16 @@ pub(super) fn configure_wrapper_tail(
     }
 }
 
+/// Scope the estimated preview pane width while parent-rendered previews are
+/// built for this menu. Child preview processes keep using the exact
+/// `FZF_PREVIEW_COLUMNS` exported by fzf.
+pub(super) fn preview_width_guard(shared: &SharedConfig) -> crate::ui::preview::PreviewWidthGuard {
+    let dimensions = super::utils::get_terminal_dimensions();
+    super::utils::refresh_fallback_preview_columns(dimensions);
+    let columns = super::utils::estimated_preview_columns(dimensions, shared.responsive_layout);
+    crate::ui::preview::PreviewWidthGuard::set(columns)
+}
+
 /// Spawn fzf with piped stdio, registered with the menu server for
 /// cancellation when the scratchpad becomes invisible. The returned
 /// [`TrackedChild`] unregisters (and kills, if still running) on drop, so
@@ -371,6 +381,7 @@ impl FzfWrapper {
             return Ok(DialogOutcome::Cancelled);
         }
 
+        let _preview_width = preview_width_guard(&shared);
         let item_map = build_item_map(&items);
         let separator_mode = items.iter().any(|item| !item.fzf_is_selectable());
         let cursor_position = if separator_mode {
@@ -584,6 +595,7 @@ impl FzfWrapper {
             ));
         }
 
+        let _preview_width = preview_width_guard(&shared);
         let item_map = build_item_map(&initial_items);
         let separator_mode = initial_items.iter().any(|item| !item.fzf_is_selectable());
         let cursor_position = if separator_mode {

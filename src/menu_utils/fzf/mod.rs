@@ -38,6 +38,7 @@ pub use types::{
     FzfSelectable, GamepadButton, Header, MenuItem, MenuKey, MenuKeybind, MenuSelection,
     StreamingCommand, StreamingMenuItem, default_fzf_key,
 };
+pub(crate) use utils::fallback_preview_columns;
 
 // Re-export main user-facing types
 pub use wrapper::FzfWrapper;
