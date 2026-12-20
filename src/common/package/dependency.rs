@@ -68,10 +68,10 @@ impl Dependency {
     }
 
     fn get_best_package_for(&self, current_os: &OperatingSystem) -> Option<&PackageDefinition> {
-        let native_manager = current_os.native_package_manager();
-
-        // First pass: try native package manager
-        if let Some(manager) = native_manager {
+        // Native package managers cannot modify immutable systems reliably.
+        if !current_os.is_immutable()
+            && let Some(manager) = current_os.native_package_manager()
+        {
             for pkg in self.packages {
                 if pkg.manager == manager && pkg.applies_to(current_os) {
                     return Some(pkg);
@@ -79,7 +79,7 @@ impl Dependency {
             }
         }
 
-        // Second pass: try universal package managers in priority order
+        // Universal package managers in priority order.
         let mut universal_packages: Vec<_> = self
             .packages
             .iter()
@@ -96,16 +96,18 @@ impl Dependency {
     /// On immutable systems, filters out native package managers (pacman, apt, dnf, etc.)
     /// and only shows universal managers like Flatpak.
     pub fn install_hint(&self) -> String {
-        let os = OperatingSystem::detect();
+        self.install_hint_for(&OperatingSystem::detect())
+    }
+
+    fn install_hint_for(&self, os: &OperatingSystem) -> String {
         let is_immutable = os.is_immutable();
 
         let hints: Vec<String> = self
             .packages
             .iter()
             .filter(|p| {
-                // On immutable systems, only show universal package managers
                 if is_immutable {
-                    p.manager.is_universal()
+                    p.manager.is_universal() && p.manager.is_available()
                 } else {
                     true
                 }
@@ -114,8 +116,6 @@ impl Dependency {
             .collect();
 
         if hints.is_empty() {
-            // When hints are empty on immutable systems, return a simple message
-            // The UI layer will provide full context about immutable systems
             format!("Install `{}`", self.name)
         } else {
             format!("Try one of:\n{}", hints.join("\n"))
@@ -183,30 +183,8 @@ fn ensure_all_with(
         return Ok(InstallResult::AlreadyInstalled);
     }
 
-    // Check if running on an immutable system
-    let os = OperatingSystem::detect();
-    if os.is_immutable() {
-        let missing_deps: Vec<_> = deps
-            .iter()
-            .zip(&installed)
-            .filter(|(_, installed)| !**installed)
-            .map(|(dependency, _)| dependency)
-            .map(|d| (d.name, d.install_hint()))
-            .collect();
-
-        if missing_deps.is_empty() {
-            return Ok(InstallResult::AlreadyInstalled);
-        }
-
-        let (name, hint) = missing_deps.first().unwrap();
-        // Just return the hint - the UI layer will add context about immutable systems
-        return Ok(InstallResult::NotAvailable {
-            name: name.to_string(),
-            hint: hint.clone(),
-        });
-    }
-
-    // Build the batch
+    // Build the batch. On immutable systems get_best_package() skips native
+    // managers and selects available universal managers such as Flatpak.
     let mut batch = InstallBatch::new();
     let mut not_available = Vec::new();
 
@@ -366,9 +344,35 @@ mod tests {
 
     #[test]
     fn test_install_hint() {
-        let hint = TEST_DEPENDENCY.install_hint();
-        assert!(hint.contains("pacman -S test-pkg"));
-        assert!(hint.contains("apt install test-pkg"));
-        assert!(hint.contains("flatpak install flathub test-pkg"));
+        let mutable_hint = TEST_DEPENDENCY.install_hint_for(&OperatingSystem::Arch);
+        assert!(mutable_hint.contains("pacman -S test-pkg"));
+        assert!(mutable_hint.contains("apt install test-pkg"));
+        assert!(mutable_hint.contains("flatpak install flathub test-pkg"));
+
+        let immutable_hint = TEST_DEPENDENCY.install_hint_for(&OperatingSystem::SteamOS);
+        assert!(!immutable_hint.contains("pacman -S test-pkg"));
+        assert!(!immutable_hint.contains("apt install test-pkg"));
+    }
+
+    #[test]
+    fn immutable_systems_skip_native_package_candidates() {
+        static PACMAN_ONLY: &[PackageDefinition] =
+            &[PackageDefinition::new("test-pkg", PackageManager::Pacman)];
+        static DEPENDENCY: Dependency = Dependency {
+            name: "test-pkg",
+            packages: PACMAN_ONLY,
+            probes: &[],
+        };
+
+        assert!(
+            DEPENDENCY
+                .get_best_package_for(&OperatingSystem::SteamOS)
+                .is_none()
+        );
+        assert!(
+            DEPENDENCY
+                .get_best_package_for(&OperatingSystem::Bazzite)
+                .is_none()
+        );
     }
 }
