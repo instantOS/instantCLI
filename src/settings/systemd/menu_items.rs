@@ -573,7 +573,7 @@ pub fn launch_cockpit() -> Result<()> {
     use crate::menu_utils::FzfWrapper;
     use crate::settings::deps::COCKPIT_DEPS;
 
-    match ensure_all(COCKPIT_DEPS)? {
+    match ensure_all(COCKPIT_DEPS)?.result {
         InstallResult::Installed | InstallResult::AlreadyInstalled => {}
         _ => {
             println!("Cockpit launch cancelled.");

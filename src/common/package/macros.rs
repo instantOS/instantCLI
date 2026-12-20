@@ -39,9 +39,7 @@ macro_rules! dep {
                         $crate::common::package::PackageManager::Apk,
                     ),
                 ],
-                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds(
-                    $pkg,
-                )],
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds($pkg)],
             };
     };
 
@@ -62,9 +60,7 @@ macro_rules! dep {
                         distros: None,
                     },
                 ],
-                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds(
-                    $pkg,
-                )],
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds($pkg)],
             };
     };
 
@@ -85,9 +81,7 @@ macro_rules! dep {
                         distros: None,
                     },
                 ],
-                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds(
-                    $pkg,
-                )],
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds($pkg)],
             };
     };
 
@@ -108,9 +102,7 @@ macro_rules! dep {
                         distros: None,
                     },
                 ],
-                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds(
-                    $pacman,
-                )],
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds($pacman)],
             };
     };
 
@@ -131,9 +123,7 @@ macro_rules! dep {
                         distros: None,
                     },
                 ],
-                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds(
-                    $bin,
-                )],
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds($bin)],
             };
     };
 
@@ -159,9 +149,7 @@ macro_rules! dep {
                         distros: None,
                     },
                 ],
-                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds(
-                    $pkg,
-                )],
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds($pkg)],
             };
     };
 
@@ -182,9 +170,7 @@ macro_rules! dep {
                         distros: None,
                     },
                 ],
-                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds(
-                    $pacman,
-                )],
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds($pacman)],
             };
     };
 }

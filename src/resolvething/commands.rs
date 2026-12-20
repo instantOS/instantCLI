@@ -674,13 +674,13 @@ fn check_install_result(result: InstallResult, declined_msg: &str) -> Result<()>
 
 fn ensure_duplicate_dependencies() -> Result<()> {
     check_install_result(
-        ensure_all(&[&FZF, &FCLONES_DEP])?,
+        ensure_all(&[&FZF, &FCLONES_DEP])?.result,
         "dependency installation cancelled",
     )
 }
 
 fn ensure_menu_dependencies() -> Result<()> {
-    check_install_result(ensure_all(&[&FZF])?, "fzf installation cancelled")
+    check_install_result(ensure_all(&[&FZF])?.result, "fzf installation cancelled")
 }
 
 fn select_duplicate_keep(

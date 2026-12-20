@@ -286,7 +286,7 @@ fn ensure_game_synced(report: &SyncReport, game_name: &str, phase: &str) -> Resu
 fn run_launch_command(game: &LaunchableGame) -> Result<()> {
     println!("Running launch command for {}", game.name);
 
-    match ensure_all(dependencies_for_launch_command(&game.effective_command))? {
+    match ensure_all(dependencies_for_launch_command(&game.effective_command))?.result {
         InstallResult::Installed | InstallResult::AlreadyInstalled => {}
         InstallResult::Declined => return Err(anyhow!("umu-launcher installation cancelled")),
         InstallResult::NotAvailable { hint, .. } => {

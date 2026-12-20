@@ -349,8 +349,8 @@ pub static GEARLEVER: Dependency = Dependency {
         "it.mijorus.gearlever",
         PackageManager::Flatpak,
     )],
-    probes: &[DependencyProbe::CommandSucceeds {
-        program: "flatpak",
-        args: &["info", "it.mijorus.gearlever"],
+    probes: &[DependencyProbe::FlatpakApp {
+        app_id: "it.mijorus.gearlever",
+        command: None,
     }],
 };

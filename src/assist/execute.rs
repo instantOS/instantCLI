@@ -1,5 +1,5 @@
 use crate::assist::utils;
-use crate::common::package::{InstallResult, ensure_all};
+use crate::common::package::{EnsureOutcome, InstallResult, ensure_all};
 use crate::common::shell::shell_quote;
 use crate::ui::prelude::*;
 use anyhow::{Context, Result};
@@ -41,10 +41,7 @@ pub fn execute_assist(assist: &AssistAction, key_sequence: &str) -> Result<()> {
 }
 
 /// Install dependencies for the given assist using batched installation.
-pub fn install_dependencies_for_assist(assist: &AssistAction) -> Result<InstallResult> {
-    if assist.dependencies.is_empty() {
-        return Ok(InstallResult::AlreadyInstalled);
-    }
+pub fn install_dependencies_for_assist(assist: &AssistAction) -> Result<EnsureOutcome> {
     ensure_all(assist.dependencies)
 }
 
@@ -64,17 +61,17 @@ fn ensure_dependencies_ready(assist: &AssistAction, key_sequence: &str) -> Resul
         None,
     );
 
-    let result = if std::io::stdout().is_terminal() {
+    let outcome = if std::io::stdout().is_terminal() {
         install_dependencies_for_assist(assist)?
     } else if install_dependencies_via_terminal(assist, key_sequence)? {
-        InstallResult::Installed
+        EnsureOutcome::from_result(InstallResult::Installed)
     } else {
-        InstallResult::Failed {
+        EnsureOutcome::from_result(InstallResult::Failed {
             reason: "Terminal installation failed".to_string(),
-        }
+        })
     };
 
-    match result {
+    match &outcome.result {
         InstallResult::AlreadyInstalled | InstallResult::Installed => {
             if assist.dependencies.iter().all(|d| d.is_installed()) {
                 Ok(true)

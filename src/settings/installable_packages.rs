@@ -213,7 +213,9 @@ pub static ADWAITA_DARK: Dependency = Dependency {
         PackageDefinition::new("gnome-themes-extra", PackageManager::Pacman),
         PackageDefinition::new("gnome-themes-extra", PackageManager::Apt),
     ],
-    probes: &[DependencyProbe::FileExists("/usr/share/themes/Adwaita-dark")],
+    probes: &[DependencyProbe::FileExists(
+        "/usr/share/themes/Adwaita-dark",
+    )],
 };
 
 pub static ADW_GTK_THEME: Dependency = Dependency {
@@ -223,7 +225,9 @@ pub static ADW_GTK_THEME: Dependency = Dependency {
         PackageDefinition::new("adw-gtk-theme", PackageManager::Pacman),
         PackageDefinition::new("adw-gtk-theme", PackageManager::Apt),
     ],
-    probes: &[DependencyProbe::FileExists("/usr/share/themes/adw-gtk3-dark")],
+    probes: &[DependencyProbe::FileExists(
+        "/usr/share/themes/adw-gtk3-dark",
+    )],
 };
 
 pub static MATERIA_THEME: Dependency = Dependency {
@@ -655,7 +659,7 @@ pub fn show_install_more_menu(category_name: &str, apps: &[InstallableApp]) -> R
             }
 
             let deps: Vec<_> = item.app.deps.to_vec();
-            match ensure_all(&deps)? {
+            match ensure_all(&deps)?.result {
                 InstallResult::Installed | InstallResult::AlreadyInstalled => Ok(true),
                 InstallResult::Declined => Ok(false),
                 InstallResult::NotAvailable { name, hint } => {

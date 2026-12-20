@@ -28,7 +28,7 @@ const DEFAULT_FOLDER: &str = "instant-games";
 /// Choose a restic URL without creating a folder or probing repository existence.
 /// Escaping a selection/input dialog or declining installation cancels setup.
 pub(super) fn choose_repository() -> Result<Option<String>> {
-    match ensure_all(&[&RCLONE])? {
+    match ensure_all(&[&RCLONE])?.result {
         InstallResult::AlreadyInstalled | InstallResult::Installed => {}
         InstallResult::Declined => return Ok(None),
         InstallResult::NotAvailable { name, hint } => bail!("{name} is required. {hint}"),

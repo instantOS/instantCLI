@@ -85,7 +85,7 @@ impl DoctorCheck for PacmanCacheCheck {
         // paccache is part of pacman-contrib. Install it on demand so the
         // doctor does not require pacman-contrib just to open.
         if which::which("paccache").is_err() {
-            match ensure_all(&[&PACMAN_CONTRIB])? {
+            match ensure_all(&[&PACMAN_CONTRIB])?.result {
                 InstallResult::Installed | InstallResult::AlreadyInstalled => {}
                 _ => return Err(anyhow::anyhow!("pacman-contrib installation cancelled")),
             }
@@ -648,7 +648,7 @@ impl DoctorCheck for SmartHealthCheck {
 
         // Install smartmontools using the standard ensure_all() flow if not installed
         if !SMARTMONTOOLS.is_installed() {
-            match ensure_all(&[&SMARTMONTOOLS])? {
+            match ensure_all(&[&SMARTMONTOOLS])?.result {
                 InstallResult::Installed | InstallResult::AlreadyInstalled => {}
                 _ => return Err(anyhow::anyhow!("smartmontools installation cancelled")),
             }

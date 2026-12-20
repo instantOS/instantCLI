@@ -22,8 +22,9 @@ mod pacman_local_db;
 mod removal;
 mod transaction;
 
+pub use crate::common::requirements::ResolvedCommand;
 pub use definition::PackageDefinition;
-pub use dependency::{Dependency, InstallResult, ensure_all, ensure_all_auto};
+pub use dependency::{Dependency, EnsureOutcome, InstallResult, ensure_all, ensure_all_auto};
 pub use install::{install_package_names, uninstall_packages};
 pub use manager::{PackageManager, detect_aur_helper};
 pub(crate) use pacman_local_db::{PacmanInstalledPackage, pacman_installed_packages};

@@ -1,5 +1,5 @@
 use crate::common::deps::DELTA;
-use crate::common::package::InstallResult;
+use crate::common::package::{InstallResult, ResolvedCommand};
 use crate::dot::config::DotfileConfig;
 use crate::dot::git::status::get_dotfile_status;
 use crate::dot::git::{get_dotfile_dir_name, get_repo_name_for_dotfile, status::DotFileStatus};
@@ -9,7 +9,6 @@ use colored::*;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub fn diff_all(
     cfg: &DotfileConfig,
@@ -212,17 +211,20 @@ pub fn show_all_diffs(
 }
 
 fn show_dotfile_diff(dotfile: &crate::dot::Dotfile) -> Result<()> {
-    match DELTA.ensure()? {
-        InstallResult::Installed | InstallResult::AlreadyInstalled => show_delta_diff(dotfile)?,
+    let outcome = DELTA.ensure()?;
+    match &outcome.result {
+        InstallResult::Installed | InstallResult::AlreadyInstalled => {}
         InstallResult::Declined => anyhow::bail!("delta installation cancelled"),
         InstallResult::NotAvailable { hint, .. } => anyhow::bail!("missing dependency: {hint}"),
         InstallResult::Failed { reason } => anyhow::bail!("delta installation failed: {reason}"),
     }
-
-    Ok(())
+    let delta = outcome
+        .command(&DELTA)
+        .ok_or_else(|| anyhow::anyhow!("delta dependency did not resolve a command"))?;
+    show_delta_diff(dotfile, delta)
 }
 
-fn show_delta_diff(dotfile: &crate::dot::Dotfile) -> Result<()> {
+fn show_delta_diff(dotfile: &crate::dot::Dotfile, delta: &ResolvedCommand) -> Result<()> {
     if !dotfile.source_path.exists() && !dotfile.target_path.exists() {
         println!("  {}", "Both source and target files are missing".red());
         return Ok(());
@@ -296,7 +298,8 @@ fn show_delta_diff(dotfile: &crate::dot::Dotfile) -> Result<()> {
     }
 
     // Use delta for direct file comparison (not git mode)
-    let mut child = Command::new("delta")
+    let mut child = delta
+        .command()
         .arg(source_for_diff)
         .arg(&dotfile.target_path)
         .stdout(std::process::Stdio::piped())

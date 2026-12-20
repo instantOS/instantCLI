@@ -26,7 +26,7 @@ pub(crate) fn prepare() -> Result<bool> {
     if rclone::repository_remote(&repository)?.is_some() {
         dependencies.push(&rclone::RCLONE);
     }
-    match ensure_all(&dependencies)? {
+    match ensure_all(&dependencies)?.result {
         InstallResult::AlreadyInstalled | InstallResult::Installed => {}
         InstallResult::Declined => return Ok(false),
         InstallResult::NotAvailable { name, hint } => {

@@ -314,9 +314,9 @@ pub static KOOHA: Dependency = Dependency {
         "io.github.seadve.Kooha",
         PackageManager::Flatpak,
     )],
-    probes: &[DependencyProbe::CommandSucceeds {
-        program: "flatpak",
-        args: &["info", "io.github.seadve.Kooha"],
+    probes: &[DependencyProbe::FlatpakApp {
+        app_id: "io.github.seadve.Kooha",
+        command: None,
     }],
 };
 

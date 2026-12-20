@@ -51,7 +51,7 @@ impl UmuBuilder {
         };
 
         if matches!(runner, WineRunner::UmuRun) {
-            match ensure_all(super::deps::dependencies_for_wine_runner(runner))? {
+            match ensure_all(super::deps::dependencies_for_wine_runner(runner))?.result {
                 InstallResult::Installed | InstallResult::AlreadyInstalled => {}
                 InstallResult::Declined => return Ok(None),
                 InstallResult::NotAvailable { hint, .. } => {

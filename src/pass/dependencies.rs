@@ -24,7 +24,7 @@ pub(super) fn ensure_otp_dependency() -> Result<()> {
 }
 
 fn ensure_dependencies(deps: &[&'static Dependency], label: &str) -> Result<()> {
-    match ensure_all(deps)? {
+    match ensure_all(deps)?.result {
         InstallResult::Installed | InstallResult::AlreadyInstalled => Ok(()),
         InstallResult::Declined => Err(anyhow!("{label} installation cancelled")),
         InstallResult::NotAvailable { hint, .. } => {

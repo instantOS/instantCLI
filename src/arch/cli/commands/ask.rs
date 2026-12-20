@@ -192,7 +192,7 @@ fn install_live_iso_dependencies(linux_variant: ArchLinuxVariant) -> Result<()> 
     }
 
     println!("Detected live ISO environment.");
-    match crate::common::package::ensure_all_auto(&required_dependencies(linux_variant))? {
+    match crate::common::package::ensure_all_auto(&required_dependencies(linux_variant))?.result {
         crate::common::package::InstallResult::AlreadyInstalled
         | crate::common::package::InstallResult::Installed => Ok(()),
         other => bail!("Could not install the installer's prerequisites: {other:?}"),
@@ -237,7 +237,7 @@ fn preflight_dependencies(
             profile.label()
         );
     }
-    match crate::common::package::ensure_all(&missing)? {
+    match crate::common::package::ensure_all(&missing)?.result {
         crate::common::package::InstallResult::AlreadyInstalled
         | crate::common::package::InstallResult::Installed => Ok(()),
         crate::common::package::InstallResult::Declined => bail!(
