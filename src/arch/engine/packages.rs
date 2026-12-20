@@ -118,7 +118,7 @@ fn collect_extended_packages(inputs: &InstallInputs, system: &SystemConfiguratio
         system
             .services()
             .daemon_packages()
-            .map(|package| package.package_name.to_owned()),
+            .map(|package| package.package_name().to_owned()),
     );
     // The utilities are useful even where native guest-service activation is unavailable.
     if linux_variant.is_artix() && inputs.system_info.vm_type.as_deref() == Some("oracle") {

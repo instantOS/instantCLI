@@ -28,7 +28,7 @@ use super::cli::DebugCommands;
 
 /// Ensure restic is available, prompting for installation if needed
 fn ensure_restic_available() -> Result<()> {
-    match ensure_all(&[&RESTIC])? {
+    match ensure_all(&[&RESTIC])?.result {
         InstallResult::Installed | InstallResult::AlreadyInstalled => {
             super::utils::validation::check_restic_availability()
         }

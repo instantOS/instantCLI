@@ -4,23 +4,21 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::common::package::{
-    Dependency, InstallResult, PackageDefinition, PackageManager, ensure_all,
-};
-use crate::common::requirements::InstallTest;
+use crate::common::package::{Dependency, InstallResult, PackageDefinition, ensure_all};
+use crate::common::requirements::DependencyProbe;
 use crate::menu_utils::{DialogOutcome, FzfSelectable, FzfWrapper, HeaderBuilder};
 use crate::ui::nerd_font::NerdFont;
 
 pub(super) static RCLONE: Dependency = Dependency {
     name: "rclone",
     packages: &[
-        PackageDefinition::new("rclone", PackageManager::Apk),
-        PackageDefinition::new("rclone", PackageManager::Pacman),
-        PackageDefinition::new("rclone", PackageManager::Apt),
-        PackageDefinition::new("rclone", PackageManager::Dnf),
-        PackageDefinition::new("rclone", PackageManager::Zypper),
+        PackageDefinition::apk("rclone"),
+        PackageDefinition::pacman("rclone"),
+        PackageDefinition::apt("rclone"),
+        PackageDefinition::dnf("rclone"),
+        PackageDefinition::zypper("rclone"),
     ],
-    tests: &[InstallTest::WhichSucceeds("rclone")],
+    probes: &[DependencyProbe::WhichSucceeds("rclone")],
 };
 
 const DEFAULT_FOLDER: &str = "instant-games";
@@ -28,7 +26,7 @@ const DEFAULT_FOLDER: &str = "instant-games";
 /// Choose a restic URL without creating a folder or probing repository existence.
 /// Escaping a selection/input dialog or declining installation cancels setup.
 pub(super) fn choose_repository() -> Result<Option<String>> {
-    match ensure_all(&[&RCLONE])? {
+    match ensure_all(&[&RCLONE])?.result {
         InstallResult::AlreadyInstalled | InstallResult::Installed => {}
         InstallResult::Declined => return Ok(None),
         InstallResult::NotAvailable { name, hint } => bail!("{name} is required. {hint}"),

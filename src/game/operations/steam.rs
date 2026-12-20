@@ -6,6 +6,7 @@ use crate::ui::nerd_font::NerdFont;
 
 #[derive(Debug, Clone)]
 pub struct SteamShortcut {
+    pub app_id: Option<u32>,
     pub app_name: String,
     pub exe: String,
     pub start_dir: String,
@@ -25,6 +26,7 @@ pub struct SteamShortcut {
 impl SteamShortcut {
     fn new(app_name: &str, exe: &str, start_dir: &str, launch_options: &str) -> Self {
         Self {
+            app_id: None,
             app_name: app_name.to_string(),
             exe: exe.to_string(),
             start_dir: start_dir.to_string(),
@@ -44,6 +46,15 @@ impl SteamShortcut {
 
     pub fn compute_app_id(&self) -> u32 {
         compute_shortcut_app_id_from_values(&self.exe, &self.app_name)
+    }
+
+    /// Steam stores an explicit app ID for shortcuts once it has sanitized
+    /// them. Prefer that value over the legacy CRC32 formula so prefix
+    /// lookup keeps matching compatdata directories.
+    pub fn effective_app_id(&self) -> u32 {
+        self.app_id
+            .filter(|app_id| *app_id != 0)
+            .unwrap_or_else(|| self.compute_app_id())
     }
 }
 
@@ -214,6 +225,7 @@ fn parse_shortcuts_vdf(data: &[u8]) -> Result<Vec<SteamShortcut>> {
                     pos += 4;
 
                     match field_name.to_lowercase().as_str() {
+                        "appid" => shortcut.app_id = (value != 0).then_some(value),
                         "ishidden" => shortcut.is_hidden = value,
                         "allowdesktopconfig" => shortcut.allow_desktop_config = value,
                         "allowoverlay" => shortcut.allow_overlay = value,
@@ -313,6 +325,7 @@ fn write_shortcuts_vdf(shortcuts: &[SteamShortcut]) -> Vec<u8> {
         buf.extend_from_slice(i.to_string().as_bytes());
         buf.push(0x00);
 
+        write_vdf_int(&mut buf, "appid", shortcut.effective_app_id());
         write_vdf_string(&mut buf, "AppName", &shortcut.app_name);
         write_vdf_string(&mut buf, "exe", &shortcut.exe);
         write_vdf_string(&mut buf, "StartDir", &shortcut.start_dir);
@@ -688,6 +701,21 @@ mod tests {
         assert_eq!(parsed[0].allow_overlay, 0);
         assert_eq!(parsed[0].allow_desktop_config, 1);
         assert_eq!(parsed[0].tags, vec!["tag1", "tag2"]);
+        assert_eq!(parsed[0].app_id, Some(parsed[0].compute_app_id()));
+    }
+
+    #[test]
+    fn roundtrip_preserves_explicit_shortcut_app_id() {
+        let mut shortcut =
+            SteamShortcut::new("Guacamelee! 2", "\"/games/Game64.exe\"", "/games", "");
+        shortcut.app_id = Some(3_109_391_012);
+
+        let data = write_shortcuts_vdf(&[shortcut.clone()]);
+        let parsed = parse_shortcuts_vdf(&data).unwrap();
+
+        assert_eq!(parsed[0].app_id, Some(3_109_391_012));
+        assert_eq!(parsed[0].effective_app_id(), 3_109_391_012);
+        assert_ne!(parsed[0].effective_app_id(), shortcut.compute_app_id());
     }
 
     #[test]

@@ -29,7 +29,7 @@ const ALTERNATIVE_RECOMMENDED_LINE: &str = "hosts: mymachines resolve [!UNAVAIL=
 const LEGACY_HOSTS_PATTERNS: &[&str] = &["hosts:", " mdns"];
 
 pub fn ensure_printer_packages(ctx: &mut SettingsContext) -> Result<bool> {
-    match ensure_all(PRINTER_DEPS)? {
+    match ensure_all(PRINTER_DEPS)?.result {
         InstallResult::Installed | InstallResult::AlreadyInstalled => Ok(true),
         _ => {
             ctx.emit_info(

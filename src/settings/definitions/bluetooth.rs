@@ -69,7 +69,7 @@ impl Setting for BluetoothService {
                 }
             }
 
-            match ensure_all(&[&BLUEZ, &BLUEZ_UTILS])? {
+            match ensure_all(&[&BLUEZ, &BLUEZ_UTILS])?.result {
                 InstallResult::Installed | InstallResult::AlreadyInstalled => Ok(true),
                 _ => Ok(false),
             }

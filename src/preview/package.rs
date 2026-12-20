@@ -5,7 +5,7 @@ use duct::cmd;
 use std::collections::HashSet;
 
 use crate::common::distro::OperatingSystem;
-use crate::common::package::{PackageManager, detect_aur_helper, removal_cascade};
+use crate::common::package::{PackageManager, detect_aur_helper, mise_binary, removal_cascade};
 use crate::ui::catppuccin::colors;
 use crate::ui::nerd_font::NerdFont;
 use crate::ui::preview::PreviewWriter;
@@ -78,6 +78,10 @@ fn is_package_installed(manager: PackageManager, package: &str) -> bool {
                 })
             })
             .unwrap_or(false),
+        // MISE tools are resolved through the tool manager itself.
+        PackageManager::Mise => {
+            mise_binary().is_some_and(|mise| status_ok(Command::new(mise).args(["which", package])))
+        }
     }
 }
 
@@ -203,6 +207,7 @@ fn render_for_manager(
         PackageManager::Flatpak => render_flatpak_impl(package, preview),
         PackageManager::Aur => render_aur_impl(package, preview),
         PackageManager::Cargo => render_cargo_impl(package, preview),
+        PackageManager::Mise => render_mise_impl(package, preview),
     }
 }
 
@@ -925,6 +930,17 @@ pub(crate) fn render_aur_impl(package: &str, preview: &mut PreviewWriter) -> Res
         }
     }
 
+    Ok(())
+}
+
+pub(crate) fn render_mise_impl(package: &str, preview: &mut PreviewWriter) -> Result<()> {
+    preview
+        .header(NerdFont::Package, package)
+        .line(colors::BLUE, None, "Mise Tool");
+    render_install_status(PackageManager::Mise, package, preview);
+    preview
+        .blank()
+        .subtext("Mise tools are managed with `mise use -g`");
     Ok(())
 }
 

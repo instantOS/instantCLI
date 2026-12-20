@@ -35,7 +35,7 @@ fn ensure_requirements(setting: &'static dyn Setting) -> Result<RequirementsResu
 
     // Batch install any missing dependencies
     if !required_deps.is_empty() {
-        match ensure_all(&required_deps)? {
+        match ensure_all(&required_deps)?.result {
             InstallResult::Installed | InstallResult::AlreadyInstalled => {}
             InstallResult::Declined => {
                 return Ok(RequirementsResult::Declined);

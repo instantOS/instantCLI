@@ -131,7 +131,7 @@ fn is_lock_contention(manager: PackageManager, code: Option<i32>, diagnostics: &
             PackageManager::Snap => line.contains("change in progress"),
             // These normally wait internally. Only classify an actual failure
             // to take a lock, never a progress message saying it is waiting.
-            PackageManager::Flatpak | PackageManager::Cargo => {
+            PackageManager::Flatpak | PackageManager::Cargo | PackageManager::Mise => {
                 line.contains("lock")
                     && (line.contains("resource temporarily unavailable")
                         || line.contains("would block"))
@@ -199,6 +199,11 @@ mod tests {
                 101,
                 "failed to lock file: Resource temporarily unavailable",
             ),
+            (
+                PackageManager::Mise,
+                1,
+                "failed to lock file: Resource temporarily unavailable",
+            ),
         ] {
             assert!(
                 is_lock_contention(manager, Some(code), message),
@@ -220,6 +225,7 @@ mod tests {
             PackageManager::Snap,
             PackageManager::Flatpak,
             PackageManager::Cargo,
+            PackageManager::Mise,
         ] {
             for message in [
                 "Unable to lock database: Permission denied",

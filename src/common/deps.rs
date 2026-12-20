@@ -3,8 +3,8 @@
 //! This module provides Dependency definitions for packages used across
 //! multiple modules (arch installer, game saves, doctor checks, etc.)
 
-use crate::common::package::{Dependency, PackageDefinition, PackageManager};
-use crate::common::requirements::InstallTest;
+use crate::common::package::{Dependency, MiseBackend, MiseTool, PackageDefinition};
+use crate::common::requirements::DependencyProbe;
 
 // =============================================================================
 // Core CLI Dependencies
@@ -13,63 +13,63 @@ use crate::common::requirements::InstallTest;
 pub static FZF: Dependency = Dependency {
     name: "fzf",
     packages: &[
-        PackageDefinition::new("fzf", PackageManager::Pacman),
-        PackageDefinition::new("fzf", PackageManager::Apk),
-        PackageDefinition::new("fzf", PackageManager::Apt),
+        PackageDefinition::pacman("fzf"),
+        PackageDefinition::apk("fzf"),
+        PackageDefinition::apt("fzf"),
     ],
-    tests: &[InstallTest::WhichSucceeds("fzf")],
+    probes: &[DependencyProbe::WhichSucceeds("fzf")],
 };
 
 pub static GIT: Dependency = Dependency {
     name: "git",
     packages: &[
-        PackageDefinition::new("git", PackageManager::Pacman),
-        PackageDefinition::new("git", PackageManager::Apk),
-        PackageDefinition::new("git", PackageManager::Apt),
+        PackageDefinition::pacman("git"),
+        PackageDefinition::apk("git"),
+        PackageDefinition::apt("git"),
     ],
-    tests: &[InstallTest::WhichSucceeds("git")],
+    probes: &[DependencyProbe::WhichSucceeds("git")],
 };
 
 pub static DELTA: Dependency = Dependency {
     name: "delta",
     packages: &[
-        PackageDefinition::new("git-delta", PackageManager::Pacman),
-        PackageDefinition::new("delta", PackageManager::Apk),
-        PackageDefinition::new("git-delta", PackageManager::Apt),
-        PackageDefinition::new("git-delta", PackageManager::Dnf),
-        PackageDefinition::new("git-delta", PackageManager::Cargo),
+        PackageDefinition::pacman("git-delta"),
+        PackageDefinition::apk("delta"),
+        PackageDefinition::apt("git-delta"),
+        PackageDefinition::dnf("git-delta"),
+        PackageDefinition::cargo("git-delta"),
     ],
-    tests: &[InstallTest::WhichSucceeds("delta")],
+    probes: &[DependencyProbe::WhichSucceeds("delta")],
 };
 
 pub static GUM: Dependency = Dependency {
     name: "gum",
     packages: &[
-        PackageDefinition::new("gum", PackageManager::Pacman),
-        PackageDefinition::new("gum", PackageManager::Apk),
+        PackageDefinition::pacman("gum"),
+        PackageDefinition::apk("gum"),
     ],
-    tests: &[InstallTest::WhichSucceeds("gum")],
+    probes: &[DependencyProbe::WhichSucceeds("gum")],
 };
 
 pub static CFDISK: Dependency = Dependency {
     name: "cfdisk",
     packages: &[
-        PackageDefinition::new("cfdisk", PackageManager::Apk),
-        PackageDefinition::new("util-linux", PackageManager::Pacman),
-        PackageDefinition::new("fdisk", PackageManager::Apt),
+        PackageDefinition::apk("cfdisk"),
+        PackageDefinition::pacman("util-linux"),
+        PackageDefinition::apt("fdisk"),
     ],
-    tests: &[InstallTest::WhichSucceeds("cfdisk")],
+    probes: &[DependencyProbe::WhichSucceeds("cfdisk")],
 };
 
 /// btrfs formatting and subvolume tools used by the Arch installer.
 pub static BTRFS_PROGS: Dependency = Dependency {
     name: "btrfs-progs",
     packages: &[
-        PackageDefinition::new("btrfs-progs", PackageManager::Apk),
-        PackageDefinition::new("btrfs-progs", PackageManager::Pacman),
-        PackageDefinition::new("btrfs-progs", PackageManager::Apt),
+        PackageDefinition::apk("btrfs-progs"),
+        PackageDefinition::pacman("btrfs-progs"),
+        PackageDefinition::apt("btrfs-progs"),
     ],
-    tests: &[InstallTest::WhichSucceeds("mkfs.btrfs")],
+    probes: &[DependencyProbe::WhichSucceeds("mkfs.btrfs")],
 };
 
 /// NTFS userspace utilities (mkntfs, ntfsresize, ...).
@@ -80,11 +80,11 @@ pub static BTRFS_PROGS: Dependency = Dependency {
 pub static NTFSPROGS: Dependency = Dependency {
     name: "ntfsprogs",
     packages: &[
-        PackageDefinition::new("ntfs-3g-progs", PackageManager::Apk),
-        PackageDefinition::new("ntfsprogs", PackageManager::Pacman),
-        PackageDefinition::new("ntfsprogs", PackageManager::Apt),
+        PackageDefinition::apk("ntfs-3g-progs"),
+        PackageDefinition::pacman("ntfsprogs"),
+        PackageDefinition::apt("ntfsprogs"),
     ],
-    tests: &[InstallTest::WhichSucceeds("ntfsresize")],
+    probes: &[DependencyProbe::WhichSucceeds("ntfsresize")],
 };
 
 /// NTFS FUSE driver, for mounting existing Windows NTFS partitions during
@@ -92,11 +92,11 @@ pub static NTFSPROGS: Dependency = Dependency {
 pub static NTFS_3G: Dependency = Dependency {
     name: "ntfs-3g",
     packages: &[
-        PackageDefinition::new("ntfs-3g", PackageManager::Apk),
-        PackageDefinition::new("ntfs-3g", PackageManager::Pacman),
-        PackageDefinition::new("ntfs-3g", PackageManager::Apt),
+        PackageDefinition::apk("ntfs-3g"),
+        PackageDefinition::pacman("ntfs-3g"),
+        PackageDefinition::apt("ntfs-3g"),
     ],
-    tests: &[InstallTest::WhichSucceeds("ntfs-3g")],
+    probes: &[DependencyProbe::WhichSucceeds("ntfs-3g")],
 };
 
 /// The Arch installation toolchain: `pacstrap`, `arch-chroot` and `genfstab`.
@@ -110,14 +110,14 @@ pub static NTFS_3G: Dependency = Dependency {
 pub static ARCH_INSTALL_SCRIPTS: Dependency = Dependency {
     name: "arch-install-scripts",
     packages: &[
-        PackageDefinition::new("arch-install-scripts", PackageManager::Apk),
-        PackageDefinition::new("arch-install-scripts", PackageManager::Pacman),
-        PackageDefinition::new("arch-install-scripts", PackageManager::Apt),
+        PackageDefinition::apk("arch-install-scripts"),
+        PackageDefinition::pacman("arch-install-scripts"),
+        PackageDefinition::apt("arch-install-scripts"),
     ],
-    tests: &[
-        InstallTest::WhichSucceeds("pacstrap"),
-        InstallTest::WhichSucceeds("arch-chroot"),
-        InstallTest::WhichSucceeds("genfstab"),
+    probes: &[
+        DependencyProbe::WhichSucceeds("pacstrap"),
+        DependencyProbe::WhichSucceeds("arch-chroot"),
+        DependencyProbe::WhichSucceeds("genfstab"),
     ],
 };
 
@@ -130,14 +130,11 @@ pub static ARCH_INSTALL_SCRIPTS: Dependency = Dependency {
 /// [`ARCH_INSTALL_SCRIPTS`] applies.
 pub static ARTOOLS_BASE: Dependency = Dependency {
     name: "artools-base",
-    packages: &[PackageDefinition::new(
-        "artools-base",
-        PackageManager::Pacman,
-    )],
-    tests: &[
-        InstallTest::WhichSucceeds("basestrap"),
-        InstallTest::WhichSucceeds("artix-chroot"),
-        InstallTest::WhichSucceeds("fstabgen"),
+    packages: &[PackageDefinition::pacman("artools-base")],
+    probes: &[
+        DependencyProbe::WhichSucceeds("basestrap"),
+        DependencyProbe::WhichSucceeds("artix-chroot"),
+        DependencyProbe::WhichSucceeds("fstabgen"),
     ],
 };
 
@@ -148,10 +145,10 @@ pub static ARTOOLS_BASE: Dependency = Dependency {
 pub static TOPGRADE: Dependency = Dependency {
     name: "topgrade",
     packages: &[
-        PackageDefinition::new("topgrade", PackageManager::Pacman),
-        PackageDefinition::new("topgrade", PackageManager::Apk),
+        PackageDefinition::pacman("topgrade"),
+        PackageDefinition::apk("topgrade"),
     ],
-    tests: &[InstallTest::WhichSucceeds("topgrade")],
+    probes: &[DependencyProbe::WhichSucceeds("topgrade")],
 };
 
 // =============================================================================
@@ -161,21 +158,35 @@ pub static TOPGRADE: Dependency = Dependency {
 pub static RESTIC: Dependency = Dependency {
     name: "restic",
     packages: &[
-        PackageDefinition::new("restic", PackageManager::Pacman),
-        PackageDefinition::new("restic", PackageManager::Apk),
-        PackageDefinition::new("restic", PackageManager::Apt),
+        PackageDefinition::pacman("restic"),
+        PackageDefinition::apk("restic"),
+        PackageDefinition::apt("restic"),
     ],
-    tests: &[InstallTest::WhichSucceeds("restic")],
+    probes: &[DependencyProbe::WhichSucceeds("restic")],
 };
 
 pub static UMU_LAUNCHER: Dependency = Dependency {
     name: "umu-launcher",
     packages: &[
-        PackageDefinition::new("umu-launcher", PackageManager::Pacman),
-        PackageDefinition::new("umu-launcher", PackageManager::Dnf),
-        PackageDefinition::new("umu-launcher", PackageManager::Aur),
+        PackageDefinition::pacman("umu-launcher"),
+        PackageDefinition::dnf("umu-launcher"),
+        PackageDefinition::mise(
+            MiseTool::new(
+                "umu-launcher",
+                MiseBackend::Github {
+                    repo: "Open-Wine-Components/umu-launcher",
+                    asset_pattern: Some("umu-launcher-*-zipapp.tar"),
+                },
+                "1.4.4",
+            )
+            .with_bin_path("umu"),
+        ),
+        PackageDefinition::aur("umu-launcher"),
     ],
-    tests: &[InstallTest::WhichSucceeds("umu-run")],
+    probes: &[
+        DependencyProbe::WhichSucceeds("umu-run"),
+        DependencyProbe::MiseTool { binary: "umu-run" },
+    ],
 };
 
 // =============================================================================
@@ -184,36 +195,34 @@ pub static UMU_LAUNCHER: Dependency = Dependency {
 
 pub static PACMAN_CONTRIB: Dependency = Dependency {
     name: "pacman-contrib",
-    packages: &[PackageDefinition::new(
-        "pacman-contrib",
-        PackageManager::Pacman,
-    )],
-    tests: &[
-        InstallTest::WhichSucceeds("paccache"),
-        InstallTest::WhichSucceeds("checkupdates"),
+    packages: &[PackageDefinition::pacman("pacman-contrib")],
+    probes: &[
+        DependencyProbe::WhichSucceeds("paccache"),
+        DependencyProbe::WhichSucceeds("checkupdates"),
     ],
 };
 
 pub static SMARTMONTOOLS: Dependency = Dependency {
     name: "smartmontools",
     packages: &[
-        PackageDefinition::new("smartmontools", PackageManager::Pacman),
-        PackageDefinition::new("smartmontools", PackageManager::Apk),
-        PackageDefinition::new("smartmontools", PackageManager::Apt),
+        PackageDefinition::pacman("smartmontools"),
+        PackageDefinition::apk("smartmontools"),
+        PackageDefinition::apt("smartmontools"),
     ],
-    tests: &[InstallTest::WhichSucceeds("smartctl")],
+    probes: &[DependencyProbe::WhichSucceeds("smartctl")],
 };
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::package::PackageManager;
 
     fn tested_commands(dependency: &Dependency) -> Vec<&'static str> {
         dependency
-            .tests
+            .probes
             .iter()
             .filter_map(|test| match test {
-                InstallTest::WhichSucceeds(command) => Some(*command),
+                DependencyProbe::WhichSucceeds(command) => Some(*command),
                 _ => None,
             })
             .collect()
@@ -223,8 +232,8 @@ mod tests {
     fn artix_tools_cover_basestrap_chroot_and_fstab() {
         assert_eq!(ARTOOLS_BASE.name, "artools-base");
         assert_eq!(ARTOOLS_BASE.packages.len(), 1);
-        assert_eq!(ARTOOLS_BASE.packages[0].package_name, "artools-base");
-        assert_eq!(ARTOOLS_BASE.packages[0].manager, PackageManager::Pacman);
+        assert_eq!(ARTOOLS_BASE.packages[0].package_name(), "artools-base");
+        assert_eq!(ARTOOLS_BASE.packages[0].manager(), PackageManager::Pacman);
         assert_eq!(
             tested_commands(&ARTOOLS_BASE),
             ["basestrap", "artix-chroot", "fstabgen"]
@@ -238,5 +247,27 @@ mod tests {
             tested_commands(&ARCH_INSTALL_SCRIPTS),
             ["pacstrap", "arch-chroot", "genfstab"]
         );
+    }
+
+    #[test]
+    fn umu_launcher_includes_pinned_mise_package_and_probe() {
+        let mise = UMU_LAUNCHER
+            .packages
+            .iter()
+            .find(|package| package.manager() == PackageManager::Mise)
+            .expect("UMU should have a Mise package");
+        assert_eq!(mise.package_name(), "umu-launcher");
+        assert_eq!(
+            mise.install_arg(),
+            "github:Open-Wine-Components/umu-launcher[asset_pattern=umu-launcher-*-zipapp.tar,bin_path=umu]@1.4.4"
+        );
+        assert!(matches!(
+            UMU_LAUNCHER.probes[0],
+            DependencyProbe::WhichSucceeds("umu-run")
+        ));
+        assert!(matches!(
+            UMU_LAUNCHER.probes[1],
+            DependencyProbe::MiseTool { binary: "umu-run" }
+        ));
     }
 }

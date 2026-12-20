@@ -3,10 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::common::deps::FZF;
-use crate::common::package::{
-    Dependency, InstallResult, PackageDefinition, PackageManager, ensure_all,
-};
-use crate::common::requirements::InstallTest;
+use crate::common::package::{Dependency, InstallResult, PackageDefinition, ensure_all};
+use crate::common::requirements::DependencyProbe;
 use crate::menu_utils::{
     FilePickerScope, FzfWrapper, HeaderBuilder, MenuCursor, PathInputBuilder, PathInputSelection,
     TextEditOutcome, TextEditPrompt, prompt_text_edit,
@@ -27,11 +25,11 @@ use super::utils::{editor_command, plain_editor_command};
 static FCLONES_DEP: Dependency = Dependency {
     name: "fclones",
     packages: &[
-        PackageDefinition::new("fclones", PackageManager::Apk),
-        PackageDefinition::new("fclones", PackageManager::Pacman),
-        PackageDefinition::new("fclones", PackageManager::Cargo),
+        PackageDefinition::apk("fclones"),
+        PackageDefinition::pacman("fclones"),
+        PackageDefinition::cargo("fclones"),
     ],
-    tests: &[InstallTest::WhichSucceeds("fclones")],
+    probes: &[DependencyProbe::WhichSucceeds("fclones")],
 };
 
 pub fn handle_resolvething_command(command: ResolvethingCommands, debug: bool) -> Result<()> {
@@ -674,13 +672,13 @@ fn check_install_result(result: InstallResult, declined_msg: &str) -> Result<()>
 
 fn ensure_duplicate_dependencies() -> Result<()> {
     check_install_result(
-        ensure_all(&[&FZF, &FCLONES_DEP])?,
+        ensure_all(&[&FZF, &FCLONES_DEP])?.result,
         "dependency installation cancelled",
     )
 }
 
 fn ensure_menu_dependencies() -> Result<()> {
-    check_install_result(ensure_all(&[&FZF])?, "fzf installation cancelled")
+    check_install_result(ensure_all(&[&FZF])?.result, "fzf installation cancelled")
 }
 
 fn select_duplicate_keep(

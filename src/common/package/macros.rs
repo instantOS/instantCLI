@@ -26,22 +26,11 @@ macro_rules! dep {
             $crate::common::package::Dependency {
                 name: $display,
                 packages: &[
-                    $crate::common::package::PackageDefinition::new(
-                        $pkg,
-                        $crate::common::package::PackageManager::Pacman,
-                    ),
-                    $crate::common::package::PackageDefinition::new(
-                        $pkg,
-                        $crate::common::package::PackageManager::Apt,
-                    ),
-                    $crate::common::package::PackageDefinition::new(
-                        $apk,
-                        $crate::common::package::PackageManager::Apk,
-                    ),
+                    $crate::common::package::PackageDefinition::pacman($pkg),
+                    $crate::common::package::PackageDefinition::apt($pkg),
+                    $crate::common::package::PackageDefinition::apk($apk),
                 ],
-                tests: &[$crate::common::requirements::InstallTest::WhichSucceeds(
-                    $pkg,
-                )],
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds($pkg)],
             };
     };
 
@@ -51,20 +40,10 @@ macro_rules! dep {
             $crate::common::package::Dependency {
                 name: $display,
                 packages: &[
-                    $crate::common::package::PackageDefinition {
-                        package_name: $pkg,
-                        manager: $crate::common::package::PackageManager::Pacman,
-                        distros: None,
-                    },
-                    $crate::common::package::PackageDefinition {
-                        package_name: $pkg,
-                        manager: $crate::common::package::PackageManager::Apt,
-                        distros: None,
-                    },
+                    $crate::common::package::PackageDefinition::pacman($pkg),
+                    $crate::common::package::PackageDefinition::apt($pkg),
                 ],
-                tests: &[$crate::common::requirements::InstallTest::WhichSucceeds(
-                    $pkg,
-                )],
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds($pkg)],
             };
     };
 
@@ -74,20 +53,10 @@ macro_rules! dep {
             $crate::common::package::Dependency {
                 name: $display,
                 packages: &[
-                    $crate::common::package::PackageDefinition {
-                        package_name: $pkg,
-                        manager: $crate::common::package::PackageManager::Pacman,
-                        distros: None,
-                    },
-                    $crate::common::package::PackageDefinition {
-                        package_name: $pkg,
-                        manager: $crate::common::package::PackageManager::Apt,
-                        distros: None,
-                    },
+                    $crate::common::package::PackageDefinition::pacman($pkg),
+                    $crate::common::package::PackageDefinition::apt($pkg),
                 ],
-                tests: &[$crate::common::requirements::InstallTest::WhichSucceeds(
-                    $pkg,
-                )],
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds($pkg)],
             };
     };
 
@@ -97,20 +66,10 @@ macro_rules! dep {
             $crate::common::package::Dependency {
                 name: $display,
                 packages: &[
-                    $crate::common::package::PackageDefinition {
-                        package_name: $pacman,
-                        manager: $crate::common::package::PackageManager::Pacman,
-                        distros: None,
-                    },
-                    $crate::common::package::PackageDefinition {
-                        package_name: $apt,
-                        manager: $crate::common::package::PackageManager::Apt,
-                        distros: None,
-                    },
+                    $crate::common::package::PackageDefinition::pacman($pacman),
+                    $crate::common::package::PackageDefinition::apt($apt),
                 ],
-                tests: &[$crate::common::requirements::InstallTest::WhichSucceeds(
-                    $pacman,
-                )],
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds($pacman)],
             };
     };
 
@@ -120,20 +79,10 @@ macro_rules! dep {
             $crate::common::package::Dependency {
                 name: $display,
                 packages: &[
-                    $crate::common::package::PackageDefinition {
-                        package_name: $pacman,
-                        manager: $crate::common::package::PackageManager::Pacman,
-                        distros: None,
-                    },
-                    $crate::common::package::PackageDefinition {
-                        package_name: $apt,
-                        manager: $crate::common::package::PackageManager::Apt,
-                        distros: None,
-                    },
+                    $crate::common::package::PackageDefinition::pacman($pacman),
+                    $crate::common::package::PackageDefinition::apt($apt),
                 ],
-                tests: &[$crate::common::requirements::InstallTest::WhichSucceeds(
-                    $bin,
-                )],
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds($bin)],
             };
     };
 
@@ -143,25 +92,11 @@ macro_rules! dep {
             $crate::common::package::Dependency {
                 name: $display,
                 packages: &[
-                    $crate::common::package::PackageDefinition {
-                        package_name: $pkg,
-                        manager: $crate::common::package::PackageManager::Pacman,
-                        distros: None,
-                    },
-                    $crate::common::package::PackageDefinition {
-                        package_name: $pkg,
-                        manager: $crate::common::package::PackageManager::Apt,
-                        distros: None,
-                    },
-                    $crate::common::package::PackageDefinition {
-                        package_name: $flatpak,
-                        manager: $crate::common::package::PackageManager::Flatpak,
-                        distros: None,
-                    },
+                    $crate::common::package::PackageDefinition::pacman($pkg),
+                    $crate::common::package::PackageDefinition::apt($pkg),
+                    $crate::common::package::PackageDefinition::flatpak($flatpak),
                 ],
-                tests: &[$crate::common::requirements::InstallTest::WhichSucceeds(
-                    $pkg,
-                )],
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds($pkg)],
             };
     };
 
@@ -171,20 +106,10 @@ macro_rules! dep {
             $crate::common::package::Dependency {
                 name: $display,
                 packages: &[
-                    $crate::common::package::PackageDefinition {
-                        package_name: $pacman,
-                        manager: $crate::common::package::PackageManager::Pacman,
-                        distros: None,
-                    },
-                    $crate::common::package::PackageDefinition {
-                        package_name: $cargo,
-                        manager: $crate::common::package::PackageManager::Cargo,
-                        distros: None,
-                    },
+                    $crate::common::package::PackageDefinition::pacman($pacman),
+                    $crate::common::package::PackageDefinition::cargo($cargo),
                 ],
-                tests: &[$crate::common::requirements::InstallTest::WhichSucceeds(
-                    $pacman,
-                )],
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds($pacman)],
             };
     };
 }

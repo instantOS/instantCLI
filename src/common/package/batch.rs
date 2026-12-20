@@ -56,7 +56,7 @@ impl InstallBatch {
         package_def: &'static PackageDefinition,
     ) {
         self.batches
-            .entry(package_def.manager)
+            .entry(package_def.manager())
             .or_default()
             .push(PackageToInstall {
                 dependency_name: dep.name,
@@ -91,6 +91,12 @@ impl InstallBatch {
         let subtext_color = hex_to_ansi_fg(colors::SUBTEXT0);
         let reset = "\x1b[0m";
 
+        if self.batches.contains_key(&PackageManager::Mise) {
+            builder = builder.line(format!(
+                "{subtext_color}Mise will update the global mise configuration.{reset}"
+            ));
+        }
+
         for manager in managers {
             let packages = &self.batches[manager];
             if packages.is_empty() {
@@ -99,12 +105,13 @@ impl InstallBatch {
 
             builder = builder.section(manager.display_name());
             for pkg in packages {
-                let pkg_line = if pkg.dependency_name == pkg.package_def.package_name {
+                let pkg_line = if pkg.dependency_name == pkg.package_def.package_name() {
                     format!("  • {}", pkg.dependency_name)
                 } else {
                     format!(
                         "  • {} {subtext_color}({}){reset}",
-                        pkg.dependency_name, pkg.package_def.package_name
+                        pkg.dependency_name,
+                        pkg.package_def.package_name()
                     )
                 };
                 builder = builder.line(pkg_line);
@@ -119,7 +126,7 @@ impl InstallBatch {
         self.batches
             .values()
             .flatten()
-            .map(|entry| (entry.dependency_name, entry.package_def.package_name))
+            .map(|entry| (entry.dependency_name, entry.package_def.package_name()))
             .collect()
     }
 
@@ -252,16 +259,13 @@ mod tests {
 
     static NATIVE: Dependency = Dependency {
         name: "Native tool",
-        packages: &[PackageDefinition::new("fzf", PackageManager::Apk)],
-        tests: &[],
+        packages: &[PackageDefinition::apk("fzf")],
+        probes: &[],
     };
     static FALLBACK: Dependency = Dependency {
         name: "Fallback tool",
-        packages: &[PackageDefinition::new(
-            "org.example.Tool",
-            PackageManager::Flatpak,
-        )],
-        tests: &[],
+        packages: &[PackageDefinition::flatpak("org.example.Tool")],
+        probes: &[],
     };
 
     fn batch() -> InstallBatch {
@@ -281,7 +285,7 @@ mod tests {
         let mut calls = Vec::new();
         assert!(
             batch().execute_with(Confirmation::Prompt, |manager, packages| {
-                calls.push((manager, packages[0].package_def.package_name));
+                calls.push((manager, packages[0].package_def.package_name()));
                 if calls.len() == 2 {
                     anyhow::bail!("download failed");
                 }
