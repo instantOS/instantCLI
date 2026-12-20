@@ -2,7 +2,7 @@
 //!
 //! Dependency definitions for packages used by settings.
 
-use crate::common::package::{Dependency, PackageDefinition};
+use crate::common::package::{Dependency, MiseBackend, MiseTool, PackageDefinition};
 use crate::common::requirements::DependencyProbe;
 
 // Clipboard
@@ -135,14 +135,26 @@ pub static NMTUI: Dependency = Dependency {
 
 // Appearance (appearance.rs)
 
+const YAZI_MISE: PackageDefinition = PackageDefinition::mise(MiseTool::new(
+    "yazi",
+    MiseBackend::Aqua {
+        package: "sxyazi/yazi",
+    },
+    "26.9.1",
+));
+
 pub static YAZI: Dependency = Dependency {
     name: "Yazi file manager",
     packages: &[
         PackageDefinition::pacman("yazi"),
         PackageDefinition::apk("yazi"),
         PackageDefinition::apt("yazi"),
+        YAZI_MISE,
     ],
-    probes: &[DependencyProbe::WhichSucceeds("yazi")],
+    probes: &[
+        DependencyProbe::WhichSucceeds("yazi"),
+        DependencyProbe::MiseTool { binary: "yazi" },
+    ],
 };
 
 pub static YAZI_CLI: Dependency = Dependency {
@@ -151,8 +163,12 @@ pub static YAZI_CLI: Dependency = Dependency {
         PackageDefinition::pacman("yazi"),
         PackageDefinition::apk("yazi-cli"),
         PackageDefinition::apt("yazi"),
+        YAZI_MISE,
     ],
-    probes: &[DependencyProbe::WhichSucceeds("ya")],
+    probes: &[
+        DependencyProbe::WhichSucceeds("ya"),
+        DependencyProbe::MiseTool { binary: "ya" },
+    ],
 };
 
 pub static AWWW: Dependency = Dependency {
@@ -351,3 +367,26 @@ pub static GEARLEVER: Dependency = Dependency {
         command: None,
     }],
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::package::PackageManager;
+    use crate::common::requirements::DependencyProbe;
+
+    #[test]
+    fn yazi_and_cli_have_mise_fallbacks() {
+        for (dependency, binary) in [(&YAZI, "yazi"), (&YAZI_CLI, "ya")] {
+            assert!(
+                dependency
+                    .packages
+                    .iter()
+                    .any(|package| package.manager() == PackageManager::Mise)
+            );
+            assert!(dependency.probes.iter().any(|probe| matches!(
+                probe,
+                DependencyProbe::MiseTool { binary: probe_binary } if *probe_binary == binary
+            )));
+        }
+    }
+}

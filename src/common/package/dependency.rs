@@ -1,5 +1,7 @@
 //! Dependency - a requirement that can be satisfied by one of multiple packages.
 
+use std::path::Path;
+
 use super::PackageDefinition;
 use crate::common::distro::OperatingSystem;
 use crate::common::requirements::{DependencyProbe, ResolvedCommand};
@@ -181,6 +183,38 @@ pub struct EnsureOutcome {
     entries: Vec<(&'static Dependency, DependencyState)>,
 }
 
+/// Prepend `directory` to the process PATH when it is not already listed.
+fn prepend_process_path(directory: &Path) -> anyhow::Result<()> {
+    if directory.as_os_str().is_empty() {
+        return Ok(());
+    }
+
+    let current = std::env::var_os("PATH");
+    if let Some(current) = current.as_deref()
+        && std::env::split_paths(current).any(|entry| entry == directory)
+    {
+        return Ok(());
+    }
+
+    let mut entries = vec![directory.to_path_buf()];
+    if let Some(current) = current {
+        entries.extend(std::env::split_paths(&current));
+    }
+    let path = std::env::join_paths(entries)?;
+    // SAFETY: INS is a single-threaded CLI process and dependency resolution
+    // happens before child tools are spawned. Existing PATH entries stay in
+    // order; only previously unreachable tool directories are prepended.
+    unsafe { std::env::set_var("PATH", path) };
+    Ok(())
+}
+
+fn expose_program_path(program: &Path) -> anyhow::Result<()> {
+    if let Some(directory) = program.parent() {
+        prepend_process_path(directory)?;
+    }
+    Ok(())
+}
+
 impl EnsureOutcome {
     fn new(
         result: InstallResult,
@@ -218,6 +252,36 @@ impl EnsureOutcome {
         self.find(dependency)
             .and_then(|state| state.command.as_ref())
     }
+
+    /// Prepend directories of resolved commands to the process PATH when they
+    /// are not already listed.
+    ///
+    /// This mirrors the AppImage's `AppRun` PATH setup so tools resolved
+    /// through MISE are available to later bare-name invocations in the same
+    /// process.
+    pub fn expose_resolved_commands(&self) -> anyhow::Result<()> {
+        for (_, state) in &self.entries {
+            if let Some(command) = &state.command {
+                expose_program_path(command.program())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Probe dependencies and expose any resolved commands to the process PATH
+/// without installing anything.
+///
+/// Useful for code paths that skip `ensure_all` because a dependency is
+/// already installed, or for previews that invoke a tool directly.
+pub fn expose_dependency_commands(deps: &[&'static Dependency]) -> anyhow::Result<()> {
+    for dependency in deps {
+        let state = dependency.probe();
+        if let Some(command) = state.command {
+            expose_program_path(command.program())?;
+        }
+    }
+    Ok(())
 }
 
 /// Ensure multiple dependencies are installed with a single confirmation prompt.
@@ -259,6 +323,17 @@ pub fn ensure_all_auto(deps: &[&'static Dependency]) -> anyhow::Result<EnsureOut
 }
 
 fn ensure_all_with(
+    deps: &[&'static Dependency],
+    confirmation: super::batch::Confirmation,
+) -> anyhow::Result<EnsureOutcome> {
+    let outcome = ensure_all_inner(deps, confirmation)?;
+    if outcome.is_available() {
+        outcome.expose_resolved_commands()?;
+    }
+    Ok(outcome)
+}
+
+fn ensure_all_inner(
     deps: &[&'static Dependency],
     confirmation: super::batch::Confirmation,
 ) -> anyhow::Result<EnsureOutcome> {
@@ -488,6 +563,55 @@ mod tests {
                 .get_best_package_for(&OperatingSystem::Bazzite)
                 .is_none()
         );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn ensure_exposes_mise_resolved_command_directories_on_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let bin_dir = temp.path().join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let tool_dir = temp.path().join("tool");
+        std::fs::create_dir_all(&tool_dir).unwrap();
+        let tool = tool_dir.join("restic");
+        std::fs::write(&tool, "#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mise = bin_dir.join("mise");
+        std::fs::write(
+            &mise,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = which ]; then echo '{}'; exit 0; fi\nexit 1\n",
+                tool.display()
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&mise, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        static PROBES: &[DependencyProbe] = &[
+            DependencyProbe::WhichSucceeds("restic"),
+            DependencyProbe::MiseTool { binary: "restic" },
+        ];
+        static DEPENDENCY: Dependency = Dependency {
+            name: "restic",
+            packages: &[],
+            probes: PROBES,
+        };
+
+        let _path = crate::dot::test_util::EnvGuard::set("PATH", &bin_dir);
+        let _home = crate::dot::test_util::EnvGuard::set("HOME", temp.path());
+
+        let outcome = DEPENDENCY.ensure().unwrap();
+        assert!(outcome.is_available());
+        let path = std::env::var_os("PATH").unwrap();
+        let first = std::env::split_paths(&path).next().unwrap();
+        assert_eq!(first, tool_dir);
     }
 
     #[test]

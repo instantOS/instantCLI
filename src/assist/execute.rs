@@ -1,5 +1,7 @@
 use crate::assist::utils;
-use crate::common::package::{EnsureOutcome, InstallResult, ensure_all};
+use crate::common::package::{
+    EnsureOutcome, InstallResult, ensure_all, expose_dependency_commands,
+};
 use crate::common::shell::shell_quote;
 use crate::ui::prelude::*;
 use anyhow::{Context, Result};
@@ -46,7 +48,11 @@ pub fn install_dependencies_for_assist(assist: &AssistAction) -> Result<EnsureOu
 }
 
 fn ensure_dependencies_ready(assist: &AssistAction, key_sequence: &str) -> Result<bool> {
-    if assist.dependencies.is_empty() || assist.dependencies.iter().all(|d| d.is_installed()) {
+    if assist.dependencies.is_empty() {
+        return Ok(true);
+    }
+    if assist.dependencies.iter().all(|d| d.is_installed()) {
+        expose_dependency_commands(assist.dependencies)?;
         return Ok(true);
     }
 
@@ -74,6 +80,7 @@ fn ensure_dependencies_ready(assist: &AssistAction, key_sequence: &str) -> Resul
     match &outcome.result {
         InstallResult::AlreadyInstalled | InstallResult::Installed => {
             if assist.dependencies.iter().all(|d| d.is_installed()) {
+                expose_dependency_commands(assist.dependencies)?;
                 Ok(true)
             } else {
                 emit_dependency_warning(assist);

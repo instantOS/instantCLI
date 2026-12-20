@@ -1,7 +1,7 @@
 use anyhow::Result;
 
-use crate::common::deps::RESTIC;
-use crate::common::package::{InstallResult, ensure_all};
+use crate::common::deps::{RCLONE, RESTIC};
+use crate::common::package::{InstallResult, ensure_all, expose_dependency_commands};
 
 use super::cli::{DependencyCommands, GameCommands, GameDiscoverySourceArg};
 use super::deps::{
@@ -43,6 +43,9 @@ fn ensure_restic_available() -> Result<()> {
 }
 
 pub fn handle_game_command(command: GameCommands, debug: bool) -> Result<()> {
+    // Game menus and previews can invoke backup tools without going through
+    // ensure_all; expose Mise-managed binaries before any bare-name command.
+    expose_dependency_commands(&[&RESTIC, &RCLONE])?;
     match command {
         GameCommands::Group { command } => super::save_groups::handle(command),
         GameCommands::Reconcile {

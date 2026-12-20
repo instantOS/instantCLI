@@ -555,6 +555,10 @@ fn save_directory_target(saves: &crate::game::config::OwnedSaves) -> PathBuf {
 }
 
 fn resolve_yazi_path() -> Result<PathBuf> {
+    crate::common::package::expose_dependency_commands(&[
+        &crate::settings::deps::YAZI,
+        &crate::settings::deps::YAZI_CLI,
+    ])?;
     which::which("yazi").context(
         "`yazi` command was not found in PATH. Install it or ensure it is on PATH to open the save directory in yazi.",
     )
