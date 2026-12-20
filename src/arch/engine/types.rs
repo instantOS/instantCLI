@@ -276,11 +276,20 @@ pub enum GpuKind {
     Other(String),
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum CpuVendor {
+    #[default]
+    Unknown,
+    Amd,
+    Intel,
+    Other,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct SystemInfo {
     pub boot_mode: BootMode,
-    pub has_amd_cpu: bool,
-    pub has_intel_cpu: bool,
+    pub cpu_vendor: CpuVendor,
     pub gpus: Vec<GpuKind>,
     pub vm_type: Option<String>,
     pub internet_connected: bool,

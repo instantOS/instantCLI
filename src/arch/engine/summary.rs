@@ -1,7 +1,6 @@
 use crate::arch::arch_linux_variant::ArchLinuxVariant;
 use crate::arch::config::{
-    BTRFS_HOME_SUBVOLUME, BTRFS_ROOT_SUBVOLUME, BtrfsCompression, DesktopEnvironment,
-    DisplayManager, RootFilesystem,
+    BTRFS_HOME_SUBVOLUME, BTRFS_ROOT_SUBVOLUME, BtrfsCompression, DisplayManager, RootFilesystem,
 };
 use crate::common::format::format_size;
 use crate::ui::catppuccin::colors;
@@ -10,7 +9,7 @@ use crate::ui::preview::PreviewWriter;
 
 use super::context::InstallContext;
 use super::install_plan::{
-    DualBootResizeMethod, FREE_SPACE_ANSWER, HomePartition, partition_action,
+    DualBootResizeMethod, FREE_SPACE_ANSWER, HomePartition, SessionAnswers, partition_action,
 };
 use super::types::{BootMode, PartitioningMethod, StepId};
 
@@ -82,8 +81,8 @@ struct SystemFacts {
     init: &'static str,
     kernel: String,
     profile: &'static str,
-    desktop: String,
-    display_manager: String,
+    desktop: &'static str,
+    display_manager: &'static str,
     plymouth: &'static str,
     xorg: &'static str,
     autologin: &'static str,
@@ -94,10 +93,13 @@ struct SystemFacts {
 impl SummaryFacts {
     fn from_context(context: &InstallContext, linux_variant: Option<ArchLinuxVariant>) -> Self {
         let minimal_mode = context.get_answer_bool(StepId::MinimalMode);
-        let desktop = DesktopEnvironment::selected_or_default(context);
         let use_encryption = context.get_answer_bool(StepId::UseEncryption);
         let partitioning = context.partitioning_method();
-        let requires_display_manager = desktop.requires_display_manager();
+        let session = SessionAnswers::from_context(
+            context,
+            partitioning == Some(PartitioningMethod::Automatic) && use_encryption,
+        );
+        let labels = SessionLabels::new(session.as_ref().ok());
 
         Self {
             identity: IdentityFacts {
@@ -140,33 +142,19 @@ impl SummaryFacts {
                 } else {
                     "instantOS (full)"
                 },
-                desktop: if minimal_mode {
-                    "Skipped (minimal mode)".to_string()
-                } else {
-                    desktop.label().to_string()
-                },
-                display_manager: format_display_manager_label(context, desktop, minimal_mode),
+                desktop: labels.desktop,
+                display_manager: labels.display_manager,
                 plymouth: match linux_variant {
                     Some(variant) if variant.supports_plymouth_configuration() => {
-                        optional_feature_label(
-                            context.get_answer_bool(StepId::UsePlymouth),
-                            minimal_mode,
-                            true,
-                        )
+                        session.as_ref().map_or("Unknown", |s| {
+                            optional_feature_label(s.plymouth_enabled(variant), minimal_mode, true)
+                        })
                     }
                     Some(_) => "Not configured by installer",
                     None => "Unknown",
                 },
-                xorg: optional_feature_label(
-                    context.get_answer_bool(StepId::UseXorg),
-                    minimal_mode,
-                    requires_display_manager,
-                ),
-                autologin: optional_feature_label(
-                    context.get_answer_bool(StepId::Autologin),
-                    minimal_mode,
-                    requires_display_manager,
-                ),
+                xorg: labels.xorg,
+                autologin: labels.autologin,
                 log_upload: if context.get_answer_bool(StepId::LogUpload) {
                     "Upload to snips.sh"
                 } else {
@@ -256,11 +244,46 @@ fn format_encryption_label(
     }
 }
 
-/// Label for an optional on/off feature.
-///
-/// Minimal mode turns these off regardless of the stored answer. Features that
-/// do not apply to the selected desktop are `Not required` rather than a
-/// misleading `Disabled`.
+struct SessionLabels {
+    desktop: &'static str,
+    display_manager: &'static str,
+    xorg: &'static str,
+    autologin: &'static str,
+}
+
+impl SessionLabels {
+    fn new(session: Option<&SessionAnswers>) -> Self {
+        let Some(s) = session else {
+            return Self {
+                desktop: "Unknown",
+                display_manager: "Unknown",
+                xorg: "Unknown",
+                autologin: "Unknown",
+            };
+        };
+        Self {
+            desktop: if s.minimal_mode {
+                "Skipped (minimal mode)"
+            } else {
+                s.desktop.label()
+            },
+            display_manager: if s.minimal_mode {
+                "Skipped (minimal mode)"
+            } else if s.graphical() {
+                s.effective_display_manager().label()
+            } else {
+                "Not required"
+            },
+            xorg: optional_feature_label(s.xorg_enabled(), s.minimal_mode, s.graphical()),
+            autologin: optional_feature_label(
+                s.autologin_enabled(),
+                s.minimal_mode,
+                s.effective_display_manager() != DisplayManager::None,
+            ),
+        }
+    }
+}
+
 fn optional_feature_label(enabled: bool, minimal_mode: bool, applicable: bool) -> &'static str {
     match (minimal_mode, applicable, enabled) {
         (true, _, _) => "Disabled (minimal mode)",
@@ -268,31 +291,6 @@ fn optional_feature_label(enabled: bool, minimal_mode: bool, applicable: bool) -
         (false, true, true) => "Enabled",
         (false, true, false) => "Disabled",
     }
-}
-
-/// Label for a component that minimal mode suppresses entirely.
-fn skipped_in_minimal_mode(minimal_mode: bool) -> Option<&'static str> {
-    minimal_mode.then_some("Skipped (minimal mode)")
-}
-
-/// Display manager for the selected desktop, or `Not required` when the
-/// desktop does not use one.
-fn display_manager_label(context: &InstallContext, desktop: DesktopEnvironment) -> &'static str {
-    if desktop.requires_display_manager() {
-        DisplayManager::selected_or_default(context).label()
-    } else {
-        "Not required"
-    }
-}
-
-fn format_display_manager_label(
-    context: &InstallContext,
-    desktop: DesktopEnvironment,
-    minimal_mode: bool,
-) -> String {
-    skipped_in_minimal_mode(minimal_mode)
-        .unwrap_or_else(|| display_manager_label(context, desktop))
-        .to_string()
 }
 
 fn format_automatic_layout(context: &InstallContext, use_encryption: bool) -> String {
@@ -463,8 +461,8 @@ fn render_system(writer: &mut PreviewWriter, facts: &SystemFacts) {
         .field_indented("Arch Linux variant", facts.linux_variant)
         .field_indented("Init system", facts.init)
         .field_indented("Kernel", &facts.kernel)
-        .field_indented("Desktop", &facts.desktop)
-        .field_indented("Display manager", &facts.display_manager)
+        .field_indented("Desktop", facts.desktop)
+        .field_indented("Display manager", facts.display_manager)
         .field_indented("Profile", facts.profile)
         .field_indented("Plymouth", facts.plymouth)
         .field_indented("Xorg server", facts.xorg)
@@ -502,14 +500,13 @@ pub(crate) fn build_setup_summary(context: &InstallContext) -> String {
     build_setup_summary_with_variant(context, linux_variant)
 }
 
-fn build_setup_summary_with_variant(
+pub(in crate::arch) fn build_setup_summary_with_variant(
     context: &InstallContext,
     linux_variant: Option<ArchLinuxVariant>,
 ) -> String {
     let username = answer_or(context, StepId::Username, NOT_SET);
 
-    let desktop = DesktopEnvironment::selected_or_default(context);
-    let requires_display_manager = desktop.requires_display_manager();
+    let labels = SessionLabels::new(SessionAnswers::from_context(context, false).as_ref().ok());
 
     let mut writer = PreviewWriter::collect();
     writer
@@ -523,24 +520,10 @@ fn build_setup_summary_with_variant(
             linux_variant.map_or("Unknown", |variant| variant.init_system().label()),
         )
         .field_indented("User", &username)
-        .field_indented("Desktop", desktop.label())
-        .field_indented("Display manager", display_manager_label(context, desktop))
-        .field_indented(
-            "Autologin",
-            optional_feature_label(
-                context.get_answer_bool(StepId::Autologin),
-                false,
-                requires_display_manager,
-            ),
-        )
-        .field_indented(
-            "Xorg server",
-            optional_feature_label(
-                context.get_answer_bool(StepId::UseXorg),
-                false,
-                requires_display_manager,
-            ),
-        );
+        .field_indented("Desktop", labels.desktop)
+        .field_indented("Display manager", labels.display_manager)
+        .field_indented("Autologin", labels.autologin)
+        .field_indented("Xorg server", labels.xorg);
 
     writer.build_string().trim_start_matches('\n').to_string()
 }
@@ -574,6 +557,29 @@ mod tests {
         assert_eq!(facts.system.linux_variant, "Unknown");
         assert_eq!(facts.system.init, "Unknown");
         assert_eq!(facts.system.plymouth, "Unknown");
+    }
+
+    #[test]
+    fn session_defaults_and_requirements_are_shared_with_setup() {
+        let mut context = context_with(&[
+            (StepId::PartitioningMethod, "automatic"),
+            (StepId::UseEncryption, "yes"),
+            (StepId::DisplayManager, "lightdm"),
+            (StepId::UseXorg, "no"),
+        ]);
+        let system = SummaryFacts::from_context(&context, Some(ArchLinuxVariant::Arch)).system;
+        assert_eq!(system.plymouth, "Enabled");
+        assert_eq!(system.xorg, "Enabled");
+        assert_eq!(system.autologin, "Enabled");
+        let setup = build_setup_summary_with_variant(&context, Some(ArchLinuxVariant::Arch));
+        let setup = crate::ui::text::strip_ansi(&setup);
+        assert!(setup.contains("Xorg server: Enabled"));
+        assert!(setup.contains("Autologin: Disabled"));
+        context.set_answer(StepId::DisplayManager, "none".into());
+        context.set_answer(StepId::Autologin, "yes".into());
+        let system = SummaryFacts::from_context(&context, Some(ArchLinuxVariant::Arch)).system;
+        assert_eq!(system.autologin, "Not required");
+        assert_eq!(system.xorg, "Disabled");
     }
 
     #[test]

@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 
 use crate::dot::config::DotfileConfig;
-use crate::dot::git::{get_dotfile_dir_name, get_repo_name_for_dotfile};
+use crate::dot::git::{StatusOptions, get_dotfile_dir_name, get_repo_name_for_dotfile};
 use crate::dot::units::{UnitIndex, build_unit_index, find_units_for_path};
 use crate::ui::prelude::*;
 
@@ -19,9 +19,11 @@ pub fn show_single_file_status(
     db: &crate::dot::db::Database,
     unit_index: &UnitIndex,
     units: &[PathBuf],
-    include_root: bool,
-    show_all: bool,
-    show_sources: bool,
+    StatusOptions {
+        include_root,
+        show_all,
+        show_sources,
+    }: StatusOptions,
 ) -> Result<()> {
     let target_path = crate::dot::resolve_dotfile_path(path_str, include_root, true)?;
     let home = dirs::home_dir().context("Failed to get home directory")?;

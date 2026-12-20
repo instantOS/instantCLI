@@ -409,7 +409,7 @@ pub const ASSISTS: &[AssistEntry] = &[
                 key: 's',
                 description: "Set from File: Pick a custom image as your wallpaper",
                 icon: NerdFont::FolderOpen,
-                dependencies: &[&YAZI],
+                dependencies: &[&YAZI, &YAZI_CLI],
                 execute: actions::wallpaper::set_from_file,
             }),
             AssistEntry::Action(AssistAction {

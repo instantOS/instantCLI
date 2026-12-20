@@ -2,7 +2,34 @@
 
 use crossterm::terminal;
 use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(not(test))]
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Set on retried processes so a failed recovery cannot restart itself forever.
+const FZF_RETRY_ENV: &str = "INS_FZF_RETRY_ATTEMPTED";
+
+/// Fallback width used when no terminal geometry is available.
+const DEFAULT_PREVIEW_COLUMNS: usize = 80;
+
+// Keep these in sync with the shared fzf theme in `theme.rs` and the
+// responsive layout below. The estimate mirrors fzf's window geometry:
+// horizontal margin (2% on each side), `--padding=1,2` (2 cells per side),
+// `--preview-border=left` (border glyph + fzf's border width of 1), and the
+// default scrollbar column that fzf reserves when the preview has no right
+// border.
+const PREVIEW_MARGIN_HORIZONTAL_PERCENT: usize = 2;
+const PREVIEW_PADDING_HORIZONTAL: usize = 4;
+const PREVIEW_BORDER_COLUMNS: usize = 2;
+const PREVIEW_SCROLLBAR_COLUMNS: usize = 1;
+const PREVIEW_RESERVED_COLUMNS: usize = PREVIEW_BORDER_COLUMNS + PREVIEW_SCROLLBAR_COLUMNS;
+const MIN_PREVIEW_WIDTH: usize = 1 + PREVIEW_BORDER_COLUMNS;
+const MIN_LIST_WIDTH: usize = 4;
+const PREVIEW_SIZE_HALF: f64 = 0.5;
+
+#[cfg(not(test))]
+static FALLBACK_PREVIEW_COLUMNS: AtomicUsize = AtomicUsize::new(0);
 
 /// Base fzf invocation used by every wrapper path: a plain `fzf` command with
 /// `FZF_DEFAULT_OPTS` cleared so user/system-wide options cannot inject
@@ -42,6 +69,83 @@ pub(crate) struct ResponsiveLayout {
     /// Conservative width available to list-pane content after margins and
     /// an optional side preview.
     pub list_width: usize,
+    /// Estimated inner width of the preview pane, matching the
+    /// `FZF_PREVIEW_COLUMNS` value fzf will export to child preview processes.
+    pub preview_columns: usize,
+}
+
+fn uses_stacked_preview(cols: u16, rows: u16) -> bool {
+    let ratio = cols as f32 / rows as f32;
+    // Use bottom if: too narrow (<60 cols) OR aspect ratio <2:1
+    cols < 60 || ratio < 2.0
+}
+
+fn preview_band_width(screen_columns: usize) -> usize {
+    // fzf truncates percentage dimensions to int before subtracting them.
+    let margin = (screen_columns as f64 * 0.01 * PREVIEW_MARGIN_HORIZONTAL_PERCENT as f64) as usize;
+    screen_columns.saturating_sub(margin.saturating_mul(2) + PREVIEW_PADDING_HORIZONTAL)
+}
+
+fn stacked_preview_columns(screen_columns: usize) -> usize {
+    preview_band_width(screen_columns)
+        .saturating_sub(PREVIEW_RESERVED_COLUMNS)
+        .max(1)
+}
+
+fn side_preview_columns(screen_columns: usize) -> usize {
+    let band = preview_band_width(screen_columns);
+    let max_width = band.saturating_sub(MIN_LIST_WIDTH).max(MIN_PREVIEW_WIDTH);
+    let width = ((band as f64 * PREVIEW_SIZE_HALF) as usize).clamp(MIN_PREVIEW_WIDTH, max_width);
+    width.saturating_sub(PREVIEW_RESERVED_COLUMNS).max(1)
+}
+
+/// Estimate the preview pane width fzf will allocate for a menu rendered in
+/// the current terminal.
+///
+/// `responsive_layout` selects the stacked/right-half placement used by
+/// [`get_responsive_layout`]; without it fzf uses its default `right:50%`.
+pub(crate) fn estimated_preview_columns(
+    dimensions: Option<(u16, u16)>,
+    responsive_layout: bool,
+) -> usize {
+    if responsive_layout {
+        return responsive_layout_for_dimensions(dimensions).preview_columns;
+    }
+    match dimensions {
+        Some((cols, rows)) if cols > 0 && rows > 0 => side_preview_columns(usize::from(cols)),
+        _ => DEFAULT_PREVIEW_COLUMNS,
+    }
+}
+
+/// Estimate used by previews built before a menu runner can scope the exact
+/// layout (for example items that pre-render their previews). Cached on real
+/// terminals to keep preview construction free of repeated ioctls.
+#[cfg(not(test))]
+pub(crate) fn fallback_preview_columns() -> usize {
+    let cached = FALLBACK_PREVIEW_COLUMNS.load(Ordering::Relaxed);
+    if cached > 0 {
+        return cached;
+    }
+    let columns = estimated_preview_columns(get_terminal_dimensions(), true);
+    FALLBACK_PREVIEW_COLUMNS.store(columns, Ordering::Relaxed);
+    columns
+}
+
+#[cfg(test)]
+pub(crate) fn fallback_preview_columns() -> usize {
+    // Content assertions should not wrap differently on narrow terminals.
+    // Layout tests can request a specific width with PreviewWidthGuard.
+    DEFAULT_PREVIEW_COLUMNS
+}
+
+pub(crate) fn refresh_fallback_preview_columns(dimensions: Option<(u16, u16)>) {
+    #[cfg(not(test))]
+    FALLBACK_PREVIEW_COLUMNS.store(
+        estimated_preview_columns(dimensions, true),
+        Ordering::Relaxed,
+    );
+    #[cfg(test)]
+    let _ = dimensions;
 }
 
 /// Get the responsive layout settings based on terminal dimensions.
@@ -57,20 +161,28 @@ pub(crate) fn get_responsive_layout() -> ResponsiveLayout {
 
 fn responsive_layout_for_dimensions(dimensions: Option<(u16, u16)>) -> ResponsiveLayout {
     if let Some((cols, rows)) = dimensions {
-        let ratio = cols as f32 / rows as f32;
-        // Use bottom if: too narrow (<60 cols) OR aspect ratio <2:1
-        if cols < 60 || ratio < 2.0 {
-            ResponsiveLayout {
-                preview_window: "--preview-window=down:50%:wrap-word",
-                margin: "2%,2%", // Minimal vertical margins for stacked layout
-                list_width: usize::from(cols).saturating_sub(4),
-            }
-        } else {
-            ResponsiveLayout {
-                preview_window: "--preview-window=right:50%:wrap-word",
-                margin: "10%,2%", // More vertical margin when side-by-side layout allows it
-                list_width: usize::from(cols / 2).saturating_sub(4),
-            }
+        let cols_usize = usize::from(cols);
+        let (preview_window, margin, list_width, preview_columns) =
+            if uses_stacked_preview(cols, rows) {
+                (
+                    "--preview-window=down:50%:wrap-word",
+                    "2%,2%", // Minimal vertical margins for stacked layout
+                    cols_usize.saturating_sub(4),
+                    stacked_preview_columns(cols_usize),
+                )
+            } else {
+                (
+                    "--preview-window=right:50%:wrap-word",
+                    "10%,2%", // More vertical margin when side-by-side layout allows it
+                    usize::from(cols / 2).saturating_sub(4),
+                    side_preview_columns(cols_usize),
+                )
+            };
+        ResponsiveLayout {
+            preview_window,
+            margin,
+            list_width,
+            preview_columns,
         }
     } else {
         // Fallback to down if terminal size can't be detected - safer for narrow terminals
@@ -78,17 +190,101 @@ fn responsive_layout_for_dimensions(dimensions: Option<(u16, u16)>) -> Responsiv
             preview_window: "--preview-window=down:50%:wrap-word",
             margin: "2%,2%",
             list_width: 76,
+            preview_columns: DEFAULT_PREVIEW_COLUMNS,
         }
     }
 }
 
-/// Re-execute the current command replacing the current process execution
-fn re_execute_current_process() {
+fn parse_fzf_version(version_output: &str) -> Option<(u32, u32, u32)> {
+    let version_part = version_output.split_whitespace().next()?;
+    let mut parts = version_part.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+fn fzf_meets_minimum_version(path: &Path) -> bool {
+    let output = match Command::new(path).arg("--version").output() {
+        Ok(output) if output.status.success() => output,
+        Ok(output) => {
+            eprintln!(
+                "Warning: {} --version failed with exit status: {}",
+                path.display(),
+                output.status
+            );
+            return false;
+        }
+        Err(error) => {
+            eprintln!("Warning: failed to run {}: {}", path.display(), error);
+            return false;
+        }
+    };
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let minimum = crate::menu_utils::MIN_FZF_VERSION;
+    match parse_fzf_version(&stdout) {
+        Some(version) if version >= minimum => true,
+        Some(version) => {
+            eprintln!(
+                "Warning: fzf at {} is version {}.{}.{}; requires {}.{}.{} or newer",
+                path.display(),
+                version.0,
+                version.1,
+                version.2,
+                minimum.0,
+                minimum.1,
+                minimum.2
+            );
+            false
+        }
+        None => {
+            eprintln!(
+                "Warning: could not determine fzf version from {}: {}",
+                path.display(),
+                stdout.trim()
+            );
+            false
+        }
+    }
+}
+
+fn recovery_already_attempted() -> bool {
+    std::env::var_os(FZF_RETRY_ENV).is_some()
+}
+
+fn prepend_to_path(command: &mut Command, directory: &Path) {
+    let mut entries = vec![directory.to_path_buf()];
+    if let Some(path) = std::env::var_os("PATH") {
+        entries.extend(std::env::split_paths(&path));
+    }
+    match std::env::join_paths(entries) {
+        Ok(path) => {
+            command.env("PATH", path);
+        }
+        Err(error) => {
+            eprintln!(
+                "Warning: failed to prepend {} to PATH: {}",
+                directory.display(),
+                error
+            );
+        }
+    }
+}
+
+/// Re-execute the current command, optionally making a newly installed fzf
+/// directory take precedence over older binaries earlier in PATH.
+fn re_execute_current_process(fzf_path: Option<&Path>) {
     eprintln!("Automatically retrying the command...\n");
     if let Ok(exe) = std::env::current_exe() {
-        let child = std::process::Command::new(exe)
+        let mut command = std::process::Command::new(exe);
+        command
             .args(std::env::args().skip(1))
-            .spawn();
+            .env(FZF_RETRY_ENV, "1");
+        if let Some(directory) = fzf_path.and_then(Path::parent) {
+            prepend_to_path(&mut command, directory);
+        }
+        let child = command.spawn();
         match child {
             Ok(mut c) => {
                 let status = c.wait();
@@ -97,7 +293,10 @@ fn re_execute_current_process() {
                     Err(_) => std::process::exit(1),
                 }
             }
-            Err(_) => std::process::exit(1),
+            Err(error) => {
+                eprintln!("Warning: failed to retry command: {}", error);
+                std::process::exit(1);
+            }
         }
     } else {
         std::process::exit(1);
@@ -134,10 +333,26 @@ fn try_setup_fzf_with_package_manager() -> bool {
         manager
     );
     match crate::common::package::install_package_names(manager, &["fzf"]) {
-        Ok(_) => {
-            eprintln!("\nSuccessfully installed fzf via {manager:?}!");
-            true
-        }
+        Ok(_) => match which::which("fzf") {
+            Ok(path) if fzf_meets_minimum_version(&path) => {
+                eprintln!("\nSuccessfully installed fzf via {manager:?}!");
+                true
+            }
+            Ok(path) => {
+                eprintln!(
+                    "Warning: fzf installed via {manager:?} at {} is older than required; trying another setup method",
+                    path.display()
+                );
+                false
+            }
+            Err(error) => {
+                eprintln!(
+                    "Warning: fzf was installed via {manager:?} but could not be found in PATH: {}",
+                    error
+                );
+                false
+            }
+        },
         Err(e) => {
             eprintln!("Warning: Failed to install fzf via {manager:?}: {}", e);
             false
@@ -145,8 +360,37 @@ fn try_setup_fzf_with_package_manager() -> bool {
     }
 }
 
-/// Try setting up fzf using mise if installed and activated
-fn try_setup_fzf_with_mise() -> bool {
+fn resolve_mise_fzf(mise_bin: &Path) -> Option<PathBuf> {
+    let output = match Command::new(mise_bin).args(["which", "fzf"]).output() {
+        Ok(output) if output.status.success() => output,
+        Ok(output) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            eprintln!(
+                "Warning: mise could not locate fzf after setup: {}",
+                stderr.trim()
+            );
+            return None;
+        }
+        Err(error) => {
+            eprintln!("Warning: failed to run mise which fzf: {}", error);
+            return None;
+        }
+    };
+
+    let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    if !path.is_absolute() || !path.is_file() {
+        eprintln!(
+            "Warning: mise reported an invalid fzf binary path: {}",
+            path.display()
+        );
+        return None;
+    }
+    Some(path)
+}
+
+/// Try setting up fzf using mise if installed and activated.
+/// Returns the resolved binary path when it satisfies the minimum version.
+fn try_setup_fzf_with_mise() -> Option<PathBuf> {
     let home = dirs::home_dir();
     let mise_path = home.as_ref().map(|h| h.join(".local/bin/mise"));
     let mise_installed =
@@ -155,7 +399,7 @@ fn try_setup_fzf_with_mise() -> bool {
 
     if mise_installed && mise_activated {
         let mise_bin = if which::which("mise").is_ok() {
-            std::path::PathBuf::from("mise")
+            PathBuf::from("mise")
         } else {
             mise_path.unwrap()
         };
@@ -164,7 +408,7 @@ fn try_setup_fzf_with_mise() -> bool {
         eprintln!("Attempting to install/setup a recent version of fzf using mise...");
         eprintln!("Running: {:?} use -g fzf\n", mise_bin);
 
-        let status = std::process::Command::new(&mise_bin)
+        let status = Command::new(&mise_bin)
             .arg("use")
             .arg("-g")
             .arg("fzf")
@@ -172,8 +416,16 @@ fn try_setup_fzf_with_mise() -> bool {
 
         match status {
             Ok(s) if s.success() => {
-                eprintln!("\nSuccessfully set up a recent version of fzf via mise!");
-                return true;
+                if let Some(path) = resolve_mise_fzf(&mise_bin) {
+                    if fzf_meets_minimum_version(&path) {
+                        eprintln!("\nSuccessfully set up a recent version of fzf via mise!");
+                        return Some(path);
+                    }
+                    eprintln!(
+                        "Warning: mise's fzf at {} still does not meet the minimum version",
+                        path.display()
+                    );
+                }
             }
             Ok(s) => {
                 eprintln!("Warning: mise failed with exit status: {}", s);
@@ -183,7 +435,7 @@ fn try_setup_fzf_with_mise() -> bool {
             }
         }
     }
-    false
+    None
 }
 
 fn is_old_fzf_error(stderr: &str) -> bool {
@@ -204,8 +456,10 @@ pub(crate) fn handle_old_fzf_error(stderr: &[u8]) {
     if is_old_fzf_error(&stderr_str) {
         // Distro packages can lag behind the minimum. Mise users get the
         // upgrade applied automatically; everyone else gets instructions.
-        if try_setup_fzf_with_mise() {
-            re_execute_current_process();
+        if !recovery_already_attempted()
+            && let Some(fzf_path) = try_setup_fzf_with_mise()
+        {
+            re_execute_current_process(Some(&fzf_path));
         }
 
         eprintln!("\n{}\n", "=".repeat(70));
@@ -214,6 +468,10 @@ pub(crate) fn handle_old_fzf_error(stderr: &[u8]) {
         let (major, minor, patch) = crate::menu_utils::MIN_FZF_VERSION;
         eprintln!("This program requires fzf {major}.{minor}.{patch} or newer.");
         eprintln!("Your current fzf version does not support required options.\n");
+        if let Ok(path) = which::which("fzf") {
+            eprintln!("Resolved fzf: {}", path.display());
+            eprintln!();
+        }
         eprintln!("To upgrade fzf, we recommend using mise:");
         eprintln!("  https://mise.jdx.dev/\n");
         eprintln!("Install mise and then run:");
@@ -227,12 +485,14 @@ pub(crate) fn handle_old_fzf_error(stderr: &[u8]) {
 /// Handle spawn error indicating fzf is not installed and try to recover/setup fzf
 pub(crate) fn handle_fzf_spawn_error(error: &std::io::Error) {
     if error.kind() == ErrorKind::NotFound {
-        if try_setup_fzf_with_package_manager() {
-            re_execute_current_process();
-        }
+        if !recovery_already_attempted() {
+            if try_setup_fzf_with_package_manager() {
+                re_execute_current_process(None);
+            }
 
-        if try_setup_fzf_with_mise() {
-            re_execute_current_process();
+            if let Some(fzf_path) = try_setup_fzf_with_mise() {
+                re_execute_current_process(Some(&fzf_path));
+            }
         }
 
         eprintln!("\n{}\n", "=".repeat(70));
@@ -316,11 +576,50 @@ mod tests {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
 
+    fn write_executable(path: &Path, content: &str) {
+        let mut file = File::create(path).unwrap();
+        file.write_all(content.as_bytes()).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
     #[test]
     fn old_fzf_error_detection_accepts_preview_window_rejections() {
         assert!(is_old_fzf_error("invalid preview window option: wrap-word"));
         assert!(is_old_fzf_error("unknown option: --preview-window"));
         assert!(!is_old_fzf_error("some unrelated failure"));
+    }
+
+    #[test]
+    fn fzf_version_parsing_matches_the_doctor_check() {
+        assert_eq!(parse_fzf_version("0.76.0 (96b2a980)"), Some((0, 76, 0)));
+        assert_eq!(parse_fzf_version("0.71"), Some((0, 71, 0)));
+        assert_eq!(parse_fzf_version("not-a-version"), None);
+    }
+
+    #[test]
+    fn fzf_version_check_rejects_older_binaries() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let old_fzf = temp_dir.path().join("old-fzf");
+        write_executable(&old_fzf, "#!/bin/sh\necho '0.68.0 (test)'\n");
+        assert!(!fzf_meets_minimum_version(&old_fzf));
+
+        let supported_fzf = temp_dir.path().join("supported-fzf");
+        write_executable(&supported_fzf, "#!/bin/sh\necho '0.71.0 (test)'\n");
+        assert!(fzf_meets_minimum_version(&supported_fzf));
+    }
+
+    #[test]
+    fn retry_prepends_new_fzf_directory_before_inherited_path() {
+        let mut command = Command::new("true");
+        prepend_to_path(&mut command, Path::new("/opt/mise-fzf"));
+        let path = command
+            .get_envs()
+            .find_map(|(key, value)| (key == "PATH").then(|| value.unwrap().to_owned()))
+            .unwrap();
+        assert_eq!(
+            std::env::split_paths(&path).next().as_deref(),
+            Some(Path::new("/opt/mise-fzf"))
+        );
     }
 
     #[test]
@@ -345,6 +644,7 @@ mod tests {
             "--preview-window=down:50%:wrap-word"
         );
         assert_eq!(stacked.list_width, 76);
+        assert_eq!(stacked.preview_columns, 71);
 
         let side_by_side = responsive_layout_for_dimensions(Some((160, 40)));
         assert_eq!(
@@ -352,9 +652,33 @@ mod tests {
             "--preview-window=right:50%:wrap-word"
         );
         assert_eq!(side_by_side.list_width, 76);
+        assert_eq!(side_by_side.preview_columns, 72);
 
         let fallback = responsive_layout_for_dimensions(None);
         assert_eq!(fallback.list_width, 76);
+        assert_eq!(fallback.preview_columns, 80);
+    }
+
+    #[test]
+    fn preview_column_estimate_matches_fzf_pane_geometry() {
+        // Stacked preview: full content band minus left border and scrollbar.
+        assert_eq!(
+            responsive_layout_for_dimensions(Some((70, 40))).preview_columns,
+            61
+        );
+        assert_eq!(
+            responsive_layout_for_dimensions(Some((50, 24))).preview_columns,
+            41
+        );
+
+        // Side-by-side preview: half the band minus the same chrome.
+        assert_eq!(
+            responsive_layout_for_dimensions(Some((128, 30))).preview_columns,
+            57
+        );
+        assert_eq!(estimated_preview_columns(Some((80, 24)), false), 34);
+        assert_eq!(estimated_preview_columns(Some((160, 40)), false), 72);
+        assert_eq!(estimated_preview_columns(None, false), 80);
     }
 
     #[test]
@@ -380,8 +704,8 @@ mod tests {
             std::env::remove_var("MISE_SHELL");
         }
 
-        // Should return false because it's not activated
-        assert!(!try_setup_fzf_with_mise());
+        // Should return None because it's not activated
+        assert!(try_setup_fzf_with_mise().is_none());
 
         // Restore env
         if let Ok(val) = original_mise_shell {
@@ -400,24 +724,20 @@ mod tests {
             std::env::set_var("MISE_SHELL", "bash");
         }
 
-        // Create a temp directory for our mock mise
+        // Create a temp directory for our mock mise and fzf
         let temp_dir = tempfile::tempdir().unwrap();
         let mock_mise_path = temp_dir.path().join("mise");
+        let mock_fzf_path = temp_dir.path().join("fzf");
         let run_marker_path = temp_dir.path().join("run_marker");
 
-        // Write a mock script that touches run_marker and exits 0
-        {
-            let mut file = File::create(&mock_mise_path).unwrap();
-            let script_content = format!(
-                "#!/bin/sh\ntouch \"{}\"\nexit 0\n",
-                run_marker_path.to_str().unwrap()
-            );
-            file.write_all(script_content.as_bytes()).unwrap();
-        }
+        write_executable(&mock_fzf_path, "#!/bin/sh\necho '0.76.0 (mock)'\n");
 
-        // Make it executable
-        let perms = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(&mock_mise_path, perms).unwrap();
+        let script_content = format!(
+            "#!/bin/sh\ntouch \"{}\"\nif [ \"$1\" = \"which\" ] && [ \"$2\" = \"fzf\" ]; then\n  printf '%s\\n' \"{}\"\n  exit 0\nfi\nexit 0\n",
+            run_marker_path.to_str().unwrap(),
+            mock_fzf_path.to_str().unwrap()
+        );
+        write_executable(&mock_mise_path, &script_content);
 
         // Update PATH to include our temp dir
         let new_path = format!("{}:{}", temp_dir.path().to_str().unwrap(), original_path);
@@ -438,8 +758,8 @@ mod tests {
             }
         }
 
-        // Assert that the command succeeded and the script actually ran
-        assert!(result);
+        // Assert that the command succeeded, resolved the binary, and ran
+        assert_eq!(result.as_deref(), Some(mock_fzf_path.as_path()));
         assert!(run_marker_path.exists());
     }
 }

@@ -23,6 +23,8 @@ use crate::game::setup::restic::SnapshotOverview;
 use crate::game::setup::{CandidateCategory, CandidateCollector, SetupCandidate};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use super::sort::{GameSource, SetupSort, sort_by_source};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     Local(String),
@@ -31,6 +33,7 @@ pub(super) enum Action {
     Scan,
     Retry,
     ToggleHidden,
+    Sort,
     Heading,
     Back,
 }
@@ -47,6 +50,9 @@ pub(super) struct Row {
 impl FzfSelectable for Row {
     fn fzf_display_text(&self) -> String {
         self.label.clone()
+    }
+    fn fzf_key(&self) -> String {
+        self.id.clone()
     }
     fn fzf_preview(&self) -> FzfPreview {
         self.preview.clone()
@@ -124,9 +130,10 @@ fn fit_name(name: &str, width: usize) -> String {
     fitted
 }
 
-struct GameRow {
+pub(super) struct GameRow {
     id: String,
-    name: String,
+    pub(super) name: String,
+    pub(super) source: GameSource,
     badge: NerdFont,
     badge_color: &'static str,
     meta: String,
@@ -232,16 +239,11 @@ pub(super) fn matches<'a>(
             .find(|link| link.repository == repository && link.discovery_key == key)
             .map(|link| link.game_name.as_str())
     };
-    // Precompute each history's words once; the picker rebuilds this list for
-    // every discovery update.
-    let indexed: Vec<_> = histories
+    let mut matched: Vec<_> = histories
         .iter()
-        .map(|(name, history)| (name.as_str(), title_words(name), history))
-        .collect();
-    let mut matched: Vec<_> = indexed
-        .into_iter()
-        .filter_map(|(name, history_words, history)| {
-            let strength = evidence(&words, steam, linked, name, &history_words, history)?;
+        .filter_map(|(name, history)| {
+            let name = name.as_str();
+            let strength = evidence(&words, steam, linked, name, &title_words(name), history)?;
             Some((name, history, strength))
         })
         .collect();
@@ -285,6 +287,7 @@ pub(super) struct FrameInput<'a> {
     pub repo_key: &'a str,
     pub scanning_directory: bool,
     pub hide_existing: bool,
+    pub sort: SetupSort,
     pub discovery_finished: bool,
 }
 
@@ -315,7 +318,7 @@ pub(super) fn frame(input: FrameInput<'_>) -> ChoiceFrame<Row> {
     games.extend(history_rows(candidates, &related));
 
     let mut rows = action_rows(matches!(input.repo_result, Some(Err(_))));
-    rows.extend(game_section(games));
+    rows.extend(game_section(games, input.sort));
 
     ChoiceFrame {
         rows: rows
@@ -506,6 +509,7 @@ fn local_row(
     GameRow {
         id: format!("local:{:?}", game.unique_key),
         name: game.name.clone(),
+        source: GameSource::Local,
         badge: NerdFont::Gamepad,
         badge_color: colors::MAUVE,
         meta,
@@ -583,6 +587,7 @@ fn history_row(candidate: SetupCandidate) -> GameRow {
     GameRow {
         id: format!("history:{:?}", candidate.name),
         name: candidate.name.clone(),
+        source: GameSource::Repository,
         badge: candidate.category.icon(),
         badge_color: candidate.category.color(),
         meta,
@@ -591,8 +596,8 @@ fn history_row(candidate: SetupCandidate) -> GameRow {
     }
 }
 
-fn game_section(mut games: Vec<GameRow>) -> Vec<Row> {
-    games.sort_by_cached_key(|game| game.name.to_lowercase());
+fn game_section(mut games: Vec<GameRow>, sort: SetupSort) -> Vec<Row> {
+    sort_by_source(&mut games, sort);
     let name_width = games
         .iter()
         .map(|game| game.name.width())

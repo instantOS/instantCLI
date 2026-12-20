@@ -6,6 +6,7 @@ use anyhow::Result;
 
 use crate::dot::config::DotfileConfig;
 use crate::dot::db::Database;
+use crate::dot::operations::AddPolicy;
 use crate::dot::override_config::OverrideConfig;
 use crate::dot::sources;
 use crate::ui::prelude::*;
@@ -162,7 +163,7 @@ pub(crate) fn handle_create_direct(
 
     // Copy file to destination
     let db = Database::new(config.database_path().to_path_buf())?;
-    let added = add_to_destination(config, &db, path, dest, false, None)?;
+    let added = add_to_destination(config, &db, path, dest, AddPolicy::PLAIN)?;
     if !added {
         return Ok(());
     }

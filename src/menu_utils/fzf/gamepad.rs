@@ -1,48 +1,31 @@
+//! fzf adapter for the shared evdev gamepad listener.
+
 #[cfg(target_os = "linux")]
-use std::path::Path;
+use std::io::{BufRead, BufReader, Write};
+#[cfg(target_os = "linux")]
+use std::os::unix::net::UnixStream;
 use std::process::{Command, Output};
 
 use anyhow::Result;
 
-use super::types::{GamepadButton, MenuKeybind};
+use super::types::MenuKeybind;
+use crate::menu_utils::GamepadButton;
+use crate::menu_utils::gamepad;
+pub(super) use crate::menu_utils::gamepad::LabelLayout;
+#[cfg(target_os = "linux")]
+use crate::menu_utils::gamepad::{Control, ControllerState};
+
+pub(super) fn label_layout() -> Option<LabelLayout> {
+    gamepad::label_layout()
+}
 
 #[cfg(target_os = "linux")]
-mod linux;
+use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::time::Duration;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum LabelLayout {
-    Xbox,
-    PlayStation,
-    Generic,
-}
-
-impl LabelLayout {
-    pub(super) fn label(self, button: GamepadButton) -> &'static str {
-        use GamepadButton::*;
-        match (self, button) {
-            (Self::Xbox, West) => "X",
-            (Self::Xbox, North) => "Y",
-            (Self::Xbox, LeftShoulder) => "LB",
-            (Self::Xbox, RightShoulder) => "RB",
-            (Self::PlayStation, West) => "Square",
-            (Self::PlayStation, North) => "Triangle",
-            (Self::PlayStation, LeftShoulder) => "L1",
-            (Self::PlayStation, RightShoulder) => "R1",
-            (Self::Generic, West) => "X / Square",
-            (Self::Generic, North) => "Y / Triangle",
-            (Self::Generic, LeftShoulder) => "LB / L1",
-            (Self::Generic, RightShoulder) => "RB / R1",
-        }
-    }
-}
-
-pub(super) fn label_layout() -> LabelLayout {
-    #[cfg(target_os = "linux")]
-    return linux::label_layout();
-
-    #[cfg(not(target_os = "linux"))]
-    LabelLayout::Generic
-}
+#[cfg(target_os = "linux")]
+const SOCKET_TIMEOUT: Duration = Duration::from_millis(100);
 
 #[cfg(target_os = "linux")]
 fn socket_directory() -> std::io::Result<tempfile::TempDir> {
@@ -70,40 +53,85 @@ fn socket_directory() -> std::io::Result<tempfile::TempDir> {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn listen<A>(
+fn fzf_action(control: Control, bindings: &[(GamepadButton, String)]) -> Option<&str> {
+    match control {
+        Control::Up => Some("trigger(up)"),
+        Control::Down => Some("trigger(down)"),
+        Control::Confirm => Some("trigger(enter)"),
+        Control::Back => Some("trigger(esc)"),
+        Control::Left | Control::Right => None,
+        Control::Shortcut(button) => bindings
+            .iter()
+            .find_map(|(candidate, action)| (*candidate == button).then_some(action.as_str())),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn listen_with_presence<A>(
     socket: &Path,
     navigation: bool,
     keybinds: &[MenuKeybind<A>],
     action: fn(usize) -> String,
-) -> Option<linux::Reader> {
+    controller_present: bool,
+) -> Option<gamepad::Reader> {
     let bindings: Vec<_> = keybinds
         .iter()
         .enumerate()
         .filter_map(|(index, bind)| Some((bind.gamepad?, action(index))))
         .collect();
-    if navigation || !bindings.is_empty() {
-        linux::Reader::start(socket, &bindings)
-    } else {
-        None
+    if !controller_present || !(navigation || !bindings.is_empty()) {
+        return None;
     }
+
+    let socket = socket.to_path_buf();
+    gamepad::Reader::start(move |control| {
+        let Some(action) = fzf_action(control, &bindings) else {
+            return false;
+        };
+        post_action(&socket, action).is_ok()
+    })
 }
 
-pub(super) fn run<A>(
+#[cfg(target_os = "linux")]
+fn actively_absent() -> bool {
+    matches!(gamepad::controller_state(), ControllerState::Absent)
+}
+
+/// Start the listener only when the menu opted into controller navigation
+/// and a recent scan has not established that no controller is connected.
+/// An unknown state starts the listener, which performs its first scan on its
+/// worker thread rather than blocking menu setup.
+#[cfg(target_os = "linux")]
+pub(super) fn listen<A>(
+    socket: &Path,
+    navigation: bool,
+    keybinds: &[MenuKeybind<A>],
+    action: fn(usize) -> String,
+) -> Option<gamepad::Reader> {
+    if (!navigation && !keybinds.iter().any(|bind| bind.gamepad.is_some())) || actively_absent() {
+        return None;
+    }
+    listen_with_presence(socket, navigation, keybinds, action, true)
+}
+
+#[cfg(target_os = "linux")]
+fn run_with_presence<A>(
     mut cmd: Command,
     navigation: bool,
     keybinds: &[MenuKeybind<A>],
     action: fn(usize) -> String,
+    controller_present: bool,
     mut run: impl FnMut(&mut Command) -> Result<Output>,
 ) -> Result<Output> {
-    #[cfg(target_os = "linux")]
-    if navigation || keybinds.iter().any(|bind| bind.gamepad.is_some()) {
+    let wants_controller = navigation || keybinds.iter().any(|bind| bind.gamepad.is_some());
+    if wants_controller && controller_present {
         match socket_directory() {
             Ok(dir) => {
                 let socket = dir.path().join("input.sock");
                 // fzf's socket is private to this process' temporary directory.
                 cmd.arg("--listen").arg(&socket).env_remove("FZF_API_KEY");
                 return {
-                    let _reader = listen(&socket, navigation, keybinds, action);
+                    let _reader = listen_with_presence(&socket, navigation, keybinds, action, true);
                     run(&mut cmd)
                 };
             }
@@ -114,10 +142,56 @@ pub(super) fn run<A>(
         }
     }
 
-    #[cfg(not(target_os = "linux"))]
-    let _ = (&mut cmd, navigation, keybinds, action, &mut run);
-
     run(&mut cmd)
+}
+
+pub(super) fn run<A>(
+    cmd: Command,
+    navigation: bool,
+    keybinds: &[MenuKeybind<A>],
+    action: fn(usize) -> String,
+    run: impl FnMut(&mut Command) -> Result<Output>,
+) -> Result<Output> {
+    #[cfg(target_os = "linux")]
+    {
+        let wants_controller = navigation || keybinds.iter().any(|bind| bind.gamepad.is_some());
+        run_with_presence(
+            cmd,
+            navigation,
+            keybinds,
+            action,
+            wants_controller && !actively_absent(),
+            run,
+        )
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut cmd = cmd;
+        let _ = (navigation, keybinds, action);
+        run(&mut cmd)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn post_action(socket: &Path, action: &str) -> std::io::Result<()> {
+    let mut conn = UnixStream::connect(socket)?;
+    conn.set_read_timeout(Some(SOCKET_TIMEOUT))?;
+    conn.set_write_timeout(Some(SOCKET_TIMEOUT))?;
+    write!(
+        conn,
+        "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{action}",
+        action.len()
+    )?;
+    let mut status = String::new();
+    BufReader::new(conn).read_line(&mut status)?;
+    if status.starts_with("HTTP/1.1 200 ") {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(
+            "fzf did not accept the gamepad action",
+        ))
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -130,21 +204,24 @@ mod tests {
     fn socket_requires_navigation_or_a_gamepad_shortcut_and_is_removed_on_exit() -> Result<()> {
         let key = super::super::types::MenuKey::new("ctrl-s")?;
         let keyboard = MenuKeybind::new(key, "sort", ());
-        for (navigation, binds, expected) in [
-            (false, vec![keyboard], false),
-            (true, vec![], true),
+        for (navigation, binds, controller, expected) in [
+            (false, vec![keyboard.clone()], true, false),
+            (true, vec![], true, true),
             (
                 false,
                 vec![MenuKeybind::gamepad(GamepadButton::West, "sort", ())],
                 true,
+                true,
             ),
+            (true, vec![], false, false),
         ] {
             let mut socket_dir = None;
-            let output = run(
+            let output = run_with_presence(
                 Command::new("true"),
                 navigation,
                 &binds,
                 super::super::keybind::compact_action,
+                controller,
                 |cmd| {
                     let args: Vec<_> = cmd.get_args().collect();
                     if let Some(position) = args.iter().position(|arg| *arg == "--listen") {
@@ -163,5 +240,27 @@ mod tests {
             assert!(socket_dir.is_none_or(|dir| !dir.exists()));
         }
         Ok(())
+    }
+
+    #[test]
+    fn fzf_action_maps_navigation_and_ignores_horizontal_dpad() {
+        let bindings = vec![(GamepadButton::West, "sort".to_string())];
+        assert_eq!(fzf_action(Control::Up, &bindings), Some("trigger(up)"));
+        assert_eq!(fzf_action(Control::Down, &bindings), Some("trigger(down)"));
+        assert_eq!(
+            fzf_action(Control::Confirm, &bindings),
+            Some("trigger(enter)")
+        );
+        assert_eq!(fzf_action(Control::Back, &bindings), Some("trigger(esc)"));
+        assert_eq!(fzf_action(Control::Left, &bindings), None);
+        assert_eq!(fzf_action(Control::Right, &bindings), None);
+        assert_eq!(
+            fzf_action(Control::Shortcut(GamepadButton::West), &bindings),
+            Some("sort")
+        );
+        assert_eq!(
+            fzf_action(Control::Shortcut(GamepadButton::North), &bindings),
+            None
+        );
     }
 }

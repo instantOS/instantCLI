@@ -1,5 +1,5 @@
 use super::system_configuration::{InitramfsConfiguration, SystemConfiguration};
-use crate::arch::engine::{BootMode, GpuKind, InstallInputs, Kernel};
+use crate::arch::engine::{BootMode, CpuVendor, GpuKind, InstallInputs, Kernel};
 use std::collections::HashSet;
 
 fn package_names(items: &[&str]) -> Vec<String> {
@@ -135,7 +135,7 @@ fn collect_extended_packages(inputs: &InstallInputs, system: &SystemConfiguratio
 
         if desktop.requires_display_manager() {
             packages.push("xorg-xwayland".to_string());
-            let dm = inputs.session.display_manager;
+            let dm = inputs.session.effective_display_manager();
             match dm {
                 crate::arch::config::DisplayManager::Gdm => {
                     packages.push("gdm".to_string());
@@ -148,8 +148,7 @@ fn collect_extended_packages(inputs: &InstallInputs, system: &SystemConfiguratio
                 crate::arch::config::DisplayManager::None => {}
             }
 
-            let use_xorg = inputs.session.use_xorg;
-            if use_xorg || dm == crate::arch::config::DisplayManager::Lightdm {
+            if inputs.session.xorg_enabled() {
                 packages.push("xorg-server".to_string());
             }
         }
@@ -258,7 +257,7 @@ fn firmware_packages(inputs: &InstallInputs) -> Vec<String> {
     // Secure Processor). CPU microcode is a separate `amd-ucode` package
     // installed above. Keying on the CPU keeps AMD-GPU + Intel-CPU installs
     // from pulling platform firmware they will never use.
-    if inputs.system_info.has_amd_cpu {
+    if inputs.system_info.cpu_vendor == CpuVendor::Amd {
         wanted.insert("linux-firmware-amd");
     }
 
@@ -295,11 +294,10 @@ pub(super) fn base_packages(inputs: &InstallInputs) -> Vec<String> {
     // Add kernel (headers are installed later alongside extra packages)
     packages.push(inputs.kernel.label().to_string());
 
-    if inputs.system_info.has_amd_cpu {
-        packages.push("amd-ucode".to_string());
-    }
-    if inputs.system_info.has_intel_cpu {
-        packages.push("intel-ucode".to_string());
+    match inputs.system_info.cpu_vendor {
+        CpuVendor::Amd => packages.push("amd-ucode".to_string()),
+        CpuVendor::Intel => packages.push("intel-ucode".to_string()),
+        CpuVendor::Unknown | CpuVendor::Other => {}
     }
 
     if inputs.linux_variant.is_artix() {
@@ -742,7 +740,7 @@ mod firmware_tests {
         // AMD CPU  -> linux-firmware-amd (CPU/APU platform firmware).
         // Intel NIC -> linux-firmware-intel, Realtek NIC -> linux-firmware-realtek.
         let mut system_info = SystemInfo::default();
-        system_info.has_amd_cpu = true;
+        system_info.cpu_vendor = crate::arch::engine::CpuVendor::Amd;
         system_info.gpus = vec![GpuKind::Amd];
         system_info.network_vendor_ids = vec!["8086".to_owned(), "10ec".to_owned()];
         let plan = plan_with(system_info);

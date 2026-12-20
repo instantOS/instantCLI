@@ -35,9 +35,10 @@ pub use live::{ChoiceFrame, ChoiceRow, ChoiceUpdates, LiveSelection};
 pub(crate) use types::styled_separator_label;
 pub use types::{
     ChecklistAction, ChecklistResult, ConfirmResult, DecodedStreamingMenuItem, DialogOutcome,
-    FzfSelectable, GamepadButton, Header, MenuItem, MenuKey, MenuKeybind, MenuSelection,
-    StreamingCommand, StreamingMenuItem, default_fzf_key,
+    FzfSelectable, Header, MenuItem, MenuKey, MenuKeybind, MenuSelection, StreamingCommand,
+    StreamingMenuItem, default_fzf_key,
 };
+pub(crate) use utils::fallback_preview_columns;
 
 // Re-export main user-facing types
 pub use wrapper::FzfWrapper;

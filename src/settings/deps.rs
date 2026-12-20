@@ -145,6 +145,16 @@ pub static YAZI: Dependency = Dependency {
     tests: &[InstallTest::WhichSucceeds("yazi")],
 };
 
+pub static YAZI_CLI: Dependency = Dependency {
+    name: "Yazi CLI (`ya`)",
+    packages: &[
+        PackageDefinition::new("yazi", PackageManager::Pacman),
+        PackageDefinition::new("yazi-cli", PackageManager::Apk),
+        PackageDefinition::new("yazi", PackageManager::Apt),
+    ],
+    tests: &[InstallTest::WhichSucceeds("ya")],
+};
+
 pub static AWWW: Dependency = Dependency {
     name: "awww",
     packages: &[

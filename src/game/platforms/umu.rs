@@ -259,7 +259,7 @@ impl UmuBuilder {
             .header(crate::menu_utils::Header::fancy("Select Proton Version"))
             .prompt("Proton")
             .responsive_layout()
-            .items(options.clone())
+            .items(options)
             .padded()
             .select_one()?;
 

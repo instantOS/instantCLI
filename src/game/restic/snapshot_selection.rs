@@ -585,6 +585,10 @@ pub fn select_snapshot_interactive(
 
 /// Menu entry for snapshot selection that includes a back option
 #[derive(Clone)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "All rows except the optional Back row contain a snapshot. Boxing would allocate per snapshot to save space on at most one row."
+)]
 pub enum SnapshotMenuEntry {
     Snapshot(EnhancedSnapshot),
     Back,

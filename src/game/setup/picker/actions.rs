@@ -199,7 +199,7 @@ pub(super) fn setup_existing(
             .into_iter()
             .find(|candidate| candidate.name == name)
         {
-            crate::game::setup::handle_candidate(candidate, &mut config, &mut installations)?;
+            crate::game::setup::handle_candidate(&candidate, &mut config, &mut installations)?;
         } else {
             crate::game::menu::game_menu(Some(name.into()))?;
         }

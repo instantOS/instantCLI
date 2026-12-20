@@ -10,7 +10,8 @@ use crate::game::setup::catalog::{
 };
 use crate::game::setup::restic::{SnapshotOverview, format_snapshot_timestamp};
 use crate::menu_utils::{
-    ChoiceFrame, DialogOutcome, FzfSelectable, FzfWrapper, HeaderBuilder, MenuKey, MenuKeybind,
+    ChoiceFrame, DialogOutcome, FzfSelectable, FzfWrapper, GamepadButton, HeaderBuilder,
+    MenuCursor, MenuKey, MenuKeybind, MenuSort, sort_keybind,
 };
 use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
@@ -20,33 +21,31 @@ use super::model::{
     Action, FrameInput, LocalScan, frame, linked_name, local_details, matches, platform_icon,
     trusted_match,
 };
+use super::sort::SetupSort;
+
+pub(super) struct BrowseOptions<'a> {
+    pub path: Option<&'a str>,
+    pub hide_existing: bool,
+    pub sort: SetupSort,
+}
 
 pub(super) fn browse(
     config: &InstantGameConfig,
     installations: &InstallationsConfig,
     local: &LocalScan,
     repo: &RepositoryLookup,
-    path: Option<&str>,
-    hide_existing: bool,
+    options: BrowseOptions<'_>,
+    cursor: &mut MenuCursor,
 ) -> Result<Option<Action>> {
+    let BrowseOptions {
+        path,
+        hide_existing,
+        sort,
+    } = options;
     let scanning_directory = path.is_some();
     let cached = repo.cached.clone();
     let result = repo.result.clone();
     let repo_key = repo.key.clone();
-    let builder = FzfWrapper::builder()
-        .header(
-            HeaderBuilder::new(NerdFont::Gamepad, "Set Up Games")
-                .subtitle(
-                    path.unwrap_or("Games found on this device and in your backup repository"),
-                )
-                .field(
-                    "Tracked local games",
-                    if hide_existing { "hidden" } else { "shown" },
-                )
-                .build(),
-        )
-        .prompt("Find a game")
-        .responsive_layout();
     let initial = frame(FrameInput {
         config,
         installations,
@@ -56,18 +55,45 @@ pub(super) fn browse(
         repo_key: &repo_key,
         scanning_directory,
         hide_existing,
+        sort,
         discovery_finished: false,
     });
+    let rows: Vec<_> = initial.rows.iter().map(|row| row.item().clone()).collect();
+    let mut builder = FzfWrapper::builder()
+        .header(
+            HeaderBuilder::new(NerdFont::Gamepad, "Set Up Games")
+                .subtitle(
+                    path.unwrap_or("Games found on this device and in your backup repository"),
+                )
+                .field(
+                    "Tracked local games",
+                    if hide_existing { "hidden" } else { "shown" },
+                )
+                .field("Sort", sort.label())
+                .build(),
+        )
+        .prompt("Find a game")
+        .gamepad_navigation(true)
+        .responsive_layout();
+    if let Some(index) = cursor.initial_index(&rows) {
+        builder = builder.initial_index(index);
+    }
     let (choice, updates) = builder.live_items(initial)?;
-    let choice = choice.keybinds(&[MenuKeybind::new(
-        MenuKey::new("alt-h")?,
-        if hide_existing {
-            "show tracked"
-        } else {
-            "hide tracked"
-        },
-        Action::ToggleHidden,
-    )]);
+    let choice = choice.keybinds(&[
+        sort_keybind()?
+            .with_gamepad(GamepadButton::West)
+            .map_action(Action::Sort),
+        MenuKeybind::new(
+            MenuKey::new("alt-h")?,
+            if hide_existing {
+                "show tracked"
+            } else {
+                "hide tracked"
+            },
+            Action::ToggleHidden,
+        )
+        .with_gamepad(GamepadButton::North),
+    ]);
     let config = config.clone();
     let installations = installations.clone();
     let selection = updates.with_producer(
@@ -120,6 +146,7 @@ pub(super) fn browse(
                     repo_key: &repo_key,
                     scanning_directory,
                     hide_existing,
+                    sort,
                     discovery_finished,
                 });
                 if updates.replace_if_changed(next)? {
@@ -131,9 +158,14 @@ pub(super) fn browse(
         || choice.select(),
     )?;
     Ok(match selection {
-        DialogOutcome::Submitted(selection) => selection
-            .action
-            .or_else(|| selection.items.into_iter().next().map(|row| row.action)),
+        DialogOutcome::Submitted(selection) => {
+            if let Some(focused) = selection.items.first() {
+                cursor.update_from_key(&focused.fzf_key());
+            }
+            selection
+                .action
+                .or_else(|| selection.items.into_iter().next().map(|row| row.action))
+        }
         DialogOutcome::Cancelled => None,
     })
 }

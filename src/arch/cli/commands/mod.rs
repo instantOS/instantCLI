@@ -247,9 +247,10 @@ pub(super) fn autologin_question(
     .description(
         "Automatically logs into your user account on boot without prompting for a password at the display manager.",
     )
-    .relevant_when([StepId::DesktopEnvironment], |context| {
-        crate::arch::config::DesktopEnvironment::selected_or_default(context)
-            .requires_display_manager()
+    .relevant_when([StepId::DesktopEnvironment, StepId::DisplayManager], |context| {
+        use crate::arch::config::{DesktopEnvironment, DisplayManager};
+        DesktopEnvironment::selected_or_default(context).requires_display_manager()
+            && DisplayManager::selected_or_default(context) != DisplayManager::None
     });
 
     match default {
@@ -273,14 +274,12 @@ pub(super) fn use_xorg_question() -> crate::arch::questions::BooleanQuestion {
         "instantWM supports both X11 and Wayland sessions. By default, instantOS uses Wayland.\n\
          Enabling this option installs xorg-server so the classic X11 instantWM session is available in your display manager.",
     )
-    .relevant_when([StepId::DesktopEnvironment], |context| {
-        crate::arch::config::DesktopEnvironment::selected_or_default(context)
-            .requires_display_manager()
+    .relevant_when([StepId::DesktopEnvironment, StepId::DisplayManager], |context| {
+        use crate::arch::config::{DesktopEnvironment, DisplayManager};
+        DesktopEnvironment::selected_or_default(context).requires_display_manager()
+            && DisplayManager::selected_or_default(context) != DisplayManager::Lightdm
     })
-    .optional_default_from([StepId::DisplayManager], |context| {
-        crate::arch::config::DisplayManager::selected_or_default(context)
-            == crate::arch::config::DisplayManager::Lightdm
-    })
+    .optional()
 }
 
 #[cfg(test)]

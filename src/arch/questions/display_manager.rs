@@ -36,7 +36,7 @@ impl DisplayManagerOption {
                 .build(),
             DisplayManager::Lightdm => PreviewBuilder::new()
                 .header(NerdFont::Desktop, "lightdm")
-                .subtext("A lightweight, fast, and highly customizable display manager.")
+                .subtext("A lightweight, customizable display manager. Installs the Xorg server.")
                 .blank()
                 .line(colors::TEAL, None, "Best for")
                 .bullets([

@@ -1,11 +1,13 @@
 //! Browse flow for selecting dotfiles in a directory.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::Result;
 use colored::Colorize;
 
 use crate::dot::config::DotfileConfig;
+use crate::dot::operations::AddPolicy;
 use crate::dot::sources;
 use crate::menu_utils::{FzfWrapper, MenuCursor};
 use crate::ui::prelude::*;
@@ -79,7 +81,12 @@ pub(crate) fn run_browse_menu(dir: &Path, display: &str, mode: BrowseMode) -> Re
             menu.push(BrowseMenuItem::PickNewFile);
         }
         menu.push(BrowseMenuItem::Cancel);
-        menu.extend(dotfiles.into_iter().map(BrowseMenuItem::Dotfile));
+        menu.extend(
+            dotfiles
+                .into_iter()
+                .map(Arc::new)
+                .map(BrowseMenuItem::Dotfile),
+        );
 
         let mut builder = FzfWrapper::builder()
             .prompt(format!("Select dotfile in {}: ", display))
@@ -104,7 +111,7 @@ pub(crate) fn run_browse_menu(dir: &Path, display: &str, mode: BrowseMode) -> Re
                             &selected.target_path,
                             &selected.display_path,
                             &sources,
-                            false,
+                            AddPolicy::PLAIN,
                             None,
                         )?
                     }
@@ -117,7 +124,7 @@ pub(crate) fn run_browse_menu(dir: &Path, display: &str, mode: BrowseMode) -> Re
                     Flow::Done => {
                         // In create mode, stay in menu to allow more operations
                         if matches!(mode, BrowseMode::CreateAlternative) {
-                            preselect = Some(selected.display_path);
+                            preselect = Some(selected.display_path.clone());
                             continue;
                         }
                         return Ok(());
@@ -132,7 +139,7 @@ pub(crate) fn run_browse_menu(dir: &Path, display: &str, mode: BrowseMode) -> Re
                     let file_display = to_display_path(&path);
                     let sources = sources::list_sources_for_target(&config, &path)?;
                     let create_result =
-                        run_create_flow(&path, &file_display, &sources, false, None)?;
+                        run_create_flow(&path, &file_display, &sources, AddPolicy::PLAIN, None)?;
                     if matches!(create_result, Flow::Done | Flow::Cancelled) {
                         preselect = Some(file_display);
                     }

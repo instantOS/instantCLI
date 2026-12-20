@@ -1,180 +1,99 @@
-//! Btrfs resize detection
+//! Automatic resizing is limited to a single, identified Btrfs member.
+use super::{estimate, field, probe, with_margin};
+use crate::arch::dualboot::types::ResizeInfo;
+use anyhow::{Context, Result, ensure};
 
-use crate::arch::dualboot::types::{ResizeInfo, Shrinkability};
-use std::process::Command;
-
-/// Get Btrfs resize information using btrfs filesystem usage
-pub fn get_btrfs_resize_info(mount_point: Option<&str>) -> ResizeInfo {
-    let Some(mp) = mount_point else {
-        return ResizeInfo {
-            shrinkability: Shrinkability::MinUnknown {
-                reason: "Btrfs must be mounted to determine min size".to_string(),
-            },
-            prerequisites: vec!["Mount filesystem to get accurate size info".to_string()],
-        };
+fn member(output: &str, device: &str) -> Result<(u64, u64)> {
+    let mut counts = output
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("Total devices "));
+    ensure!(
+        counts.next().and_then(|v| v.split_whitespace().next()) == Some("1")
+            && counts.next().is_none(),
+        "Expected a single-device Btrfs filesystem"
+    );
+    let mut rows = output
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("devid "));
+    let fields: Vec<_> = rows
+        .next()
+        .context("Missing Btrfs member")?
+        .split_whitespace()
+        .collect();
+    let [id, "size", size, "used", _, "path", path] = fields.as_slice() else {
+        anyhow::bail!("Malformed Btrfs member")
     };
-
-    let output = Command::new("btrfs")
-        .args(["filesystem", "usage", "-b", mp])
-        .output();
-
-    match output {
-        Ok(output) if output.status.success() => {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-
-            // Parse output like:
-            // Free (estimated):           123456789 (min: 12345678)
-            if let Some(min_bytes) = parse_btrfs_min_free(&stdout) {
-                // The "min" is minimum FREE space, so used = total - min_free
-                // We need to parse "Device size:" to get total
-                if let Some(device_size) = parse_btrfs_device_size(&stdout) {
-                    let used_bytes = device_size.saturating_sub(min_bytes);
-                    // Add 10% safety margin
-                    let min_size = (used_bytes as f64 * 1.1) as u64;
-                    return ResizeInfo {
-                        shrinkability: Shrinkability::Shrinkable {
-                            min_size_bytes: min_size,
-                        },
-                        prerequisites: vec![],
-                    };
-                }
-            }
-
-            // Fallback: try to calculate from Used field
-            if let Some(used) = parse_btrfs_used(&stdout) {
-                // Add 10% safety margin
-                let min_size = (used as f64 * 1.1) as u64;
-                return ResizeInfo {
-                    shrinkability: Shrinkability::Shrinkable {
-                        min_size_bytes: min_size,
-                    },
-                    prerequisites: vec![],
-                };
-            }
-
-            ResizeInfo {
-                shrinkability: Shrinkability::MinUnknown {
-                    reason: "Could not determine minimum size".to_string(),
-                },
-                prerequisites: vec![],
-            }
-        }
-        Ok(output) => {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            ResizeInfo {
-                shrinkability: Shrinkability::MinUnknown {
-                    reason: format!("btrfs usage failed: {}", stderr.trim()),
-                },
-                prerequisites: vec![],
-            }
-        }
-        Err(e) => ResizeInfo {
-            shrinkability: Shrinkability::MinUnknown {
-                reason: format!("btrfs command not available: {}", e),
-            },
-            prerequisites: vec!["Install btrfs-progs package".to_string()],
-        },
-    }
+    ensure!(
+        *path == device && rows.next().is_none(),
+        "Btrfs mount does not uniquely identify {device}"
+    );
+    let id = id.parse()?;
+    let size = size.parse()?;
+    ensure!(id > 0 && size > 0, "Invalid Btrfs device information");
+    Ok((id, size))
 }
 
-/// Parse "Free (estimated):" line with "(min: XXXXX)" from btrfs filesystem usage
-pub fn parse_btrfs_min_free(output: &str) -> Option<u64> {
-    for line in output.lines() {
-        let line = line.trim();
-        if line.starts_with("Free (estimated):") {
-            // Look for "(min: 123456)"
-            if let Some(min_start) = line.find("(min:") {
-                let rest = &line[min_start + 5..]; // Skip "(min:"
-                let rest = rest.trim_start();
-                // Find the closing paren
-                if let Some(end) = rest.find(')') {
-                    let num_str = rest[..end].trim();
-                    return num_str.parse().ok();
-                }
-            }
-        }
-    }
-    None
+pub(crate) fn mounted_device(device: &str, point: &str) -> Result<(u64, u64)> {
+    ensure!(
+        point.starts_with('/') && point != "/",
+        "Expected a separate Btrfs mount"
+    );
+    member(
+        &probe("btrfs", &["filesystem", "show", "--raw", point])?,
+        device,
+    )
 }
 
-/// Parse "Device size:" from btrfs filesystem usage
-pub fn parse_btrfs_device_size(output: &str) -> Option<u64> {
-    for line in output.lines() {
-        let line = line.trim();
-        if line.starts_with("Device size:") {
-            // Format: "Device size:                 123456789"
-            let value_str = line.strip_prefix("Device size:")?.trim();
-            return value_str.parse().ok();
-        }
-    }
-    None
+fn minimum(device: &str, mount: Option<&str>) -> Result<u64> {
+    let point = mount.context("Btrfs requires a mounted single-device filesystem")?;
+    let (id, size) = mounted_device(device, point)?;
+    let output = probe(
+        "btrfs",
+        &[
+            "inspect-internal",
+            "min-dev-size",
+            "--id",
+            &id.to_string(),
+            point,
+        ],
+    )?;
+    let (bytes, _) = output
+        .trim()
+        .split_once(" bytes")
+        .context("Unknown Btrfs minimum")?;
+    let minimum = bytes.parse()?;
+    ensure!(minimum <= size, "Invalid Btrfs minimum");
+    with_margin(minimum, 10)
 }
 
-/// Parse "Used:" from btrfs filesystem usage output
-pub fn parse_btrfs_used(output: &str) -> Option<u64> {
-    for line in output.lines() {
-        let line = line.trim();
-        // Be careful - there's "Used:" at the top level
-        if line.starts_with("Used:") && !line.contains("(") {
-            let value_str = line.strip_prefix("Used:")?.trim();
-            return value_str.parse().ok();
-        }
-    }
-    None
+pub fn get_btrfs_resize_info(device: &str, mount: Option<&str>) -> ResizeInfo {
+    estimate(
+        minimum(device, mount),
+        Some("The installer shrinks Btrfs online, then unmounts it to verify the device size."),
+    )
+}
+
+pub(super) fn offline_size(device: &str, id: Option<u64>) -> Result<u64> {
+    let output = probe("btrfs", &["inspect-internal", "dump-super", device])?;
+    let actual_id = field(&output, "dev_item.devid")?;
+    ensure!(
+        field(&output, "num_devices")? == 1
+            && actual_id > 0
+            && id.is_none_or(|expected| actual_id == expected),
+        "Btrfs membership changed during resize"
+    );
+    field(&output, "dev_item.total_bytes")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn test_parse_btrfs_min_free() {
-        // Sample output from `btrfs filesystem usage -b /mountpoint`
-        let btrfs_output = r#"Overall:
-    Device size:                  53687091200
-    Device allocated:             23756070912
-    Device unallocated:           29931020288
-    Device missing:                         0
-    Device slack:                           0
-    Used:                         18556850176
-    Free (estimated):             33898004480      (min: 18966994432)
-    Free (statfs, currentlyblocks):     33898004480
-    Data ratio:                           1.00
-    Metadata ratio:                       2.00
-    Global reserve:               28475392      (used: 0)
-    Multiple profiles:                     no
-
-Data,single: Size:21742223360, Used:17485869056 (80.42%)
-   /dev/sda1   21742223360
-
-Metadata,DUP: Size:1006632960, Used:524275712 (52.08%)
-   /dev/sda1   2013265920
-
-System,DUP: Size:8388608, Used:16384 (0.20%)
-   /dev/sda1   16777216
-
-Unallocated:
-   /dev/sda1   29931020288
-"#;
-        assert_eq!(parse_btrfs_min_free(btrfs_output), Some(18966994432));
-    }
-
-    #[test]
-    fn test_parse_btrfs_device_size() {
-        let btrfs_output = r#"Overall:
-    Device size:                  53687091200
-    Device allocated:             23756070912
-"#;
-        assert_eq!(parse_btrfs_device_size(btrfs_output), Some(53687091200));
-    }
-
-    #[test]
-    fn test_parse_btrfs_used() {
-        let btrfs_output = r#"Overall:
-    Device size:                  53687091200
-    Used:                         18556850176
-    Free (estimated):             33898004480      (min: 18966994432)
-"#;
-        assert_eq!(parse_btrfs_used(btrfs_output), Some(18556850176));
+    fn checks_device_count_path_and_id() {
+        let text = "Total devices 1 FS bytes used 100\n devid 7 size 5000 used 200 path /dev/vda1";
+        assert_eq!(member(text, "/dev/vda1").unwrap(), (7, 5000));
+        assert!(member(text, "/dev/vda2").is_err());
+        assert!(member(&text.replace("devices 1", "devices 2"), "/dev/vda1").is_err());
+        assert!(member(&format!("{text}\n{text}"), "/dev/vda1").is_err());
     }
 }

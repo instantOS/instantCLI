@@ -11,7 +11,7 @@ pub mod merge;
 pub mod reconcile;
 pub mod reset;
 
-pub use add::{AddOptions, add_dotfile};
+pub use add::{AddDestination, AddOptions, AddPolicy, add_dotfile};
 pub use apply::apply_all;
 pub use convert::ConvertOptions;
 pub use decrypt::decrypt_dotfile;

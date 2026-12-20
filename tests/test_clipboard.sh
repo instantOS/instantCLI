@@ -8,6 +8,7 @@ setup_test_env
 trap cleanup_test_env EXIT
 
 python3 - "${INS_BIN}" "${TEST_ROOT}" <<'PY'
+import json
 import os
 from pathlib import Path
 import select
@@ -30,6 +31,16 @@ def executable(name, content):
     path.write_text(content)
     path.chmod(0o700)
 
+
+# Service state remains observable when the capture dependencies are missing.
+executable("systemctl", "#!/bin/sh\nexit 0\n")
+status = json.loads(subprocess.check_output(
+    [ins, "clip", "status", "--output", "json"],
+    env=dict(environment, PATH=str(tools), DISPLAY=":42", WAYLAND_DISPLAY=""),
+    timeout=5,
+))
+assert not status["installed"], status
+assert status["active"] and status["enabled"] and status["legacy_active"], status
 
 executable("cliphist", '#!/bin/sh\ncat >> "$TEST_ROOT/captured"\n')
 

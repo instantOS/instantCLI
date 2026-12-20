@@ -265,6 +265,9 @@ impl ConfirmBuilder {
         // A confirmation's focus comes from the option order. Do not let a
         // cursor configured on the entry builder override `default_no`.
         self.shared.initial_cursor = None;
+        // Confirmations must always be answerable when a controller is in use;
+        // the listener is still only started when a controller is detected.
+        self.shared.gamepad_navigation = true;
 
         let options = build_confirm_options(
             self.yes_text,
@@ -355,7 +358,9 @@ impl MessageBuilder {
         );
 
         let ok_styled = format_styled_button(&ok_text, colors::GREEN, NerdFont::Check);
-        let output = run_fzf_with_input(cmd, ok_styled.as_bytes(), self.shared.gamepad_navigation)?;
+        // Messages must always be dismissible when a controller is in use; the
+        // listener is still only started when a controller is detected.
+        let output = run_fzf_with_input(cmd, ok_styled.as_bytes(), true)?;
 
         if fzf_was_cancelled(&output)? {
             return Ok(());

@@ -21,6 +21,7 @@ use super::names::{
 };
 use super::otp::{OtpAuth, OtpKind, replace_hotp_counter};
 use super::pass_cli::{run_status, run_status_with_input, run_stdout};
+use super::paths::entry_destination;
 use super::prompts::{
     GenerateTarget, confirm_export_instead, confirm_generate_target, maybe_confirm_overwrite,
     prompt_export_destination, prompt_otp_uri, prompt_password_with_confirmation,
@@ -447,12 +448,17 @@ pub(super) fn resolve_entry_by_name(
 }
 
 pub(super) fn rename_entry_interactive(entry: &PassEntry) -> Result<()> {
+    let current_leaf = entry
+        .display_name
+        .rsplit('/')
+        .next()
+        .unwrap_or(&entry.display_name);
     let new_name = prompt_text_value(
         "New entry name",
         Some("Rename pass entry"),
         false,
-        Some(&entry.display_name),
-        Some(&entry.display_name),
+        Some(current_leaf),
+        Some(current_leaf),
     )?
     .ok_or_else(|| anyhow!("Rename cancelled"))?;
 
@@ -465,8 +471,12 @@ pub(super) fn rename_entry_interactive(entry: &PassEntry) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn rename_target(entry: &PassEntry, new_name: &str) -> Result<String> {
+/// Normalize a new leaf name for the entry's kind.
+pub(super) fn rename_leaf(entry: &PassEntry, new_name: &str) -> Result<String> {
     let new_name = sanitize_entry_name(new_name)?;
+    if new_name.contains('/') {
+        bail!("Enter a single entry name; use Move to change folders");
+    }
     Ok(match entry.kind {
         EntryKind::Password => {
             ensure_password_name(&new_name)?;
@@ -478,12 +488,17 @@ pub(super) fn rename_target(entry: &PassEntry, new_name: &str) -> Result<String>
 }
 
 pub(super) fn rename_entry(entry: &PassEntry, new_name: &str) -> Result<Option<String>> {
-    let target = rename_target(entry, new_name)?;
-    if target == entry.display_name {
+    let leaf = rename_leaf(entry, new_name)?;
+    let (folder, current_leaf) = match entry.display_name.rsplit_once('/') {
+        Some((folder, leaf)) => (Path::new(folder), leaf),
+        None => (Path::new(""), entry.display_name.as_str()),
+    };
+    if leaf == current_leaf {
         return Ok(None);
     }
 
-    maybe_confirm_overwrite(&target)?;
+    let store = ensure_password_store_dir()?;
+    let target = entry_destination(&store, folder, &leaf)?;
     move_pass_entry(&entry.display_name, &target)?;
     Ok(Some(target))
 }
@@ -508,8 +523,10 @@ pub(super) fn upsert_otp_entry_interactive(entry: &PassEntry) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn move_pass_entry(from: &str, to: &str) -> Result<()> {
-    run_status(["mv", "-f", from, to])
+fn move_pass_entry(from: &str, to: &str) -> Result<()> {
+    // pass force-moves when stdin is not a tty, so the destination must have
+    // been validated by entry_destination before this point.
+    run_status(["mv", "--", from, to])
 }
 
 pub(super) fn open_store_lazygit(store_dir: &Path) -> Result<()> {

@@ -1,14 +1,14 @@
 //! Apply alternative selections - set overrides and copy files.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use colored::Colorize;
 
 use crate::dot::config::DotfileConfig;
 use crate::dot::db::Database;
-use crate::dot::dotfile::Dotfile;
+use crate::dot::dotfile::{Dotfile, SourceKind};
+use crate::dot::operations::AddPolicy;
 use crate::dot::override_config::{DotfileSource, OverrideConfig};
 use crate::ui::prelude::*;
 
@@ -191,8 +191,7 @@ pub fn add_to_destination(
     db: &Database,
     target_path: &Path,
     dest: &DotfileSource,
-    force: bool,
-    recipients: Option<&[Box<dyn age::Recipient>]>,
+    policy: AddPolicy,
 ) -> Result<bool> {
     // Ensure the target file exists before attempting to copy
     if !target_path.exists() {
@@ -203,7 +202,7 @@ pub fn add_to_destination(
         );
     }
 
-    if !force {
+    if !policy.force {
         if let Some(ignore_file) = crate::dot::insignore::match_home_path(target_path)? {
             println!(
                 "{}",
@@ -240,24 +239,31 @@ pub fn add_to_destination(
         );
     }
 
-    let mut dest_path = dest.source_path.join(&relative);
-    if recipients.is_some() {
-        dest_path = crate::dot::encryption::append_age_suffix(&dest_path);
-    }
-
-    if let Some(parent) = dest_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
-    let dotfile = Dotfile::new(dest_path.clone(), target_path.to_path_buf(), is_root_target);
-    if let Some(recs) = recipients {
-        dotfile.create_encrypted_source_from_target(db, recs)?;
-    } else {
-        dotfile.create_source_from_target(db)?;
-    }
-
+    let source = dest.source_path.join(&relative);
+    let dotfile = match policy.kind {
+        SourceKind::Plain => {
+            let file = Dotfile::new(source, target_path.to_path_buf(), is_root_target);
+            file.create_source_from_target(db)?;
+            file
+        }
+        SourceKind::Age => {
+            let repo = crate::dot::dotfilerepo::DotfileRepo::new(config, dest.repo_name.clone())?;
+            let recipients = crate::dot::encryption::parse_recipients(&repo.meta.encryption_recipients)
+                .with_context(|| format!(
+                    "Repository '{}' has no usable encryption_recipients. Authorize keys with 'ins dot keys authorize'.",
+                    dest.repo_name
+                ))?;
+            let file = Dotfile::new(
+                crate::dot::encryption::append_age_suffix(&source),
+                target_path.to_path_buf(),
+                is_root_target,
+            );
+            file.create_encrypted_source_from_target(db, &recipients)?;
+            file
+        }
+    };
     let repo_path = config.repos_path().join(&dest.repo_name);
-    if let Err(e) = crate::dot::git::repo_ops::git_add(&repo_path, &dest_path, false) {
+    if let Err(e) = crate::dot::git::repo_ops::git_add(&repo_path, &dotfile.source_path, false) {
         eprintln!(
             "{} Failed to stage file: {}",
             char::from(NerdFont::Warning).to_string().yellow(),
@@ -282,7 +288,7 @@ pub fn add_to_destination(
 
 #[cfg(test)]
 mod tests {
-    use super::{add_to_destination, display_target_path, relative_target_path};
+    use super::{AddPolicy, add_to_destination, display_target_path, relative_target_path};
     use crate::common::TildePath;
     use crate::dot::config::DotfileConfig;
     use crate::dot::db::Database;
@@ -340,7 +346,17 @@ mod tests {
             source_path: root_dir.clone(),
         };
 
-        add_to_destination(&config, &db, &target, &dest, true, None).unwrap();
+        add_to_destination(
+            &config,
+            &db,
+            &target,
+            &dest,
+            AddPolicy {
+                force: true,
+                ..AddPolicy::PLAIN
+            },
+        )
+        .unwrap();
 
         let relative = target.strip_prefix("/").unwrap();
         assert_eq!(

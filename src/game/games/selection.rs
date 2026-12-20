@@ -347,7 +347,7 @@ pub fn select_game_interactive(prompt_message: Option<&str>) -> Result<Option<St
 
     let result = FzfWrapper::builder()
         .responsive_layout()
-        .items(config.games.clone())
+        .items(config.games)
         .select_one()
         .map_err(|e| anyhow::anyhow!("Failed to select game: {}", e))?;
 

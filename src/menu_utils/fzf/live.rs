@@ -17,7 +17,7 @@ use super::types::{DialogOutcome, FzfSelectable, InitialCursor, MenuKeybind, Men
 use super::utils::base_fzf_command;
 use super::wrapper::{
     configure_menu_args, configure_separator_mode, configure_wrapper_tail, finish_menu_child,
-    parse_fzf_output, spawn_menu_child_with_stderr, write_menu_input,
+    parse_fzf_output, preview_width_guard, spawn_menu_child_with_stderr, write_menu_input,
 };
 use crate::common::shell::shell_quote;
 
@@ -368,6 +368,8 @@ impl<T: FzfSelectable + Clone + Send + Sync, A: Clone> LiveSelection<T, A> {
                 &self.keybinds,
             ));
         }
+
+        let _preview_width = preview_width_guard(&self.builder.shared);
 
         // The socket lives inside a private directory. Use a short path for
         // the Unix socket even when TMPDIR is nested deeply.

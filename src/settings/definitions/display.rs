@@ -341,7 +341,7 @@ impl Setting for ConfigureDisplay {
             let selected_display = FzfWrapper::builder()
                 .prompt("Select Display")
                 .header("Choose a display to configure")
-                .items(display_options.clone())
+                .items(display_options)
                 .select_one()?;
 
             match selected_display {

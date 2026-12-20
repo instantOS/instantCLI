@@ -536,7 +536,11 @@ pub fn apply_keyboard_layouts(codes: &[String], compositor: &CompositorType) -> 
         }
         CompositorType::InstantWM => {
             // instantwmctl parses `layout(variant)` codes natively.
-            let mut args = vec!["keyboard".to_string(), "set".to_string()];
+            let mut args = vec![
+                "keyboard".to_string(),
+                "set".to_string(),
+                "--persist".into(),
+            ];
             args.extend(codes.iter().cloned());
             instantwmctl::run(args).with_context(|| {
                 format!("Failed to execute instantwmctl keyboard set for layout '{joined}'")

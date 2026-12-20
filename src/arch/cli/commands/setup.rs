@@ -3,8 +3,7 @@ use std::io::IsTerminal;
 use anyhow::{Context, Result};
 
 use crate::arch::arch_linux_variant::ArchLinuxVariant;
-use crate::arch::config::DesktopEnvironment;
-use crate::arch::engine::{FlowKind, InstallContext, StepId, WizardOutcome, WizardStep};
+use crate::arch::engine::{FlowKind, WizardOutcome, WizardStep, build_setup_summary_with_variant};
 use crate::arch::host::HostProfile;
 use crate::arch::questions::{DesktopEnvironmentQuestion, DisplayManagerQuestion};
 use crate::settings::users::validate_username;
@@ -83,7 +82,10 @@ pub(super) async fn handle_setup_command(user: Option<String>, dry_run: bool) ->
         return Ok(());
     };
 
-    print_setup_configuration(&context, linux_variant);
+    println!(
+        "{}",
+        build_setup_summary_with_variant(&context, Some(linux_variant))
+    );
 
     let executor = crate::arch::execution::CommandExecutor::new(dry_run, None);
     crate::arch::execution::setup::setup_instantos(&context, &executor, target_user).await
@@ -98,32 +100,6 @@ fn setup_relaunch_args(user: Option<&str>, dry_run: bool) -> Vec<String> {
         args.push("--dry-run".to_string());
     }
     args
-}
-
-fn print_setup_configuration(context: &InstallContext, linux_variant: ArchLinuxVariant) {
-    let answer = |id: StepId| -> String {
-        context
-            .get_answer(&id)
-            .cloned()
-            .unwrap_or_else(|| "<default>".to_string())
-    };
-
-    println!("\nSetup configuration:");
-    println!(
-        "  Arch Linux variant: {} ({})",
-        linux_variant.label(),
-        linux_variant.init_system().label()
-    );
-    println!(
-        "  Desktop environment: {}",
-        DesktopEnvironment::selected_or_default(context).label()
-    );
-    if DesktopEnvironment::selected_or_default(context).requires_display_manager() {
-        println!("  Display manager: {}", answer(StepId::DisplayManager));
-        println!("  Autologin: {}", answer(StepId::Autologin));
-        println!("  Xorg server: {}", answer(StepId::UseXorg));
-    }
-    println!();
 }
 
 /// The desktop-related questions of the `ins arch install` wizard, asked

@@ -126,10 +126,9 @@ impl SystemConfiguration {
         session: &SessionAnswers,
         info: &SystemInfo,
     ) -> Self {
-        let plymouth = (session.use_plymouth
-            && !session.minimal_mode
-            && variant.supports_plymouth_configuration())
-        .then_some(PlymouthTheme { theme: "instantos" });
+        let plymouth = session
+            .plymouth_enabled(variant)
+            .then_some(PlymouthTheme { theme: "instantos" });
         let mut instant_packages = Vec::new();
         if !session.minimal_mode {
             instant_packages.extend(
@@ -137,7 +136,7 @@ impl SystemConfiguration {
                     .iter()
                     .map(|name| (*name).to_owned()),
             );
-            if session.use_xorg {
+            if session.xorg_enabled() {
                 instant_packages.push("xorg-server".to_string());
             }
             if info.has_bluetooth {
@@ -149,7 +148,7 @@ impl SystemConfiguration {
             services: ServiceConfiguration::resolve(
                 variant,
                 session.desktop,
-                session.display_manager,
+                session.effective_display_manager(),
                 session.minimal_mode,
                 info.vm_type.as_deref(),
             ),

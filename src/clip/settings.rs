@@ -73,9 +73,9 @@ impl FzfSelectable for SettingsItem {
                     .text(action)
                     .blank()
                     .text("Stopping capture does not erase existing history.");
-                if status.legacy_active && !status.active {
+                if status.legacy_active {
                     builder = builder.text(
-                        "An older capture service is still running; starting capture migrates it.",
+                        "An older capture service is still running. Run `ins clip enable` to migrate it.",
                     );
                 }
                 builder.build()

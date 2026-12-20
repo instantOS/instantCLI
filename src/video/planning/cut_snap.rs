@@ -194,10 +194,10 @@ impl AudioEnvelope {
 
         let mut best_index = first;
         let mut best_cost = f32::INFINITY;
-        for index in first..=last {
+        for (offset, &db) in self.db[first..=last].iter().enumerate() {
+            let index = first + offset;
             let time = frame_centre(index);
-            let cost =
-                self.db[index] + DISTANCE_PENALTY_DB_PER_SECOND * (time - target).abs() as f32;
+            let cost = db + DISTANCE_PENALTY_DB_PER_SECOND * (time - target).abs() as f32;
             if cost < best_cost {
                 best_cost = cost;
                 best_index = index;

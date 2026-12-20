@@ -28,10 +28,3 @@ pub fn parse_partition_number(disk_path: &str, partition_path: &str) -> Result<u
         .parse::<u32>()
         .context("Failed to parse partition number")
 }
-
-pub fn align_down(value: u64, alignment: u64) -> u64 {
-    if alignment == 0 {
-        return value;
-    }
-    value - (value % alignment)
-}

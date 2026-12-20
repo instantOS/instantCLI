@@ -39,6 +39,7 @@ impl InstantWMDisplayProvider {
             resolution.as_str(),
             "--refresh-rate",
             rate.as_str(),
+            "--persist",
         ])
         .with_context(|| format!("Failed to set mode for {} via instantwmctl", output_name))
     }

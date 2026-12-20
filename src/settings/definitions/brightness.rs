@@ -128,7 +128,7 @@ fn run_brightness_slider(
     let start_value = initial_value.or_else(get_current_brightness).unwrap_or(50);
 
     let client = HostedMenuClient::new();
-    let args = assist_command_argv(AssistInternalCommand::BrightnessSet)?;
+    let args = assist_command_argv(AssistInternalCommand::Brightness)?;
 
     let request = SliderRequest {
         min: 0,

@@ -1,4 +1,3 @@
-use std::io::ErrorKind;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -9,9 +8,10 @@ use crate::ui::nerd_font::NerdFont;
 
 use super::super::dependencies::maybe_notify;
 use super::super::pass_cli::run_status;
+use super::super::paths::{checked_folder, entry_destination};
 use super::super::prompts::prompt_text_value;
 use super::super::types::PassEntry;
-use super::folder_picker::{checked_folder, child_folders, create_folder};
+use super::folder_picker::{child_folders, create_folder};
 
 #[derive(Clone)]
 enum Destination {
@@ -132,22 +132,9 @@ fn move_to_folder(store: &Path, entry: &PassEntry, folder: &Path, name: &str) ->
         );
     }
 
-    let directory = checked_folder(store, folder)?;
-    let target = folder.join(name);
-    let target = target.to_str().context("Invalid destination path")?;
-    // A bare directory at the target makes pass interpret the key as a folder.
-    for path in [directory.join(name), directory.join(format!("{name}.gpg"))] {
-        match path.symlink_metadata() {
-            Ok(_) => bail!("The destination already contains '{}'", path.display()),
-            Err(err) if err.kind() == ErrorKind::NotFound => {}
-            Err(err) => {
-                return Err(err).with_context(|| format!("Could not check '{}'", path.display()));
-            }
-        }
-    }
-
-    run_status(["mv", "--", key, target])?;
-    Ok(target.to_owned())
+    let target = entry_destination(store, folder, name)?;
+    run_status(["mv", "--", key, &target])?;
+    Ok(target)
 }
 
 #[cfg(test)]

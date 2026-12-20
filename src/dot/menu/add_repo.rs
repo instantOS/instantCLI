@@ -4,7 +4,7 @@ use anyhow::Result;
 
 use crate::dot::config::{DotfileConfig, extract_repo_name};
 use crate::dot::db::Database;
-use crate::dot::repo::cli::RepoCommands;
+use crate::dot::repo::commands::{CloneOptions, RepositoryAccess, clone_repository};
 use crate::menu_utils::{FzfSelectable, FzfWrapper, Header};
 use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
@@ -364,18 +364,17 @@ pub fn handle_add_repo(config: &mut DotfileConfig, db: &Database, debug: bool) -
     let name = prompt_optional_name(&url)?;
     let branch = prompt_optional_branch()?;
 
-    // Clone the repository
-    let clone_args = RepoCommands::Clone(crate::dot::repo::cli::CloneArgs {
-        url,
-        name,
-        branch,
-        origin: None,
-        read_only: false,
-        force_write: false,
-        root_flags: Default::default(),
-    });
-
-    crate::dot::repo::commands::handle_repo_command(config, db, &clone_args, debug)?;
-
-    Ok(())
+    clone_repository(
+        config,
+        db,
+        CloneOptions {
+            url: &url,
+            name: name.as_deref(),
+            branch: branch.as_deref(),
+            origin: None,
+            access: RepositoryAccess::Inherit,
+            root_flags: &crate::dot::commands::RootFlags::default(),
+            debug,
+        },
+    )
 }

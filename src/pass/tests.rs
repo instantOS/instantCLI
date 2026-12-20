@@ -9,7 +9,7 @@ use super::names::{
 use super::operations::{
     copied_notification, copy_password_entry, edit_password_entry, ensure_password_name,
     generate_otp_code, generate_password_args, generate_password_entry, insert_password_entry,
-    pass_edit_editor, pass_edit_was_unchanged, read_pass_edit_stderr, rename_entry, rename_target,
+    pass_edit_editor, pass_edit_was_unchanged, read_pass_edit_stderr, rename_entry, rename_leaf,
     resolve_entry_by_name,
 };
 use super::pass_cli::run_status_with_input;
@@ -513,38 +513,37 @@ fn file_entry_names_get_the_file_suffix() {
 }
 
 #[test]
-fn rename_preserves_the_entry_kind_suffix() {
+fn rename_leaf_preserves_the_entry_kind_suffix() {
     let file = pass_entry("docs/contract.file", EntryKind::File);
+    assert_eq!(rename_leaf(&file, "contract").unwrap(), "contract.file");
     assert_eq!(
-        rename_target(&file, "archive/contract").unwrap(),
-        "archive/contract.file"
-    );
-    assert_eq!(
-        rename_target(&file, "archive/contract.file").unwrap(),
-        "archive/contract.file"
+        rename_leaf(&file, "contract.file").unwrap(),
+        "contract.file"
     );
 
     let otp = pass_entry("mail/work.otp", EntryKind::Otp);
-    assert_eq!(
-        rename_target(&otp, "mail/personal").unwrap(),
-        "mail/personal.otp"
-    );
+    assert_eq!(rename_leaf(&otp, "personal").unwrap(), "personal.otp");
 
     let password = pass_entry("mail/work", EntryKind::Password);
-    assert_eq!(
-        rename_target(&password, "mail/personal").unwrap(),
-        "mail/personal"
-    );
+    assert_eq!(rename_leaf(&password, "personal").unwrap(), "personal");
 }
 
 #[test]
 fn renaming_a_password_entry_rejects_reserved_suffixes() {
     let password = pass_entry("mail/work", EntryKind::Password);
 
-    let error = rename_target(&password, "mail/work.otp").unwrap_err();
+    let error = rename_leaf(&password, "work.otp").unwrap_err();
     assert!(error.to_string().contains("reserved for OTP"));
-    let error = rename_target(&password, "docs/contract.file").unwrap_err();
+    let error = rename_leaf(&password, "contract.file").unwrap_err();
     assert!(error.to_string().contains("reserved for file"));
+}
+
+#[test]
+fn renaming_rejects_paths() {
+    let password = pass_entry("mail/work", EntryKind::Password);
+
+    let error = rename_leaf(&password, "mail/personal").unwrap_err();
+    assert!(error.to_string().contains("single entry name"));
 }
 
 #[cfg(unix)]
@@ -552,8 +551,6 @@ fn renaming_a_password_entry_rejects_reserved_suffixes() {
 fn rename_refuses_to_overwrite_an_existing_entry() {
     use std::env;
     use std::ffi::OsString;
-
-    use crate::menu_utils::MockQueue;
 
     struct EnvGuard(Option<OsString>);
 
@@ -577,12 +574,55 @@ fn rename_refuses_to_overwrite_an_existing_entry() {
     let old_store = env::var_os("PASSWORD_STORE_DIR");
     unsafe { env::set_var("PASSWORD_STORE_DIR", temp.path()) };
     let _guard = EnvGuard(old_store);
-    let _mock = MockQueue::new().confirm_no().guard();
 
     let entry = PassEntry::new("source", &source, EntryKind::Password);
-    assert!(rename_entry(&entry, "destination").is_err());
+    let error = rename_entry(&entry, "destination").unwrap_err();
+    assert!(error.to_string().contains("already contains"));
     assert_eq!(fs::read(&source).unwrap(), b"source");
     assert_eq!(fs::read(&destination).unwrap(), b"existing");
+}
+
+#[cfg(unix)]
+#[test]
+fn rename_refuses_to_target_an_existing_folder() {
+    use std::env;
+    use std::ffi::OsString;
+
+    struct EnvGuard(Option<OsString>);
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            unsafe {
+                match &self.0 {
+                    Some(value) => env::set_var("PASSWORD_STORE_DIR", value),
+                    None => env::remove_var("PASSWORD_STORE_DIR"),
+                }
+            }
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir(temp.path().join("work")).unwrap();
+    fs::create_dir(temp.path().join("empty")).unwrap();
+    let source = temp.path().join("github.gpg");
+    let nested = temp.path().join("work/github.gpg");
+    fs::write(&source, b"github").unwrap();
+    fs::write(&nested, b"work entry").unwrap();
+
+    let old_store = env::var_os("PASSWORD_STORE_DIR");
+    unsafe { env::set_var("PASSWORD_STORE_DIR", temp.path()) };
+    let _guard = EnvGuard(old_store);
+
+    let entry = PassEntry::new("github", &source, EntryKind::Password);
+    let error = rename_entry(&entry, "work").unwrap_err();
+    assert!(error.to_string().contains("already contains"));
+    assert_eq!(fs::read(&source).unwrap(), b"github");
+    assert_eq!(fs::read(&nested).unwrap(), b"work entry");
+
+    // A folder name is rejected even when it does not contain an entry yet.
+    let error = rename_entry(&entry, "empty").unwrap_err();
+    assert!(error.to_string().contains("already contains"));
+    assert_eq!(fs::read(&source).unwrap(), b"github");
 }
 
 #[test]

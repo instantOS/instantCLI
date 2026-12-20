@@ -4,7 +4,7 @@ use colored::Colorize;
 
 use super::config::DotfileConfig;
 use super::db::Database;
-use super::operations::{AddOptions, ConvertOptions};
+use super::operations::{AddDestination, AddOptions, AddPolicy, ConvertOptions};
 use super::repo::cli::{CloneArgs, RepoCommands};
 use crate::ui::prelude::*;
 
@@ -858,11 +858,24 @@ pub fn handle_dot_command(
             // We pass true here to allow adding root files, since Add should handle both automatically.
             let options = AddOptions {
                 add_all: *all,
-                choose: *choose,
-                repo: repo.clone(),
-                subdir: subdir.clone(),
-                force: *force,
-                encrypt: *encrypt,
+                destination: if *choose {
+                    AddDestination::Choose
+                } else if let Some(name) = repo {
+                    AddDestination::Repository {
+                        name,
+                        subdir: subdir.as_deref(),
+                    }
+                } else {
+                    AddDestination::Prompt
+                },
+                policy: AddPolicy {
+                    force: *force,
+                    kind: if *encrypt {
+                        super::dotfile::SourceKind::Age
+                    } else {
+                        super::dotfile::SourceKind::Plain
+                    },
+                },
                 include_root: true, // include_root = true allows absolute paths outside home
             };
             super::add_dotfile(&config, &db, path, &options, config_path, debug)?;
@@ -921,9 +934,11 @@ pub fn handle_dot_command(
                 &config,
                 path.as_deref(),
                 &db,
-                *all,
-                *show_sources,
-                root_flags.include_root,
+                super::git::StatusOptions {
+                    show_all: *all,
+                    show_sources: *show_sources,
+                    include_root: root_flags.include_root,
+                },
             )?;
         }
         DotCommands::Init {
@@ -958,7 +973,7 @@ pub fn handle_dot_command(
             let pulled_commits = super::git_pull_all(&config, args, debug)?;
             if pulled_commits {
                 println!();
-                super::status_all(&config, None, &db, false, false, false)?;
+                super::status_all(&config, None, &db, Default::default())?;
                 println!(
                     "\n{} New commits were pulled. Use {} to apply the changes.",
                     char::from(NerdFont::Info).to_string().blue(),

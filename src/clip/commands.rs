@@ -230,9 +230,9 @@ fn show_status() -> Result<()> {
             if status.installed { "yes" } else { "no" }
         );
         println!("History entries: {entries}");
-        if status.legacy_active && !status.active {
+        if status.legacy_active {
             println!(
-                "An older capture service is still running; run `ins clip enable` to migrate it."
+                "An older capture service is still running. Run `ins clip enable` to migrate it."
             );
         } else if status.enabled && !status.active {
             println!("Capture is enabled but not running in this session.");

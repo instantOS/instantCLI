@@ -1,5 +1,7 @@
 //! FZF picker types and selection logic for alternatives.
 
+use std::sync::Arc;
+
 use crate::dot::override_config::DotfileSource;
 use crate::menu::protocol::FzfPreview;
 use crate::menu_utils::FzfSelectable;
@@ -467,7 +469,7 @@ impl FzfSelectable for DiscoveredDotfile {
 #[derive(Clone)]
 pub enum BrowseMenuItem {
     /// An existing dotfile.
-    Dotfile(DiscoveredDotfile),
+    Dotfile(Arc<DiscoveredDotfile>),
     /// Pick a new file to track.
     PickNewFile,
     /// Cancel.

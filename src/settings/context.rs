@@ -59,7 +59,23 @@ impl SettingsContext {
         self.privileged
     }
 
+    /// A failed read must not turn a toggle into a write based on a guessed default.
+    pub fn current_toggle(&self, key: BoolSettingKey) -> Result<bool> {
+        if let Some(field) = super::instantwm::field(key.key) {
+            return Ok(super::instantwm::read(field)?
+                .as_bool()
+                .unwrap_or(key.default));
+        }
+        Ok(self.bool(key))
+    }
+
     pub fn bool(&self, key: BoolSettingKey) -> bool {
+        if let Some(field) = super::instantwm::field(key.key) {
+            return super::instantwm::display_value(field)
+                .as_bool()
+                .unwrap_or(key.default);
+        }
+
         if let Some(source) = key.source() {
             match source.current() {
                 Ok(value) => value,
@@ -110,6 +126,13 @@ impl SettingsContext {
     }
 
     pub fn string(&self, key: StringSettingKey) -> String {
+        if let Some(field) = super::instantwm::field(key.key) {
+            return super::instantwm::display_value(field)
+                .as_str()
+                .unwrap_or(key.default)
+                .to_owned();
+        }
+
         if let Some(source) = key.source() {
             match source.current() {
                 Ok(value) => value,
@@ -160,6 +183,12 @@ impl SettingsContext {
     }
 
     pub fn int(&self, key: IntSettingKey) -> i64 {
+        if let Some(field) = super::instantwm::field(key.key) {
+            return super::instantwm::display_value(field)
+                .as_i64()
+                .unwrap_or(key.default);
+        }
+
         self.store.int(key)
     }
 
@@ -184,7 +213,7 @@ impl SettingsContext {
     }
 
     pub fn contains(&self, key: &str) -> bool {
-        self.store.contains(key)
+        super::instantwm::field(key).is_some() || self.store.contains(key)
     }
 
     fn sync_external_states(&mut self) {
@@ -215,7 +244,7 @@ impl SettingsContext {
                 }
             }
         } else {
-            Ok(self.store.bool(key))
+            Ok(self.bool(key))
         }
     }
 
@@ -240,7 +269,7 @@ impl SettingsContext {
                 }
             }
         } else {
-            Ok(self.store.string(key))
+            Ok(self.string(key))
         }
     }
 

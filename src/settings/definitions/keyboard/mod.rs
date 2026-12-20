@@ -13,7 +13,8 @@ pub use tty::TtyKeymap;
 
 // Re-export functions used by preview/keyboard.rs
 pub use common::{
-    current_gnome_layouts, current_vconsole_keymap, current_x11_layout, current_x11_layouts,
+    current_gnome_layouts, current_instantwm_layouts, current_vconsole_keymap, current_x11_layout,
+    current_x11_layouts,
 };
 
 // Shared with the installer's annotation providers (crate-internal API).

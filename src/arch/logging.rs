@@ -474,8 +474,11 @@ fn build_support_report(
         writeln!(report, "boot_mode = {:?}", info.boot_mode)?;
         writeln!(report, "architecture = {:?}", info.architecture)?;
         writeln!(report, "distro = {:?}", info.distro)?;
-        writeln!(report, "has_amd_cpu = {}", info.has_amd_cpu)?;
-        writeln!(report, "has_intel_cpu = {}", info.has_intel_cpu)?;
+        writeln!(
+            report,
+            "cpu_vendor = {:?}",
+            info.cpu_vendor.to_string().to_ascii_lowercase()
+        )?;
         writeln!(report, "gpus = {:?}", info.gpus)?;
         writeln!(report, "virtual_machine = {:?}", info.vm_type)?;
         writeln!(report, "total_ram_gb = {:?}", info.total_ram_gb)?;

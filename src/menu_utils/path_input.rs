@@ -460,6 +460,12 @@ impl PathInputBuilder {
     }
 }
 
+impl Default for PathInputBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 enum ManualPathOutcome {
     Submitted(String),
     Retry,

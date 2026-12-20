@@ -102,8 +102,8 @@ pub fn display_partition_row(partition: &PartitionInfo) {
                 format_size(*min_size_bytes)
             ),
             Shrinkability::MinUnknown { reason } => format!(
-                "{} shrinkable (min unknown: {})",
-                NerdFont::Check.to_string().green(),
+                "{} automatic resize unavailable ({})",
+                NerdFont::Warning.to_string().yellow(),
                 reason
             ),
             Shrinkability::NotShrinkable { reason } => {

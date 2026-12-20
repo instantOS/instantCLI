@@ -72,17 +72,17 @@ pub enum AssistCommands {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssistInternalCommand {
-    MouseSet,
-    BrightnessSet,
-    ScrollFactorSet,
+    Mouse,
+    Brightness,
+    ScrollFactor,
 }
 
 impl AssistInternalCommand {
     pub fn as_str(self) -> &'static str {
         match self {
-            AssistInternalCommand::MouseSet => "mouse-set",
-            AssistInternalCommand::BrightnessSet => "brightness-set",
-            AssistInternalCommand::ScrollFactorSet => "scroll-factor-set",
+            AssistInternalCommand::Mouse => "mouse-set",
+            AssistInternalCommand::Brightness => "brightness-set",
+            AssistInternalCommand::ScrollFactor => "scroll-factor-set",
         }
     }
 }

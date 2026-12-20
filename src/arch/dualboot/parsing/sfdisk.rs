@@ -1,18 +1,22 @@
 //! sfdisk JSON parsing for free space calculation
 
 use crate::arch::dualboot::types::FreeRegion;
-use anyhow::Context;
+use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::process::Command;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct SfdiskOutput {
     pub partitiontable: SfdiskPartitionTable,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct SfdiskPartitionTable {
-    // label: String, // e.g. "gpt", "dos" - unused for now
+    pub label: String,
+    #[serde(rename = "table-length")]
+    pub table_length: Option<usize>,
+    pub id: Option<String>,
+    pub unit: Option<String>,
     pub firstlba: Option<u64>,
     pub lastlba: Option<u64>,
     pub size: Option<u64>, // total sectors (may be present for MBR)
@@ -20,144 +24,134 @@ pub struct SfdiskPartitionTable {
     pub partitions: Option<Vec<SfdiskPartition>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct SfdiskPartition {
     pub node: Option<String>,
     pub start: u64,
     pub size: u64,
-    // type: String, // unused
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    pub uuid: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct PartitionLayout {
-    pub start: u64,
-    pub size: u64,
-    pub sector_size: u64,
+impl SfdiskPartition {
+    pub fn end(&self) -> Result<u64> {
+        self.start
+            .checked_add(self.size)
+            .context("Partition end overflow")
+    }
 }
 
-/// Calculate free regions by finding gaps in the partition table
-pub fn calculate_free_regions_from_json(
-    json: &str,
-    disk_size_bytes: Option<u64>,
-) -> anyhow::Result<Vec<FreeRegion>> {
-    let output: SfdiskOutput =
-        serde_json::from_str(json).context("Failed to parse sfdisk JSON output")?;
+impl SfdiskPartitionTable {
+    pub fn read(device: &str) -> Result<Self> {
+        let output = Command::new("sfdisk")
+            .args(["-J", device])
+            .output()
+            .context("Failed to run sfdisk -J")?;
 
-    let pt = output.partitiontable;
-    let sector_size = pt.sectorsize;
-    let disk_size_sectors = disk_size_bytes.and_then(|b| b.checked_div(sector_size));
-    let mut partitions = pt.partitions.unwrap_or_default();
+        if !output.status.success() {
+            anyhow::bail!(
+                "sfdisk could not read {device}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
 
-    let first_lba = pt
-        .firstlba
-        .or_else(|| partitions.iter().map(|p| p.start).min())
-        .unwrap_or(0);
+        Ok(serde_json::from_slice::<SfdiskOutput>(&output.stdout)?.partitiontable)
+    }
 
-    let last_lba = pt
-        .lastlba
-        .or_else(|| pt.size.map(|s| s.saturating_sub(1)))
-        .or_else(|| disk_size_sectors.map(|s| s.saturating_sub(1)))
-        .or_else(|| {
-            partitions
-                .iter()
-                .map(|p| p.start.saturating_add(p.size).saturating_sub(1))
-                .max()
-        })
-        .map(|l| l.max(first_lba))
-        .unwrap_or(first_lba);
+    pub fn entries(&self) -> &[SfdiskPartition] {
+        self.partitions.as_deref().unwrap_or_default()
+    }
 
-    // Sort partitions by start sector to reliably find gaps
-    partitions.sort_by_key(|p| p.start);
+    pub fn partition(&self, path: &str) -> Result<&SfdiskPartition> {
+        let mut matched = self
+            .entries()
+            .iter()
+            .filter(|p| p.node.as_deref() == Some(path));
+        let part = matched.next().context("Partition missing from sfdisk")?;
+        ensure!(matched.next().is_none(), "Ambiguous partition {path}");
+        Ok(part)
+    }
 
-    let mut regions = Vec::new();
-    let mut current_sector = first_lba;
-
-    for partition in partitions {
-        if partition.start > current_sector {
-            let gap_sectors = partition.start - current_sector;
-            // Only consider gaps large enough to be usable (e.g., > 1MB)
-            // 1MB = 2048 sectors (at 512 bytes/sector)
-            if gap_sectors > 2048 {
+    pub fn free_regions(&self, disk_bytes: Option<u64>) -> Result<Vec<FreeRegion>> {
+        let sector = self.sectorsize;
+        ensure!(
+            matches!(sector, 512 | 4096),
+            "Unsupported logical sector size {sector}"
+        );
+        ensure!(
+            self.unit.as_deref().is_none_or(|u| u == "sectors"),
+            "Unknown partition units"
+        );
+        let mut parts: Vec<_> = self.entries().iter().collect();
+        parts.sort_by_key(|p| p.start);
+        let mut cursor = match self.label.as_str() {
+            "gpt" => self.firstlba.context("Missing first usable GPT sector")?,
+            "dos" => parts.first().map_or(1048576 / sector, |p| p.start),
+            _ => anyhow::bail!("Unsupported partition table"),
+        };
+        let disk_end = disk_bytes.map(|n| n / sector);
+        let end = if self.label == "gpt" {
+            self.lastlba
+                .and_then(|n| n.checked_add(1))
+                .context("Invalid final GPT sector")?
+        } else {
+            self.size
+                .or(disk_end)
+                .or_else(|| parts.last()?.end().ok())
+                .context("Unknown disk size")?
+        };
+        ensure!(
+            cursor > 0
+                && cursor <= end
+                && end <= u64::MAX / sector
+                && disk_end.is_none_or(|n| end <= n),
+            "Invalid disk bounds"
+        );
+        let mut regions = Vec::new();
+        let mut gap = |start, limit| {
+            if limit - start >= 1048576 / sector {
                 regions.push(FreeRegion {
-                    start: current_sector,
-                    sectors: gap_sectors,
-                    size_bytes: gap_sectors * sector_size,
+                    start,
+                    sectors: limit - start,
+                    size_bytes: (limit - start) * sector,
                 });
             }
+        };
+        for part in parts {
+            let next = part.end()?;
+            ensure!(
+                part.size > 0 && part.start >= cursor && next <= end,
+                "Invalid or overlapping partitions"
+            );
+            gap(cursor, part.start);
+            cursor = next;
         }
-        current_sector = std::cmp::max(current_sector, partition.start + partition.size);
+        gap(cursor, end);
+        Ok(regions)
     }
 
-    if current_sector <= last_lba {
-        let gap_sectors = (last_lba - current_sector) + 1; // lastlba is inclusive
-
-        // Only consider gaps large enough (> 1MB)
-        if gap_sectors > 2048 {
-            regions.push(FreeRegion {
-                start: current_sector,
-                sectors: gap_sectors,
-                size_bytes: gap_sectors * sector_size,
-            });
-        }
+    pub fn adjacent(&self, device: &str, disk_bytes: u64) -> Result<Option<FreeRegion>> {
+        let end = self.partition(device)?.end()?;
+        Ok(self
+            .free_regions(Some(disk_bytes))?
+            .into_iter()
+            .find(|r| r.start == end))
     }
-
-    Ok(regions)
 }
 
-pub fn get_free_regions(
-    device: &str,
-    disk_size_bytes: Option<u64>,
-) -> anyhow::Result<Vec<FreeRegion>> {
-    let output = Command::new("sfdisk")
-        .args(["-J", device])
-        .output()
-        .context("Failed to run sfdisk -J")?;
-
-    if !output.status.success() {
-        anyhow::bail!(
-            "sfdisk could not read {device}: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-
-    let json_output = String::from_utf8_lossy(&output.stdout);
-    calculate_free_regions_from_json(&json_output, disk_size_bytes)
+pub fn get_free_regions(device: &str, disk_bytes: Option<u64>) -> Result<Vec<FreeRegion>> {
+    SfdiskPartitionTable::read(device)?.free_regions(disk_bytes)
 }
 
-/// Get the partition layout (start/size in sectors) for a specific partition
-pub fn get_partition_layout(device: &str, partition_path: &str) -> anyhow::Result<PartitionLayout> {
-    let output = Command::new("sfdisk")
-        .args(["-J", device])
-        .output()
-        .context("Failed to run sfdisk -J")?;
-
-    if !output.status.success() {
-        anyhow::bail!("sfdisk failed: {}", String::from_utf8_lossy(&output.stderr));
-    }
-
-    let json_output = String::from_utf8_lossy(&output.stdout);
-    let parsed: SfdiskOutput =
-        serde_json::from_str(&json_output).context("Failed to parse sfdisk JSON output")?;
-
-    let partition_name = partition_path
-        .strip_prefix("/dev/")
-        .unwrap_or(partition_path);
-
-    let partitions = parsed.partitiontable.partitions.unwrap_or_default();
-    let partition = partitions
-        .iter()
-        .find(|p| {
-            p.node.as_ref().is_some_and(|node| {
-                node == partition_path || node == partition_name || node.ends_with(partition_name)
-            })
-        })
-        .context("Partition not found in sfdisk output")?;
-
-    Ok(PartitionLayout {
-        start: partition.start,
-        size: partition.size,
-        sector_size: parsed.partitiontable.sectorsize,
-    })
+#[cfg(test)]
+fn calculate_free_regions_from_json(
+    json: &str,
+    disk_bytes: Option<u64>,
+) -> Result<Vec<FreeRegion>> {
+    serde_json::from_str::<SfdiskOutput>(json)?
+        .partitiontable
+        .free_regions(disk_bytes)
 }
 
 #[cfg(test)]

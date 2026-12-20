@@ -152,6 +152,12 @@ pub(super) fn prompt_export_destination(
     Ok(PathBuf::from(value))
 }
 
+/// Confirm replacing the entry file at `<key>.gpg`.
+///
+/// Only valid for pass commands that resolve a key to `<key>.gpg`
+/// (`insert` and `otp insert`). Move and rename destinations need
+/// `paths::entry_destination` instead, because pass treats an existing
+/// directory at the target path as a container to move into.
 pub(super) fn maybe_confirm_overwrite(key: &str) -> Result<()> {
     if !entry_exists(key)? {
         return Ok(());

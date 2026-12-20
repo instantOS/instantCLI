@@ -549,7 +549,10 @@ mod tests {
                 .iter()
                 .find(|item| item.action == action)
                 .context("missing action")?;
-            let preview = strip_ansi(&item.preview);
+            let preview = strip_ansi(&item.preview)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
             assert!(preview.contains("Repository information unavailable:"));
             assert!(preview.contains("does not exist"));
         }

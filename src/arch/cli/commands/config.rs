@@ -155,7 +155,7 @@ fn field_help(id: StepId) -> Option<String> {
             "Required when DualBootPartition names a partition. Use `auto` to resize it during installation, or `confirmed` if you already resized it."
         }
         StepId::DualBootSize => {
-            "Required for automatic dual-boot resizing. Desired free space as a quoted positive byte count."
+            "Required for automatic dual-boot resizing. Requested contiguous space in bytes, at least 31 GiB plus 260 MiB when a new ESP is needed."
         }
         StepId::Timezone => {
             "Required. Name from `/usr/share/zoneinfo`, for example `UTC` or `Europe/Berlin`."
@@ -206,10 +206,10 @@ fn field_help(id: StepId) -> Option<String> {
             "Optional. Use `yes` or `no`. Defaults to `yes` where Plymouth is supported. Artix skips Plymouth."
         }
         StepId::Autologin => {
-            "Optional. Use `yes` or `no`. Defaults to `yes` with automatic encryption and `no` otherwise. Omit for DesktopEnvironment `none/tty`."
+            "Optional. Use `yes` or `no`. Defaults to `yes` with automatic encryption and `no` otherwise. Omit for DesktopEnvironment `none/tty` or DisplayManager `none`."
         }
         StepId::UseXorg => {
-            "Optional. Use `yes` or `no`. Defaults to `yes` with LightDM and `no` otherwise. Omit for DesktopEnvironment `none/tty`."
+            "Optional. Use `yes` or `no`. Defaults to `no`. Omit for DesktopEnvironment `none/tty` or DisplayManager `lightdm`. LightDM always installs Xorg."
         }
         StepId::MinimalMode => {
             "Optional. Use `yes` for a vanilla install or `no` for instantOS. Default `no`."
@@ -250,6 +250,12 @@ pub(super) fn check_config(steps: &[Box<dyn WizardStep>], path: &Path, target: b
     let disk = plan.storage().disk().as_str();
     if target {
         require_block_device(disk)?;
+        if let StoragePlan::DualBoot { target, .. } = plan.storage() {
+            let info =
+                crate::arch::dualboot::detect_disk(disk)?.context("Dual-boot disk missing")?;
+            let table = crate::arch::dualboot::parsing::SfdiskPartitionTable::read(disk)?;
+            crate::arch::dualboot::layout::Layout::build(&info, &table, target, 1)?;
+        }
     }
     let operation = match plan.storage() {
         StoragePlan::Automatic { encryption, .. } => {
@@ -299,7 +305,7 @@ pub(super) fn check_config(steps: &[Box<dyn WizardStep>], path: &Path, target: b
                     partition.as_str()
                 )
             }
-            DualBootTarget::ResizedManually { partition } => {
+            DualBootTarget::ResizedManually { partition, .. } => {
                 if target {
                     require_block_device(partition.as_str())?;
                 }

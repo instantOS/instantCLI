@@ -6,6 +6,7 @@ use anyhow::Result;
 use colored::Colorize;
 
 use crate::dot::config::DotfileConfig;
+use crate::dot::operations::AddPolicy;
 use crate::dot::override_config::{DotfileSource, OverrideConfig};
 use crate::dot::sources;
 use crate::menu_utils::{FzfSelectable, FzfWrapper, Header, MenuCursor};
@@ -220,7 +221,7 @@ fn run_source_selection_menu(
             crate::menu_utils::DialogOutcome::Submitted(MenuItem::CreateAlternative) => {
                 cursor.update(&MenuItem::CreateAlternative, &menu);
                 let sources = sources::list_sources_for_target(&config, path)?;
-                match run_create_flow(path, display, &sources, false, None)? {
+                match run_create_flow(path, display, &sources, AddPolicy::PLAIN, None)? {
                     Flow::Continue => continue,
                     other => return Ok(other),
                 }

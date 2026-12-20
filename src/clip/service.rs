@@ -60,14 +60,12 @@ fn dependencies_installed(backend: ClipBackend) -> bool {
 pub fn status(backend: ClipBackend) -> ClipServiceStatus {
     let installed = dependencies_installed(backend);
     let systemd = SystemdManager::user();
-    let active = installed && systemd.is_active(SERVICE);
     ClipServiceStatus {
         backend,
         installed,
-        enabled: installed && systemd.is_enabled(SERVICE),
-        active,
-        // Only worth asking when the current service is not already running.
-        legacy_active: !active && LEGACY_SERVICES.iter().any(|name| systemd.is_active(name)),
+        enabled: systemd.is_enabled(SERVICE),
+        active: systemd.is_active(SERVICE),
+        legacy_active: LEGACY_SERVICES.iter().any(|name| systemd.is_active(name)),
         conflicts: running_conflicts(),
     }
 }
