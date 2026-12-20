@@ -91,6 +91,12 @@ impl InstallBatch {
         let subtext_color = hex_to_ansi_fg(colors::SUBTEXT0);
         let reset = "\x1b[0m";
 
+        if self.batches.contains_key(&PackageManager::Mise) {
+            builder = builder.line(format!(
+                "{subtext_color}Mise will update the global mise configuration.{reset}"
+            ));
+        }
+
         for manager in managers {
             let packages = &self.batches[manager];
             if packages.is_empty() {

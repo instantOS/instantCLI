@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 
+use crate::common::deps::UMU_LAUNCHER;
 use crate::common::package::{InstallResult, ensure_all};
 use crate::game::config::{Game, GameInstallation, InstallationsConfig, InstantGameConfig};
 use crate::game::launch_command::LaunchCommand;
@@ -286,7 +287,11 @@ fn ensure_game_synced(report: &SyncReport, game_name: &str, phase: &str) -> Resu
 fn run_launch_command(game: &LaunchableGame) -> Result<()> {
     println!("Running launch command for {}", game.name);
 
-    match ensure_all(dependencies_for_launch_command(&game.effective_command))?.result {
+    let outcome = ensure_all(dependencies_for_launch_command(&game.effective_command))?;
+    let resolved_umu = outcome
+        .command(&UMU_LAUNCHER)
+        .map(|command| command.program().to_path_buf());
+    match outcome.result {
         InstallResult::Installed | InstallResult::AlreadyInstalled => {}
         InstallResult::Declined => return Err(anyhow!("umu-launcher installation cancelled")),
         InstallResult::NotAvailable { hint, .. } => {
@@ -301,16 +306,30 @@ fn run_launch_command(game: &LaunchableGame) -> Result<()> {
     // launch so the game menu can rank this game first.
     crate::game::frecency::record_launch(&game.name);
 
-    let status = Command::new("sh")
-        .arg("-c")
-        .arg(game.effective_command.to_string())
-        .status()
-        .with_context(|| {
-            format!(
-                "Failed to execute launch command '{}'.",
-                game.effective_command
-            )
-        })?;
+    let mut command = Command::new("sh");
+    command.arg("-c").arg(game.effective_command.to_string());
+    if let Some(program) = resolved_umu
+        && let Some(directory) = program.parent()
+    {
+        // Steam launches INS with a minimal PATH. The launch command stores
+        // `umu-run` by name, so expose the directory of the command resolved
+        // during ensure (for example a mise-managed install) to the shell.
+        let mut paths = vec![directory.to_path_buf()];
+        if let Some(existing) = std::env::var_os("PATH") {
+            paths.extend(std::env::split_paths(&existing));
+        }
+        command.env(
+            "PATH",
+            std::env::join_paths(paths).context("Failed to build launch PATH")?,
+        );
+    }
+
+    let status = command.status().with_context(|| {
+        format!(
+            "Failed to execute launch command '{}'.",
+            game.effective_command
+        )
+    })?;
 
     if !status.success() {
         eprintln!(

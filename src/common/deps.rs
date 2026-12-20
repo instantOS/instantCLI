@@ -3,7 +3,7 @@
 //! This module provides Dependency definitions for packages used across
 //! multiple modules (arch installer, game saves, doctor checks, etc.)
 
-use crate::common::package::{Dependency, PackageDefinition};
+use crate::common::package::{Dependency, MiseBackend, MiseTool, PackageDefinition};
 use crate::common::requirements::DependencyProbe;
 
 // =============================================================================
@@ -170,9 +170,23 @@ pub static UMU_LAUNCHER: Dependency = Dependency {
     packages: &[
         PackageDefinition::pacman("umu-launcher"),
         PackageDefinition::dnf("umu-launcher"),
+        PackageDefinition::mise(
+            MiseTool::new(
+                "umu-launcher",
+                MiseBackend::Github {
+                    repo: "Open-Wine-Components/umu-launcher",
+                    asset_pattern: Some("umu-launcher-*-zipapp.tar"),
+                },
+                "1.4.4",
+            )
+            .with_bin_path("umu"),
+        ),
         PackageDefinition::aur("umu-launcher"),
     ],
-    probes: &[DependencyProbe::WhichSucceeds("umu-run")],
+    probes: &[
+        DependencyProbe::WhichSucceeds("umu-run"),
+        DependencyProbe::MiseTool { binary: "umu-run" },
+    ],
 };
 
 // =============================================================================
@@ -233,5 +247,27 @@ mod tests {
             tested_commands(&ARCH_INSTALL_SCRIPTS),
             ["pacstrap", "arch-chroot", "genfstab"]
         );
+    }
+
+    #[test]
+    fn umu_launcher_includes_pinned_mise_package_and_probe() {
+        let mise = UMU_LAUNCHER
+            .packages
+            .iter()
+            .find(|package| package.manager() == PackageManager::Mise)
+            .expect("UMU should have a Mise package");
+        assert_eq!(mise.package_name(), "umu-launcher");
+        assert_eq!(
+            mise.install_arg(),
+            "github:Open-Wine-Components/umu-launcher[asset_pattern=umu-launcher-*-zipapp.tar,bin_path=umu]@1.4.4"
+        );
+        assert!(matches!(
+            UMU_LAUNCHER.probes[0],
+            DependencyProbe::WhichSucceeds("umu-run")
+        ));
+        assert!(matches!(
+            UMU_LAUNCHER.probes[1],
+            DependencyProbe::MiseTool { binary: "umu-run" }
+        ));
     }
 }

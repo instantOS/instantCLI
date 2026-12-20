@@ -229,6 +229,8 @@ fn stream_available(manager: PackageManager) -> Result<()> {
             },
         ),
         PackageManager::Snap => generate_and_print_snap_list(None),
+        // Mise is a dependency backend, not a browsable distro package catalog.
+        PackageManager::Mise => bail!("Mise is not available as a package browser"),
     }
 }
 
@@ -281,6 +283,7 @@ fn stream_installed(manager: PackageManager) -> Result<()> {
             |pkg| print_installed_package_row(manager, &pkg, &pkg),
         ),
         PackageManager::Snap => stream_installed_snaps(),
+        PackageManager::Mise => bail!("Mise is not available as a package browser"),
     }
 }
 
@@ -396,6 +399,9 @@ fn preview_id_for_manager(manager: PackageManager) -> PreviewId {
         PackageManager::Flatpak => PreviewId::Flatpak,
         PackageManager::Aur => PreviewId::Aur,
         PackageManager::Cargo => PreviewId::Cargo,
+        // Mise is not exposed in the package browser; keep a valid preview id
+        // for direct preview invocations.
+        PackageManager::Mise => PreviewId::Package,
     }
 }
 

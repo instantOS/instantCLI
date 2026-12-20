@@ -14,7 +14,7 @@ use crate::common::requirements::{DependencyProbe, ResolvedCommand};
 ///
 /// When selecting which package to install:
 /// 1. Native package managers are tried first (Pacman, Apt, Dnf, Zypper, Apk, Pkg)
-/// 2. Then cross-platform managers in priority order (Flatpak → AUR → Cargo)
+/// 2. Then cross-platform managers in priority order (Flatpak → Mise → AUR → Cargo)
 /// 3. Within the native manager, distro-specific packages take precedence
 ///
 /// # Example
@@ -111,7 +111,7 @@ impl Dependency {
         let mut universal_packages: Vec<_> = self
             .packages
             .iter()
-            .filter(|p| p.manager().is_universal() && p.is_available())
+            .filter(|p| p.manager().is_universal() && p.is_available() && p.applies_to(current_os))
             .collect();
 
         universal_packages.sort_by_key(|p| p.manager().priority());
@@ -133,6 +133,9 @@ impl Dependency {
             .packages
             .iter()
             .filter(|p| {
+                if !p.applies_to(os) {
+                    return false;
+                }
                 if is_immutable {
                     p.manager().is_universal() && p.manager().is_available()
                 } else {
@@ -449,6 +452,21 @@ mod tests {
         let immutable_hint = TEST_DEPENDENCY.install_hint_for(&OperatingSystem::SteamOS);
         assert!(!immutable_hint.contains("pacman -S test-pkg"));
         assert!(!immutable_hint.contains("apt install test-pkg"));
+    }
+
+    #[test]
+    fn install_hints_respect_distro_filters() {
+        static RESTRICTED: &[PackageDefinition] = &[PackageDefinition::flatpak("org.example.Tool")
+            .with_distros(&[OperatingSystem::SteamOS])];
+        static DEPENDENCY: Dependency = Dependency {
+            name: "tool",
+            packages: RESTRICTED,
+            probes: &[],
+        };
+
+        let arch_hint = DEPENDENCY.install_hint_for(&OperatingSystem::Arch);
+        assert!(!arch_hint.contains("flatpak install"));
+        assert_eq!(arch_hint, "Install `tool`");
     }
 
     #[test]

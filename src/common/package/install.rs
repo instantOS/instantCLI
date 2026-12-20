@@ -14,12 +14,13 @@ pub fn install_packages(manager: PackageManager, packages: &[PackageToInstall]) 
         return Ok(());
     }
 
-    let package_names: Vec<&str> = packages
+    let package_args: Vec<String> = packages
         .iter()
-        .map(|p| p.package_def.package_name())
+        .map(|p| p.package_def.install_arg().into_owned())
         .collect();
+    let package_args: Vec<&str> = package_args.iter().map(String::as_str).collect();
 
-    install_package_names(manager, &package_names)
+    install_package_names(manager, &package_args)
 }
 
 /// Install packages by name using the specified package manager.
@@ -61,6 +62,20 @@ pub fn install_package_names(manager: PackageManager, packages: &[&str]) -> Resu
                 run_package_command(PackageManager::Cargo, "cargo", &["install", package])
                     .with_context(|| format!("Failed to install {} with cargo", package))?;
             }
+            Ok(())
+        }
+
+        // Special case: Mise installs and activates tools in the global config.
+        // Resolve the mise binary explicitly because Steam-launched INS often
+        // has a minimal PATH without ~/.local/bin.
+        PackageManager::Mise => {
+            let mise = super::manager::mise_binary()
+                .ok_or_else(|| anyhow::anyhow!("mise is not installed"))?;
+            let mise = mise.to_string_lossy().into_owned();
+            let mut args = vec!["use", "-g"];
+            args.extend_from_slice(packages);
+            run_package_command(PackageManager::Mise, &mise, &args)
+                .with_context(|| "Failed to install packages with Mise".to_string())?;
             Ok(())
         }
 
@@ -136,6 +151,17 @@ pub fn uninstall_packages(manager: PackageManager, packages: &[&str]) -> Result<
             uninstall_aur_with_helper(helper, packages)
         }
 
+        PackageManager::Mise => {
+            let mise = super::manager::mise_binary()
+                .ok_or_else(|| anyhow::anyhow!("mise is not installed"))?;
+            let mise = mise.to_string_lossy().into_owned();
+            let mut args = vec!["unuse", "-g"];
+            args.extend_from_slice(packages);
+            run_package_command(PackageManager::Mise, &mise, &args)
+                .with_context(|| "Failed to uninstall packages with Mise".to_string())?;
+            Ok(())
+        }
+
         // All other package managers use the generic pattern (including Cargo)
         _ => uninstall_generic(manager, packages),
     }
@@ -190,5 +216,34 @@ mod tests {
         assert!(!flathub_remote_listed("fedora\narch\n"));
         // Substrings and similar names must not count as flathub.
         assert!(!flathub_remote_listed("myflathub\nflathub-mirror\n"));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn mise_install_uses_global_use_with_full_spec() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let bin_dir = temp.path().join("bin");
+        std::fs::create_dir_all(&bin_dir)?;
+        let log = temp.path().join("mise.log");
+        let mise = bin_dir.join("mise");
+        std::fs::write(
+            &mise,
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$MISE_TEST_LOG\"\n",
+        )?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&mise, std::fs::Permissions::from_mode(0o755))?;
+        }
+        let _path = crate::dot::test_util::EnvGuard::set("PATH", &bin_dir);
+        let _home = crate::dot::test_util::EnvGuard::set("HOME", temp.path());
+        let _log = crate::dot::test_util::EnvGuard::set("MISE_TEST_LOG", &log);
+
+        let spec = "github:Open-Wine-Components/umu-launcher[asset_pattern=umu-launcher-*-zipapp.tar,bin_path=umu]@1.4.4";
+        install_package_names(PackageManager::Mise, &[spec])?;
+
+        let args = std::fs::read_to_string(log)?;
+        assert_eq!(args.lines().collect::<Vec<_>>(), ["use", "-g", spec]);
+        Ok(())
     }
 }

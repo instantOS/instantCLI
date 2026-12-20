@@ -114,6 +114,9 @@ pub enum DependencyProbe {
         app_id: &'static str,
         command: Option<&'static str>,
     },
+    /// Succeeds when a MISE-managed tool is installed and resolves the
+    /// executable through `mise which <binary>`.
+    MiseTool { binary: &'static str },
 }
 
 impl DependencyProbe {
@@ -158,6 +161,20 @@ impl DependencyProbe {
                 resolved = resolved.with_arg(app_id);
                 ProbeResult::installed(Some(resolved))
             }
+            DependencyProbe::MiseTool { binary } => {
+                let Some(mise) = crate::common::package::mise_binary() else {
+                    return ProbeResult::missing();
+                };
+                let output = match Command::new(&mise).args(["which", binary]).output() {
+                    Ok(output) if output.status.success() => output,
+                    _ => return ProbeResult::missing(),
+                };
+                let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+                if !path.is_absolute() || !path.is_file() {
+                    return ProbeResult::missing();
+                }
+                ProbeResult::installed(Some(ResolvedCommand::new(path)))
+            }
         }
     }
 
@@ -168,7 +185,9 @@ impl DependencyProbe {
     pub fn can_resolve_command(self) -> bool {
         matches!(
             self,
-            DependencyProbe::WhichSucceeds(_) | DependencyProbe::FlatpakApp { .. }
+            DependencyProbe::WhichSucceeds(_)
+                | DependencyProbe::FlatpakApp { .. }
+                | DependencyProbe::MiseTool { .. }
         )
     }
 }
@@ -176,6 +195,15 @@ impl DependencyProbe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn write_executable(path: &Path, content: &str) {
+        std::fs::write(path, content).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
 
     #[test]
     fn resolved_command_applies_argument_prefix() {
@@ -196,5 +224,42 @@ mod tests {
             resolved.to_string(),
             "flatpak run --command=flameshot org.flameshot.Flameshot"
         );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn mise_tool_probe_resolves_binary_through_mise() {
+        let temp = tempfile::tempdir().unwrap();
+        let bin_dir = temp.path().join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let tool = temp.path().join("umu-run");
+        write_executable(&tool, "#!/bin/sh\nexit 0\n");
+        let mise = bin_dir.join("mise");
+        write_executable(
+            &mise,
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = which ]; then echo '{}'; exit 0; fi\nexit 1\n",
+                tool.display()
+            ),
+        );
+        let _guard = crate::dot::test_util::EnvGuard::set("PATH", &bin_dir);
+
+        let result = DependencyProbe::MiseTool { binary: "umu-run" }.probe();
+
+        assert!(result.installed);
+        assert_eq!(
+            result.command.as_ref().map(|command| command.program()),
+            Some(tool.as_path())
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn mise_tool_probe_rejects_missing_mise() {
+        let temp = tempfile::tempdir().unwrap();
+        let _path = crate::dot::test_util::EnvGuard::set("PATH", temp.path());
+        let _home = crate::dot::test_util::EnvGuard::set("HOME", temp.path());
+
+        assert!(!DependencyProbe::MiseTool { binary: "umu-run" }.run());
     }
 }
