@@ -26,9 +26,9 @@ use crate::common::requirements::{DependencyProbe, ResolvedCommand};
 /// static FIREFOX: Dependency = Dependency {
 ///     name: "Firefox",
 ///     packages: &[
-///         PackageDefinition::new("firefox", PackageManager::Pacman),
-///         PackageDefinition::new("firefox", PackageManager::Apt),
-///         PackageDefinition::new("org.mozilla.firefox", PackageManager::Flatpak),
+///         PackageDefinition::pacman("firefox"),
+///         PackageDefinition::apt("firefox"),
+///         PackageDefinition::flatpak("org.mozilla.firefox"),
 ///     ],
 ///     probes: &[DependencyProbe::WhichSucceeds("firefox")],
 /// };
@@ -101,7 +101,7 @@ impl Dependency {
             && let Some(manager) = current_os.native_package_manager()
         {
             for pkg in self.packages {
-                if pkg.manager == manager && pkg.applies_to(current_os) {
+                if pkg.manager() == manager && pkg.applies_to(current_os) {
                     return Some(pkg);
                 }
             }
@@ -111,10 +111,10 @@ impl Dependency {
         let mut universal_packages: Vec<_> = self
             .packages
             .iter()
-            .filter(|p| p.manager.is_universal() && p.is_available())
+            .filter(|p| p.manager().is_universal() && p.is_available())
             .collect();
 
-        universal_packages.sort_by_key(|p| p.manager.priority());
+        universal_packages.sort_by_key(|p| p.manager().priority());
         universal_packages.first().copied()
     }
 
@@ -134,7 +134,7 @@ impl Dependency {
             .iter()
             .filter(|p| {
                 if is_immutable {
-                    p.manager.is_universal() && p.manager.is_available()
+                    p.manager().is_universal() && p.manager().is_available()
                 } else {
                     true
                 }
@@ -414,33 +414,21 @@ mod tests {
             for (dependency, name) in cases {
                 let package = dependency.get_best_package_for(&os).unwrap();
                 assert_eq!(
-                    package.manager,
+                    package.manager(),
                     PackageManager::Apk,
                     "{} on {os}",
                     dependency.name
                 );
-                assert_eq!(package.package_name, name);
+                assert_eq!(package.package_name(), name);
             }
         }
     }
 
     // Static test data - must be 'static for Dependency struct
     static TEST_PACKAGES: &[PackageDefinition] = &[
-        PackageDefinition {
-            package_name: "test-pkg",
-            manager: PackageManager::Pacman,
-            distros: None,
-        },
-        PackageDefinition {
-            package_name: "test-pkg",
-            manager: PackageManager::Apt,
-            distros: None,
-        },
-        PackageDefinition {
-            package_name: "test-pkg",
-            manager: PackageManager::Flatpak,
-            distros: None,
-        },
+        PackageDefinition::pacman("test-pkg"),
+        PackageDefinition::apt("test-pkg"),
+        PackageDefinition::flatpak("test-pkg"),
     ];
 
     static TEST_PROBES: &[DependencyProbe] = &[DependencyProbe::WhichSucceeds("test-pkg-binary")];
@@ -465,8 +453,7 @@ mod tests {
 
     #[test]
     fn immutable_systems_skip_native_package_candidates() {
-        static PACMAN_ONLY: &[PackageDefinition] =
-            &[PackageDefinition::new("test-pkg", PackageManager::Pacman)];
+        static PACMAN_ONLY: &[PackageDefinition] = &[PackageDefinition::pacman("test-pkg")];
         static DEPENDENCY: Dependency = Dependency {
             name: "test-pkg",
             packages: PACMAN_ONLY,

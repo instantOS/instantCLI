@@ -245,9 +245,9 @@ mod tests {
                         assert_eq!(contains("systemd"), variant == ArchLinuxVariant::Arch);
                         for package in system.services().daemon_packages() {
                             assert!(
-                                contains(package.package_name),
+                                contains(package.package_name()),
                                 "missing daemon package {} for {variant:?}",
-                                package.package_name
+                                package.package_name()
                             );
                         }
                         for package in system.services().init_packages() {

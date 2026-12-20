@@ -10,7 +10,7 @@ pub(super) const DEFAULT_PASSWORD_LENGTH: usize = 20;
 /// Entries larger than this threshold (in bytes) will be offered for file export instead of clipboard.
 pub(super) const EXPORT_THRESHOLD_BYTES: usize = 100 * 1024;
 
-use crate::common::package::{Dependency, PackageDefinition, PackageManager};
+use crate::common::package::{Dependency, PackageDefinition};
 use crate::common::requirements::DependencyProbe;
 use crate::menu::protocol::FzfPreview;
 use crate::menu_utils::FzfSelectable;
@@ -21,11 +21,11 @@ use crate::ui::preview::PreviewBuilder;
 pub(super) static PASS_OTP_DEP: Dependency = Dependency {
     name: "pass-otp",
     packages: &[
-        PackageDefinition::new("pass-otp", PackageManager::Apk),
-        PackageDefinition::new("pass-otp", PackageManager::Pacman),
-        PackageDefinition::new("pass-extension-otp", PackageManager::Apt),
-        PackageDefinition::new("pass-otp", PackageManager::Dnf),
-        PackageDefinition::new("pass-otp", PackageManager::Aur),
+        PackageDefinition::apk("pass-otp"),
+        PackageDefinition::pacman("pass-otp"),
+        PackageDefinition::apt("pass-extension-otp"),
+        PackageDefinition::dnf("pass-otp"),
+        PackageDefinition::aur("pass-otp"),
     ],
     probes: &[DependencyProbe::CommandSucceeds {
         program: "pass",

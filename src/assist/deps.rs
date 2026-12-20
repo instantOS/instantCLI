@@ -3,7 +3,7 @@
 //! These are the new-style `Dependency` definitions using the unified
 //! package management system.
 
-use crate::common::package::{Dependency, PackageDefinition, PackageManager};
+use crate::common::package::{Dependency, PackageDefinition};
 use crate::common::requirements::DependencyProbe;
 
 // =============================================================================
@@ -17,10 +17,10 @@ pub use crate::settings::deps::{YAZI, YAZI_CLI};
 pub static PLAYERCTL: Dependency = Dependency {
     name: "playerctl",
     packages: &[
-        PackageDefinition::new("playerctl", PackageManager::Apk),
-        PackageDefinition::new("playerctl", PackageManager::Pacman),
-        PackageDefinition::new("playerctl", PackageManager::Apt),
-        PackageDefinition::new("playerctl", PackageManager::Dnf),
+        PackageDefinition::apk("playerctl"),
+        PackageDefinition::pacman("playerctl"),
+        PackageDefinition::apt("playerctl"),
+        PackageDefinition::dnf("playerctl"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("playerctl")],
 };
@@ -29,10 +29,10 @@ pub static PLAYERCTL: Dependency = Dependency {
 pub static QRENCODE: Dependency = Dependency {
     name: "qrencode",
     packages: &[
-        PackageDefinition::new("libqrencode-tools", PackageManager::Apk),
-        PackageDefinition::new("qrencode", PackageManager::Pacman),
-        PackageDefinition::new("qrencode", PackageManager::Apt),
-        PackageDefinition::new("qrencode", PackageManager::Dnf),
+        PackageDefinition::apk("libqrencode-tools"),
+        PackageDefinition::pacman("qrencode"),
+        PackageDefinition::apt("qrencode"),
+        PackageDefinition::dnf("qrencode"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("qrencode")],
 };
@@ -41,10 +41,10 @@ pub static QRENCODE: Dependency = Dependency {
 pub static ZBAR: Dependency = Dependency {
     name: "zbar",
     packages: &[
-        PackageDefinition::new("zbar", PackageManager::Apk),
-        PackageDefinition::new("zbar", PackageManager::Pacman),
-        PackageDefinition::new("zbar-tools", PackageManager::Apt),
-        PackageDefinition::new("zbar", PackageManager::Dnf),
+        PackageDefinition::apk("zbar"),
+        PackageDefinition::pacman("zbar"),
+        PackageDefinition::apt("zbar-tools"),
+        PackageDefinition::dnf("zbar"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("zbarimg")],
 };
@@ -53,11 +53,11 @@ pub static ZBAR: Dependency = Dependency {
 pub static FLAMESHOT: Dependency = Dependency {
     name: "flameshot",
     packages: &[
-        PackageDefinition::new("flameshot", PackageManager::Apk),
-        PackageDefinition::new("flameshot", PackageManager::Pacman),
-        PackageDefinition::new("flameshot", PackageManager::Apt),
-        PackageDefinition::new("flameshot", PackageManager::Dnf),
-        PackageDefinition::new("org.flameshot.Flameshot", PackageManager::Flatpak),
+        PackageDefinition::apk("flameshot"),
+        PackageDefinition::pacman("flameshot"),
+        PackageDefinition::apt("flameshot"),
+        PackageDefinition::dnf("flameshot"),
+        PackageDefinition::flatpak("org.flameshot.Flameshot"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("flameshot")],
 };
@@ -66,10 +66,10 @@ pub static FLAMESHOT: Dependency = Dependency {
 pub static PASS: Dependency = Dependency {
     name: "pass",
     packages: &[
-        PackageDefinition::new("pass", PackageManager::Apk),
-        PackageDefinition::new("pass", PackageManager::Pacman),
-        PackageDefinition::new("pass", PackageManager::Apt),
-        PackageDefinition::new("pass", PackageManager::Dnf),
+        PackageDefinition::apk("pass"),
+        PackageDefinition::pacman("pass"),
+        PackageDefinition::apt("pass"),
+        PackageDefinition::dnf("pass"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("pass")],
 };
@@ -78,10 +78,10 @@ pub static PASS: Dependency = Dependency {
 pub static GPG: Dependency = Dependency {
     name: "gpg",
     packages: &[
-        PackageDefinition::new("gnupg", PackageManager::Apk),
-        PackageDefinition::new("gnupg", PackageManager::Pacman),
-        PackageDefinition::new("gnupg", PackageManager::Apt),
-        PackageDefinition::new("gnupg2", PackageManager::Dnf),
+        PackageDefinition::apk("gnupg"),
+        PackageDefinition::pacman("gnupg"),
+        PackageDefinition::apt("gnupg"),
+        PackageDefinition::dnf("gnupg2"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("gpg")],
 };
@@ -90,11 +90,11 @@ pub static GPG: Dependency = Dependency {
 pub static MPV: Dependency = Dependency {
     name: "mpv",
     packages: &[
-        PackageDefinition::new("mpv", PackageManager::Apk),
-        PackageDefinition::new("mpv", PackageManager::Pacman),
-        PackageDefinition::new("mpv", PackageManager::Apt),
-        PackageDefinition::new("mpv", PackageManager::Dnf),
-        PackageDefinition::new("io.mpv.Mpv", PackageManager::Flatpak),
+        PackageDefinition::apk("mpv"),
+        PackageDefinition::pacman("mpv"),
+        PackageDefinition::apt("mpv"),
+        PackageDefinition::dnf("mpv"),
+        PackageDefinition::flatpak("io.mpv.Mpv"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("mpv")],
 };
@@ -103,10 +103,10 @@ pub static MPV: Dependency = Dependency {
 pub static TESSERACT: Dependency = Dependency {
     name: "tesseract",
     packages: &[
-        PackageDefinition::new("tesseract-ocr-data-eng", PackageManager::Apk),
-        PackageDefinition::new("tesseract", PackageManager::Pacman),
-        PackageDefinition::new("tesseract-ocr", PackageManager::Apt),
-        PackageDefinition::new("tesseract", PackageManager::Dnf),
+        PackageDefinition::apk("tesseract-ocr-data-eng"),
+        PackageDefinition::pacman("tesseract"),
+        PackageDefinition::apt("tesseract-ocr"),
+        PackageDefinition::dnf("tesseract"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("tesseract")],
 };
@@ -115,10 +115,10 @@ pub static TESSERACT: Dependency = Dependency {
 pub static BRIGHTNESSCTL: Dependency = Dependency {
     name: "brightnessctl",
     packages: &[
-        PackageDefinition::new("brightnessctl", PackageManager::Apk),
-        PackageDefinition::new("brightnessctl", PackageManager::Pacman),
-        PackageDefinition::new("brightnessctl", PackageManager::Apt),
-        PackageDefinition::new("brightnessctl", PackageManager::Dnf),
+        PackageDefinition::apk("brightnessctl"),
+        PackageDefinition::pacman("brightnessctl"),
+        PackageDefinition::apt("brightnessctl"),
+        PackageDefinition::dnf("brightnessctl"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("brightnessctl")],
 };
@@ -127,9 +127,9 @@ pub static BRIGHTNESSCTL: Dependency = Dependency {
 pub static ASCIIQUARIUM: Dependency = Dependency {
     name: "asciiquarium",
     packages: &[
-        PackageDefinition::new("asciiquarium", PackageManager::Apk),
-        PackageDefinition::new("asciiquarium", PackageManager::Pacman),
-        PackageDefinition::new("asciiquarium", PackageManager::Apt),
+        PackageDefinition::apk("asciiquarium"),
+        PackageDefinition::pacman("asciiquarium"),
+        PackageDefinition::apt("asciiquarium"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("asciiquarium")],
 };
@@ -138,10 +138,10 @@ pub static ASCIIQUARIUM: Dependency = Dependency {
 pub static CMATRIX: Dependency = Dependency {
     name: "cmatrix",
     packages: &[
-        PackageDefinition::new("cmatrix", PackageManager::Apk),
-        PackageDefinition::new("cmatrix", PackageManager::Pacman),
-        PackageDefinition::new("cmatrix", PackageManager::Apt),
-        PackageDefinition::new("cmatrix", PackageManager::Dnf),
+        PackageDefinition::apk("cmatrix"),
+        PackageDefinition::pacman("cmatrix"),
+        PackageDefinition::apt("cmatrix"),
+        PackageDefinition::dnf("cmatrix"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("cmatrix")],
 };
@@ -150,10 +150,10 @@ pub static CMATRIX: Dependency = Dependency {
 pub static SLURP: Dependency = Dependency {
     name: "slurp",
     packages: &[
-        PackageDefinition::new("slurp", PackageManager::Apk),
-        PackageDefinition::new("slurp", PackageManager::Pacman),
-        PackageDefinition::new("slurp", PackageManager::Apt),
-        PackageDefinition::new("slurp", PackageManager::Dnf),
+        PackageDefinition::apk("slurp"),
+        PackageDefinition::pacman("slurp"),
+        PackageDefinition::apt("slurp"),
+        PackageDefinition::dnf("slurp"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("slurp")],
 };
@@ -162,9 +162,9 @@ pub static SLURP: Dependency = Dependency {
 pub static SLOP: Dependency = Dependency {
     name: "slop",
     packages: &[
-        PackageDefinition::new("slop", PackageManager::Apk),
-        PackageDefinition::new("slop", PackageManager::Pacman),
-        PackageDefinition::new("slop", PackageManager::Apt),
+        PackageDefinition::apk("slop"),
+        PackageDefinition::pacman("slop"),
+        PackageDefinition::apt("slop"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("slop")],
 };
@@ -173,10 +173,10 @@ pub static SLOP: Dependency = Dependency {
 pub static GRIM: Dependency = Dependency {
     name: "grim",
     packages: &[
-        PackageDefinition::new("grim", PackageManager::Apk),
-        PackageDefinition::new("grim", PackageManager::Pacman),
-        PackageDefinition::new("grim", PackageManager::Apt),
-        PackageDefinition::new("grim", PackageManager::Dnf),
+        PackageDefinition::apk("grim"),
+        PackageDefinition::pacman("grim"),
+        PackageDefinition::apt("grim"),
+        PackageDefinition::dnf("grim"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("grim")],
 };
@@ -185,10 +185,10 @@ pub static GRIM: Dependency = Dependency {
 pub static WL_MIRROR: Dependency = Dependency {
     name: "wl-mirror",
     packages: &[
-        PackageDefinition::new("wl-mirror", PackageManager::Apk),
-        PackageDefinition::new("wl-mirror", PackageManager::Pacman),
-        PackageDefinition::new("wl-mirror", PackageManager::Apt),
-        PackageDefinition::new("wl-mirror", PackageManager::Dnf),
+        PackageDefinition::apk("wl-mirror"),
+        PackageDefinition::pacman("wl-mirror"),
+        PackageDefinition::apt("wl-mirror"),
+        PackageDefinition::dnf("wl-mirror"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("wl-mirror")],
 };
@@ -197,10 +197,10 @@ pub static WL_MIRROR: Dependency = Dependency {
 pub static XRANDR: Dependency = Dependency {
     name: "xrandr",
     packages: &[
-        PackageDefinition::new("xrandr", PackageManager::Apk),
-        PackageDefinition::new("xorg-xrandr", PackageManager::Pacman),
-        PackageDefinition::new("x11-xserver-utils", PackageManager::Apt),
-        PackageDefinition::new("xrandr", PackageManager::Dnf),
+        PackageDefinition::apk("xrandr"),
+        PackageDefinition::pacman("xorg-xrandr"),
+        PackageDefinition::apt("x11-xserver-utils"),
+        PackageDefinition::dnf("xrandr"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("xrandr")],
 };
@@ -209,10 +209,10 @@ pub static XRANDR: Dependency = Dependency {
 pub static AUTORANDR: Dependency = Dependency {
     name: "autorandr",
     packages: &[
-        PackageDefinition::new("autorandr", PackageManager::Apk),
-        PackageDefinition::new("autorandr", PackageManager::Pacman),
-        PackageDefinition::new("autorandr", PackageManager::Apt),
-        PackageDefinition::new("autorandr", PackageManager::Dnf),
+        PackageDefinition::apk("autorandr"),
+        PackageDefinition::pacman("autorandr"),
+        PackageDefinition::apt("autorandr"),
+        PackageDefinition::dnf("autorandr"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("autorandr")],
 };
@@ -221,10 +221,10 @@ pub static AUTORANDR: Dependency = Dependency {
 pub static IMAGEMAGICK: Dependency = Dependency {
     name: "imagemagick",
     packages: &[
-        PackageDefinition::new("imagemagick", PackageManager::Apk),
-        PackageDefinition::new("imagemagick", PackageManager::Pacman),
-        PackageDefinition::new("imagemagick", PackageManager::Apt),
-        PackageDefinition::new("ImageMagick", PackageManager::Dnf),
+        PackageDefinition::apk("imagemagick"),
+        PackageDefinition::pacman("imagemagick"),
+        PackageDefinition::apt("imagemagick"),
+        PackageDefinition::dnf("ImageMagick"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("import")],
 };
@@ -233,10 +233,10 @@ pub static IMAGEMAGICK: Dependency = Dependency {
 pub static WL_CLIPBOARD: Dependency = Dependency {
     name: "wl-clipboard",
     packages: &[
-        PackageDefinition::new("wl-clipboard", PackageManager::Apk),
-        PackageDefinition::new("wl-clipboard", PackageManager::Pacman),
-        PackageDefinition::new("wl-clipboard", PackageManager::Apt),
-        PackageDefinition::new("wl-clipboard", PackageManager::Dnf),
+        PackageDefinition::apk("wl-clipboard"),
+        PackageDefinition::pacman("wl-clipboard"),
+        PackageDefinition::apt("wl-clipboard"),
+        PackageDefinition::dnf("wl-clipboard"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("wl-copy")],
 };
@@ -245,10 +245,10 @@ pub static WL_CLIPBOARD: Dependency = Dependency {
 pub static XCLIP: Dependency = Dependency {
     name: "xclip",
     packages: &[
-        PackageDefinition::new("xclip", PackageManager::Apk),
-        PackageDefinition::new("xclip", PackageManager::Pacman),
-        PackageDefinition::new("xclip", PackageManager::Apt),
-        PackageDefinition::new("xclip", PackageManager::Dnf),
+        PackageDefinition::apk("xclip"),
+        PackageDefinition::pacman("xclip"),
+        PackageDefinition::apt("xclip"),
+        PackageDefinition::dnf("xclip"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("xclip")],
 };
@@ -257,10 +257,10 @@ pub static XCLIP: Dependency = Dependency {
 pub static LIBNOTIFY: Dependency = Dependency {
     name: "libnotify",
     packages: &[
-        PackageDefinition::new("libnotify", PackageManager::Apk),
-        PackageDefinition::new("libnotify", PackageManager::Pacman),
-        PackageDefinition::new("libnotify-bin", PackageManager::Apt),
-        PackageDefinition::new("libnotify", PackageManager::Dnf),
+        PackageDefinition::apk("libnotify"),
+        PackageDefinition::pacman("libnotify"),
+        PackageDefinition::apt("libnotify-bin"),
+        PackageDefinition::dnf("libnotify"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("notify-send")],
 };
@@ -269,8 +269,8 @@ pub static LIBNOTIFY: Dependency = Dependency {
 pub static HYPRPICKER: Dependency = Dependency {
     name: "hyprpicker",
     packages: &[
-        PackageDefinition::new("hyprpicker", PackageManager::Pacman),
-        PackageDefinition::new("hyprpicker", PackageManager::Aur),
+        PackageDefinition::pacman("hyprpicker"),
+        PackageDefinition::aur("hyprpicker"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("hyprpicker")],
 };
@@ -279,8 +279,8 @@ pub static HYPRPICKER: Dependency = Dependency {
 pub static XCOLOR: Dependency = Dependency {
     name: "xcolor",
     packages: &[
-        PackageDefinition::new("xcolor", PackageManager::Pacman),
-        PackageDefinition::new("xcolor", PackageManager::Cargo),
+        PackageDefinition::pacman("xcolor"),
+        PackageDefinition::cargo("xcolor"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("xcolor")],
 };
@@ -289,10 +289,10 @@ pub static XCOLOR: Dependency = Dependency {
 pub static KDIALOG: Dependency = Dependency {
     name: "kdialog",
     packages: &[
-        PackageDefinition::new("kdialog", PackageManager::Apk),
-        PackageDefinition::new("kdialog", PackageManager::Pacman),
-        PackageDefinition::new("kdialog", PackageManager::Dnf),
-        PackageDefinition::new("kdialog", PackageManager::Apt),
+        PackageDefinition::apk("kdialog"),
+        PackageDefinition::pacman("kdialog"),
+        PackageDefinition::dnf("kdialog"),
+        PackageDefinition::apt("kdialog"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("kdialog")],
 };
@@ -301,8 +301,8 @@ pub static KDIALOG: Dependency = Dependency {
 pub static INSTANTMENU: Dependency = Dependency {
     name: "instantmenu",
     packages: &[
-        PackageDefinition::new("instantmenu", PackageManager::Pacman),
-        PackageDefinition::new("instantmenu", PackageManager::Aur),
+        PackageDefinition::pacman("instantmenu"),
+        PackageDefinition::aur("instantmenu"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("instantmenu")],
 };
@@ -310,10 +310,7 @@ pub static INSTANTMENU: Dependency = Dependency {
 /// Kooha - simple screen recorder (Flatpak only)
 pub static KOOHA: Dependency = Dependency {
     name: "Kooha",
-    packages: &[PackageDefinition::new(
-        "io.github.seadve.Kooha",
-        PackageManager::Flatpak,
-    )],
+    packages: &[PackageDefinition::flatpak("io.github.seadve.Kooha")],
     probes: &[DependencyProbe::FlatpakApp {
         app_id: "io.github.seadve.Kooha",
         command: None,
@@ -324,10 +321,10 @@ pub static KOOHA: Dependency = Dependency {
 pub static WF_RECORDER: Dependency = Dependency {
     name: "wf-recorder",
     packages: &[
-        PackageDefinition::new("wf-recorder", PackageManager::Apk),
-        PackageDefinition::new("wf-recorder", PackageManager::Pacman),
-        PackageDefinition::new("wf-recorder", PackageManager::Apt),
-        PackageDefinition::new("wf-recorder", PackageManager::Dnf),
+        PackageDefinition::apk("wf-recorder"),
+        PackageDefinition::pacman("wf-recorder"),
+        PackageDefinition::apt("wf-recorder"),
+        PackageDefinition::dnf("wf-recorder"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("wf-recorder")],
 };
@@ -336,10 +333,10 @@ pub static WF_RECORDER: Dependency = Dependency {
 pub static FFMPEG: Dependency = Dependency {
     name: "ffmpeg",
     packages: &[
-        PackageDefinition::new("ffmpeg", PackageManager::Apk),
-        PackageDefinition::new("ffmpeg", PackageManager::Pacman),
-        PackageDefinition::new("ffmpeg", PackageManager::Apt),
-        PackageDefinition::new("ffmpeg", PackageManager::Dnf),
+        PackageDefinition::apk("ffmpeg"),
+        PackageDefinition::pacman("ffmpeg"),
+        PackageDefinition::apt("ffmpeg"),
+        PackageDefinition::dnf("ffmpeg"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("ffmpeg")],
 };
@@ -348,10 +345,10 @@ pub static FFMPEG: Dependency = Dependency {
 pub static FEH: Dependency = Dependency {
     name: "feh",
     packages: &[
-        PackageDefinition::new("feh", PackageManager::Apk),
-        PackageDefinition::new("feh", PackageManager::Pacman),
-        PackageDefinition::new("feh", PackageManager::Apt),
-        PackageDefinition::new("feh", PackageManager::Dnf),
+        PackageDefinition::apk("feh"),
+        PackageDefinition::pacman("feh"),
+        PackageDefinition::apt("feh"),
+        PackageDefinition::dnf("feh"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("feh")],
 };
@@ -360,10 +357,10 @@ pub static FEH: Dependency = Dependency {
 pub static FIGLET: Dependency = Dependency {
     name: "figlet",
     packages: &[
-        PackageDefinition::new("figlet", PackageManager::Apk),
-        PackageDefinition::new("figlet", PackageManager::Pacman),
-        PackageDefinition::new("figlet", PackageManager::Apt),
-        PackageDefinition::new("figlet", PackageManager::Dnf),
+        PackageDefinition::apk("figlet"),
+        PackageDefinition::pacman("figlet"),
+        PackageDefinition::apt("figlet"),
+        PackageDefinition::dnf("figlet"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("figlet")],
 };

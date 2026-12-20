@@ -3,7 +3,7 @@
 //! This module provides Dependency definitions for packages used across
 //! multiple modules (arch installer, game saves, doctor checks, etc.)
 
-use crate::common::package::{Dependency, PackageDefinition, PackageManager};
+use crate::common::package::{Dependency, PackageDefinition};
 use crate::common::requirements::DependencyProbe;
 
 // =============================================================================
@@ -13,9 +13,9 @@ use crate::common::requirements::DependencyProbe;
 pub static FZF: Dependency = Dependency {
     name: "fzf",
     packages: &[
-        PackageDefinition::new("fzf", PackageManager::Pacman),
-        PackageDefinition::new("fzf", PackageManager::Apk),
-        PackageDefinition::new("fzf", PackageManager::Apt),
+        PackageDefinition::pacman("fzf"),
+        PackageDefinition::apk("fzf"),
+        PackageDefinition::apt("fzf"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("fzf")],
 };
@@ -23,9 +23,9 @@ pub static FZF: Dependency = Dependency {
 pub static GIT: Dependency = Dependency {
     name: "git",
     packages: &[
-        PackageDefinition::new("git", PackageManager::Pacman),
-        PackageDefinition::new("git", PackageManager::Apk),
-        PackageDefinition::new("git", PackageManager::Apt),
+        PackageDefinition::pacman("git"),
+        PackageDefinition::apk("git"),
+        PackageDefinition::apt("git"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("git")],
 };
@@ -33,11 +33,11 @@ pub static GIT: Dependency = Dependency {
 pub static DELTA: Dependency = Dependency {
     name: "delta",
     packages: &[
-        PackageDefinition::new("git-delta", PackageManager::Pacman),
-        PackageDefinition::new("delta", PackageManager::Apk),
-        PackageDefinition::new("git-delta", PackageManager::Apt),
-        PackageDefinition::new("git-delta", PackageManager::Dnf),
-        PackageDefinition::new("git-delta", PackageManager::Cargo),
+        PackageDefinition::pacman("git-delta"),
+        PackageDefinition::apk("delta"),
+        PackageDefinition::apt("git-delta"),
+        PackageDefinition::dnf("git-delta"),
+        PackageDefinition::cargo("git-delta"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("delta")],
 };
@@ -45,8 +45,8 @@ pub static DELTA: Dependency = Dependency {
 pub static GUM: Dependency = Dependency {
     name: "gum",
     packages: &[
-        PackageDefinition::new("gum", PackageManager::Pacman),
-        PackageDefinition::new("gum", PackageManager::Apk),
+        PackageDefinition::pacman("gum"),
+        PackageDefinition::apk("gum"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("gum")],
 };
@@ -54,9 +54,9 @@ pub static GUM: Dependency = Dependency {
 pub static CFDISK: Dependency = Dependency {
     name: "cfdisk",
     packages: &[
-        PackageDefinition::new("cfdisk", PackageManager::Apk),
-        PackageDefinition::new("util-linux", PackageManager::Pacman),
-        PackageDefinition::new("fdisk", PackageManager::Apt),
+        PackageDefinition::apk("cfdisk"),
+        PackageDefinition::pacman("util-linux"),
+        PackageDefinition::apt("fdisk"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("cfdisk")],
 };
@@ -65,9 +65,9 @@ pub static CFDISK: Dependency = Dependency {
 pub static BTRFS_PROGS: Dependency = Dependency {
     name: "btrfs-progs",
     packages: &[
-        PackageDefinition::new("btrfs-progs", PackageManager::Apk),
-        PackageDefinition::new("btrfs-progs", PackageManager::Pacman),
-        PackageDefinition::new("btrfs-progs", PackageManager::Apt),
+        PackageDefinition::apk("btrfs-progs"),
+        PackageDefinition::pacman("btrfs-progs"),
+        PackageDefinition::apt("btrfs-progs"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("mkfs.btrfs")],
 };
@@ -80,9 +80,9 @@ pub static BTRFS_PROGS: Dependency = Dependency {
 pub static NTFSPROGS: Dependency = Dependency {
     name: "ntfsprogs",
     packages: &[
-        PackageDefinition::new("ntfs-3g-progs", PackageManager::Apk),
-        PackageDefinition::new("ntfsprogs", PackageManager::Pacman),
-        PackageDefinition::new("ntfsprogs", PackageManager::Apt),
+        PackageDefinition::apk("ntfs-3g-progs"),
+        PackageDefinition::pacman("ntfsprogs"),
+        PackageDefinition::apt("ntfsprogs"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("ntfsresize")],
 };
@@ -92,9 +92,9 @@ pub static NTFSPROGS: Dependency = Dependency {
 pub static NTFS_3G: Dependency = Dependency {
     name: "ntfs-3g",
     packages: &[
-        PackageDefinition::new("ntfs-3g", PackageManager::Apk),
-        PackageDefinition::new("ntfs-3g", PackageManager::Pacman),
-        PackageDefinition::new("ntfs-3g", PackageManager::Apt),
+        PackageDefinition::apk("ntfs-3g"),
+        PackageDefinition::pacman("ntfs-3g"),
+        PackageDefinition::apt("ntfs-3g"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("ntfs-3g")],
 };
@@ -110,9 +110,9 @@ pub static NTFS_3G: Dependency = Dependency {
 pub static ARCH_INSTALL_SCRIPTS: Dependency = Dependency {
     name: "arch-install-scripts",
     packages: &[
-        PackageDefinition::new("arch-install-scripts", PackageManager::Apk),
-        PackageDefinition::new("arch-install-scripts", PackageManager::Pacman),
-        PackageDefinition::new("arch-install-scripts", PackageManager::Apt),
+        PackageDefinition::apk("arch-install-scripts"),
+        PackageDefinition::pacman("arch-install-scripts"),
+        PackageDefinition::apt("arch-install-scripts"),
     ],
     probes: &[
         DependencyProbe::WhichSucceeds("pacstrap"),
@@ -130,10 +130,7 @@ pub static ARCH_INSTALL_SCRIPTS: Dependency = Dependency {
 /// [`ARCH_INSTALL_SCRIPTS`] applies.
 pub static ARTOOLS_BASE: Dependency = Dependency {
     name: "artools-base",
-    packages: &[PackageDefinition::new(
-        "artools-base",
-        PackageManager::Pacman,
-    )],
+    packages: &[PackageDefinition::pacman("artools-base")],
     probes: &[
         DependencyProbe::WhichSucceeds("basestrap"),
         DependencyProbe::WhichSucceeds("artix-chroot"),
@@ -148,8 +145,8 @@ pub static ARTOOLS_BASE: Dependency = Dependency {
 pub static TOPGRADE: Dependency = Dependency {
     name: "topgrade",
     packages: &[
-        PackageDefinition::new("topgrade", PackageManager::Pacman),
-        PackageDefinition::new("topgrade", PackageManager::Apk),
+        PackageDefinition::pacman("topgrade"),
+        PackageDefinition::apk("topgrade"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("topgrade")],
 };
@@ -161,9 +158,9 @@ pub static TOPGRADE: Dependency = Dependency {
 pub static RESTIC: Dependency = Dependency {
     name: "restic",
     packages: &[
-        PackageDefinition::new("restic", PackageManager::Pacman),
-        PackageDefinition::new("restic", PackageManager::Apk),
-        PackageDefinition::new("restic", PackageManager::Apt),
+        PackageDefinition::pacman("restic"),
+        PackageDefinition::apk("restic"),
+        PackageDefinition::apt("restic"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("restic")],
 };
@@ -171,9 +168,9 @@ pub static RESTIC: Dependency = Dependency {
 pub static UMU_LAUNCHER: Dependency = Dependency {
     name: "umu-launcher",
     packages: &[
-        PackageDefinition::new("umu-launcher", PackageManager::Pacman),
-        PackageDefinition::new("umu-launcher", PackageManager::Dnf),
-        PackageDefinition::new("umu-launcher", PackageManager::Aur),
+        PackageDefinition::pacman("umu-launcher"),
+        PackageDefinition::dnf("umu-launcher"),
+        PackageDefinition::aur("umu-launcher"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("umu-run")],
 };
@@ -184,10 +181,7 @@ pub static UMU_LAUNCHER: Dependency = Dependency {
 
 pub static PACMAN_CONTRIB: Dependency = Dependency {
     name: "pacman-contrib",
-    packages: &[PackageDefinition::new(
-        "pacman-contrib",
-        PackageManager::Pacman,
-    )],
+    packages: &[PackageDefinition::pacman("pacman-contrib")],
     probes: &[
         DependencyProbe::WhichSucceeds("paccache"),
         DependencyProbe::WhichSucceeds("checkupdates"),
@@ -197,9 +191,9 @@ pub static PACMAN_CONTRIB: Dependency = Dependency {
 pub static SMARTMONTOOLS: Dependency = Dependency {
     name: "smartmontools",
     packages: &[
-        PackageDefinition::new("smartmontools", PackageManager::Pacman),
-        PackageDefinition::new("smartmontools", PackageManager::Apk),
-        PackageDefinition::new("smartmontools", PackageManager::Apt),
+        PackageDefinition::pacman("smartmontools"),
+        PackageDefinition::apk("smartmontools"),
+        PackageDefinition::apt("smartmontools"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("smartctl")],
 };
@@ -207,6 +201,7 @@ pub static SMARTMONTOOLS: Dependency = Dependency {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::package::PackageManager;
 
     fn tested_commands(dependency: &Dependency) -> Vec<&'static str> {
         dependency
@@ -223,8 +218,8 @@ mod tests {
     fn artix_tools_cover_basestrap_chroot_and_fstab() {
         assert_eq!(ARTOOLS_BASE.name, "artools-base");
         assert_eq!(ARTOOLS_BASE.packages.len(), 1);
-        assert_eq!(ARTOOLS_BASE.packages[0].package_name, "artools-base");
-        assert_eq!(ARTOOLS_BASE.packages[0].manager, PackageManager::Pacman);
+        assert_eq!(ARTOOLS_BASE.packages[0].package_name(), "artools-base");
+        assert_eq!(ARTOOLS_BASE.packages[0].manager(), PackageManager::Pacman);
         assert_eq!(
             tested_commands(&ARTOOLS_BASE),
             ["basestrap", "artix-chroot", "fstabgen"]

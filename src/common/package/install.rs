@@ -16,7 +16,7 @@ pub fn install_packages(manager: PackageManager, packages: &[PackageToInstall]) 
 
     let package_names: Vec<&str> = packages
         .iter()
-        .map(|p| p.package_def.package_name)
+        .map(|p| p.package_def.package_name())
         .collect();
 
     install_package_names(manager, &package_names)

@@ -3,9 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::common::deps::FZF;
-use crate::common::package::{
-    Dependency, InstallResult, PackageDefinition, PackageManager, ensure_all,
-};
+use crate::common::package::{Dependency, InstallResult, PackageDefinition, ensure_all};
 use crate::common::requirements::DependencyProbe;
 use crate::menu_utils::{
     FilePickerScope, FzfWrapper, HeaderBuilder, MenuCursor, PathInputBuilder, PathInputSelection,
@@ -27,9 +25,9 @@ use super::utils::{editor_command, plain_editor_command};
 static FCLONES_DEP: Dependency = Dependency {
     name: "fclones",
     packages: &[
-        PackageDefinition::new("fclones", PackageManager::Apk),
-        PackageDefinition::new("fclones", PackageManager::Pacman),
-        PackageDefinition::new("fclones", PackageManager::Cargo),
+        PackageDefinition::apk("fclones"),
+        PackageDefinition::pacman("fclones"),
+        PackageDefinition::cargo("fclones"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("fclones")],
 };

@@ -4,9 +4,7 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::common::package::{
-    Dependency, InstallResult, PackageDefinition, PackageManager, ensure_all,
-};
+use crate::common::package::{Dependency, InstallResult, PackageDefinition, ensure_all};
 use crate::common::requirements::DependencyProbe;
 use crate::menu_utils::{DialogOutcome, FzfSelectable, FzfWrapper, HeaderBuilder};
 use crate::ui::nerd_font::NerdFont;
@@ -14,11 +12,11 @@ use crate::ui::nerd_font::NerdFont;
 pub(super) static RCLONE: Dependency = Dependency {
     name: "rclone",
     packages: &[
-        PackageDefinition::new("rclone", PackageManager::Apk),
-        PackageDefinition::new("rclone", PackageManager::Pacman),
-        PackageDefinition::new("rclone", PackageManager::Apt),
-        PackageDefinition::new("rclone", PackageManager::Dnf),
-        PackageDefinition::new("rclone", PackageManager::Zypper),
+        PackageDefinition::apk("rclone"),
+        PackageDefinition::pacman("rclone"),
+        PackageDefinition::apt("rclone"),
+        PackageDefinition::dnf("rclone"),
+        PackageDefinition::zypper("rclone"),
     ],
     probes: &[DependencyProbe::WhichSucceeds("rclone")],
 };
