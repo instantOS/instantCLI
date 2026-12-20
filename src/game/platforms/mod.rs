@@ -82,11 +82,13 @@ impl LaunchCommandBuilderContext {
 
         if let Some(path) = save_path {
             if let Some((app_id, prefix)) = infer_steam_prefix(path) {
-                context.push_preset(LaunchCommandBuilderPreset {
-                    launcher: LauncherType::Steam,
-                    reason: format!("save path is inside Steam compatdata app ID {}", app_id),
-                    data: BuilderPresetData::SteamAppId(app_id),
-                });
+                if discovery::steam::is_known_steam_app_id(app_id) {
+                    context.push_preset(LaunchCommandBuilderPreset {
+                        launcher: LauncherType::Steam,
+                        reason: format!("save path is inside Steam compatdata app ID {}", app_id),
+                        data: BuilderPresetData::SteamAppId(app_id),
+                    });
+                }
                 context.push_preset(LaunchCommandBuilderPreset {
                     launcher: LauncherType::UmuRun,
                     reason: "save path is inside a Proton prefix".to_string(),
@@ -794,6 +796,23 @@ mod tests {
         let context = LaunchCommandBuilderContext::from_game(Some(save_path), Some(&command));
 
         assert_eq!(context.recommended_launcher(), Some(LauncherType::Steam));
+    }
+
+    #[test]
+    fn orphaned_compatdata_prefix_does_not_recommend_steam() {
+        let save_path = Path::new(
+            "/tmp/compatdata/999999999/pfx/drive_c/users/steamuser/Documents/Game/save.dat",
+        );
+
+        let context = LaunchCommandBuilderContext::from_game(Some(save_path), None);
+
+        assert_eq!(context.recommended_launcher(), Some(LauncherType::UmuRun));
+        assert!(context.preset_for(LauncherType::Steam).is_none());
+        assert!(matches!(
+            &context.preset_for(LauncherType::UmuRun).unwrap().data,
+            BuilderPresetData::WinePrefix(prefix)
+                if prefix == Path::new("/tmp/compatdata/999999999/pfx")
+        ));
     }
 }
 
