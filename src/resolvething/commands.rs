@@ -6,7 +6,7 @@ use crate::common::deps::FZF;
 use crate::common::package::{
     Dependency, InstallResult, PackageDefinition, PackageManager, ensure_all,
 };
-use crate::common::requirements::InstallTest;
+use crate::common::requirements::DependencyProbe;
 use crate::menu_utils::{
     FilePickerScope, FzfWrapper, HeaderBuilder, MenuCursor, PathInputBuilder, PathInputSelection,
     TextEditOutcome, TextEditPrompt, prompt_text_edit,
@@ -31,7 +31,7 @@ static FCLONES_DEP: Dependency = Dependency {
         PackageDefinition::new("fclones", PackageManager::Pacman),
         PackageDefinition::new("fclones", PackageManager::Cargo),
     ],
-    tests: &[InstallTest::WhichSucceeds("fclones")],
+    probes: &[DependencyProbe::WhichSucceeds("fclones")],
 };
 
 pub fn handle_resolvething_command(command: ResolvethingCommands, debug: bool) -> Result<()> {

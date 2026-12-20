@@ -253,7 +253,7 @@ mod tests {
     static NATIVE: Dependency = Dependency {
         name: "Native tool",
         packages: &[PackageDefinition::new("fzf", PackageManager::Apk)],
-        tests: &[],
+        probes: &[],
     };
     static FALLBACK: Dependency = Dependency {
         name: "Fallback tool",
@@ -261,7 +261,7 @@ mod tests {
             "org.example.Tool",
             PackageManager::Flatpak,
         )],
-        tests: &[],
+        probes: &[],
     };
 
     fn batch() -> InstallBatch {

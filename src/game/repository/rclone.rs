@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use crate::common::package::{
     Dependency, InstallResult, PackageDefinition, PackageManager, ensure_all,
 };
-use crate::common::requirements::InstallTest;
+use crate::common::requirements::DependencyProbe;
 use crate::menu_utils::{DialogOutcome, FzfSelectable, FzfWrapper, HeaderBuilder};
 use crate::ui::nerd_font::NerdFont;
 
@@ -20,7 +20,7 @@ pub(super) static RCLONE: Dependency = Dependency {
         PackageDefinition::new("rclone", PackageManager::Dnf),
         PackageDefinition::new("rclone", PackageManager::Zypper),
     ],
-    tests: &[InstallTest::WhichSucceeds("rclone")],
+    probes: &[DependencyProbe::WhichSucceeds("rclone")],
 };
 
 const DEFAULT_FOLDER: &str = "instant-games";

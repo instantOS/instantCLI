@@ -6,7 +6,7 @@
 use crate::common::package::{
     Dependency, InstallResult, PackageDefinition, PackageManager, ensure_all,
 };
-use crate::common::requirements::InstallTest;
+use crate::common::requirements::DependencyProbe;
 use crate::dep;
 
 /// Represents an installable application/package collection
@@ -40,9 +40,9 @@ pub static ZATHURA_PDF_MUPDF: Dependency = Dependency {
         PackageDefinition::new("zathura-pdf-mupdf", PackageManager::Apk),
         PackageDefinition::new("zathura-pdf-poppler", PackageManager::Apt),
     ],
-    tests: &[
-        InstallTest::FileExists("/usr/lib/zathura/libpdf-mupdf.so"),
-        InstallTest::FileExists("/usr/lib/x86_64-linux-gnu/zathura/libpdf-poppler.so"),
+    probes: &[
+        DependencyProbe::FileExists("/usr/lib/zathura/libpdf-mupdf.so"),
+        DependencyProbe::FileExists("/usr/lib/x86_64-linux-gnu/zathura/libpdf-poppler.so"),
     ],
 };
 
@@ -132,7 +132,7 @@ pub static HARUNA: Dependency = Dependency {
         PackageDefinition::new("haruna", PackageManager::Pacman),
         PackageDefinition::new("haruna", PackageManager::Apk),
     ],
-    tests: &[InstallTest::WhichSucceeds("haruna")],
+    probes: &[DependencyProbe::WhichSucceeds("haruna")],
 };
 
 pub static VIDEO_PLAYERS: &[InstallableApp] = &[
@@ -213,7 +213,7 @@ pub static ADWAITA_DARK: Dependency = Dependency {
         PackageDefinition::new("gnome-themes-extra", PackageManager::Pacman),
         PackageDefinition::new("gnome-themes-extra", PackageManager::Apt),
     ],
-    tests: &[InstallTest::FileExists("/usr/share/themes/Adwaita-dark")],
+    probes: &[DependencyProbe::FileExists("/usr/share/themes/Adwaita-dark")],
 };
 
 pub static ADW_GTK_THEME: Dependency = Dependency {
@@ -223,7 +223,7 @@ pub static ADW_GTK_THEME: Dependency = Dependency {
         PackageDefinition::new("adw-gtk-theme", PackageManager::Pacman),
         PackageDefinition::new("adw-gtk-theme", PackageManager::Apt),
     ],
-    tests: &[InstallTest::FileExists("/usr/share/themes/adw-gtk3-dark")],
+    probes: &[DependencyProbe::FileExists("/usr/share/themes/adw-gtk3-dark")],
 };
 
 pub static MATERIA_THEME: Dependency = Dependency {
@@ -232,7 +232,7 @@ pub static MATERIA_THEME: Dependency = Dependency {
         PackageDefinition::new("materia-gtk-theme", PackageManager::Pacman),
         PackageDefinition::new("materia-gtk-theme", PackageManager::Apt),
     ],
-    tests: &[InstallTest::FileExists("/usr/share/themes/Materia")],
+    probes: &[DependencyProbe::FileExists("/usr/share/themes/Materia")],
 };
 
 pub static BREEZE_GTK: Dependency = Dependency {
@@ -242,7 +242,7 @@ pub static BREEZE_GTK: Dependency = Dependency {
         PackageDefinition::new("breeze-gtk", PackageManager::Apk),
         PackageDefinition::new("breeze-gtk-theme", PackageManager::Apt),
     ],
-    tests: &[InstallTest::FileExists("/usr/share/themes/Breeze")],
+    probes: &[DependencyProbe::FileExists("/usr/share/themes/Breeze")],
 };
 
 pub static ELEMENTARY_THEME: Dependency = Dependency {
@@ -251,7 +251,7 @@ pub static ELEMENTARY_THEME: Dependency = Dependency {
         PackageDefinition::new("gtk-theme-elementary", PackageManager::Pacman),
         PackageDefinition::new("gtk-theme-elementary", PackageManager::Apt),
     ],
-    tests: &[InstallTest::FileExists(
+    probes: &[DependencyProbe::FileExists(
         "/usr/share/themes/io.elementary.stylesheet",
     )],
 };
@@ -262,7 +262,7 @@ pub static ORCHIS_THEME: Dependency = Dependency {
         PackageDefinition::new("orchis-theme", PackageManager::Pacman),
         PackageDefinition::new("orchis-theme", PackageManager::Apt),
     ],
-    tests: &[InstallTest::FileExists("/usr/share/themes/Orchis-dark")],
+    probes: &[DependencyProbe::FileExists("/usr/share/themes/Orchis-dark")],
 };
 
 pub static ADAPTA_THEME: Dependency = Dependency {
@@ -271,7 +271,7 @@ pub static ADAPTA_THEME: Dependency = Dependency {
         PackageDefinition::new("adapta-gtk-theme", PackageManager::Pacman),
         PackageDefinition::new("adapta-gtk-theme", PackageManager::Apt),
     ],
-    tests: &[InstallTest::FileExists("/usr/share/themes/Adapta")],
+    probes: &[DependencyProbe::FileExists("/usr/share/themes/Adapta")],
 };
 
 pub static POP_THEME: Dependency = Dependency {
@@ -280,7 +280,7 @@ pub static POP_THEME: Dependency = Dependency {
         PackageDefinition::new("pop-gtk-theme", PackageManager::Pacman),
         PackageDefinition::new("pop-gtk-theme", PackageManager::Apt),
     ],
-    tests: &[InstallTest::FileExists("/usr/share/themes/Pop")],
+    probes: &[DependencyProbe::FileExists("/usr/share/themes/Pop")],
 };
 
 pub static GTK_THEMES: &[InstallableApp] = &[
@@ -335,7 +335,7 @@ pub static ADWAITA_ICON_THEME: Dependency = Dependency {
         PackageDefinition::new("adwaita-icon-theme", PackageManager::Apk),
         PackageDefinition::new("adwaita-icon-theme", PackageManager::Apt),
     ],
-    tests: &[InstallTest::FileExists("/usr/share/icons/Adwaita")],
+    probes: &[DependencyProbe::FileExists("/usr/share/icons/Adwaita")],
 };
 
 pub static PAPIRUS_ICON_THEME: Dependency = Dependency {
@@ -345,7 +345,7 @@ pub static PAPIRUS_ICON_THEME: Dependency = Dependency {
         PackageDefinition::new("papirus-icon-theme", PackageManager::Apk),
         PackageDefinition::new("papirus-icon-theme", PackageManager::Apt),
     ],
-    tests: &[InstallTest::FileExists("/usr/share/icons/Papirus")],
+    probes: &[DependencyProbe::FileExists("/usr/share/icons/Papirus")],
 };
 
 pub static TELA_CIRCLE_ICON_THEME: Dependency = Dependency {
@@ -354,7 +354,7 @@ pub static TELA_CIRCLE_ICON_THEME: Dependency = Dependency {
         PackageDefinition::new("tela-circle-icon-theme", PackageManager::Pacman),
         PackageDefinition::new("tela-circle-icon-theme", PackageManager::Apt),
     ],
-    tests: &[InstallTest::FileExists("/usr/share/icons/Tela-circle")],
+    probes: &[DependencyProbe::FileExists("/usr/share/icons/Tela-circle")],
 };
 
 pub static OBSIDIAN_ICON_THEME: Dependency = Dependency {
@@ -363,7 +363,7 @@ pub static OBSIDIAN_ICON_THEME: Dependency = Dependency {
         PackageDefinition::new("obsidian-icon-theme", PackageManager::Pacman),
         PackageDefinition::new("obsidian-icon-theme", PackageManager::Apt),
     ],
-    tests: &[InstallTest::FileExists("/usr/share/icons/Obsidian")],
+    probes: &[DependencyProbe::FileExists("/usr/share/icons/Obsidian")],
 };
 
 pub static COSMIC_ICON_THEME: Dependency = Dependency {
@@ -373,9 +373,9 @@ pub static COSMIC_ICON_THEME: Dependency = Dependency {
         PackageDefinition::new("cosmic-icon-theme", PackageManager::Pacman),
         PackageDefinition::new("cosmic-icon-theme", PackageManager::Apt),
     ],
-    tests: &[
-        InstallTest::FileExists("/usr/share/icons/COSMIC"),
-        InstallTest::FileExists("/usr/share/icons/Cosmic"),
+    probes: &[
+        DependencyProbe::FileExists("/usr/share/icons/COSMIC"),
+        DependencyProbe::FileExists("/usr/share/icons/Cosmic"),
     ],
 };
 
@@ -464,7 +464,7 @@ pub static FIREFOX: Dependency = Dependency {
         PackageDefinition::new("firefox", PackageManager::Apk),
         PackageDefinition::new("firefox", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("firefox")],
+    probes: &[DependencyProbe::WhichSucceeds("firefox")],
 };
 
 pub static CHROMIUM: Dependency = Dependency {
@@ -474,7 +474,7 @@ pub static CHROMIUM: Dependency = Dependency {
         PackageDefinition::new("chromium", PackageManager::Apk),
         PackageDefinition::new("chromium-browser", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("chromium")],
+    probes: &[DependencyProbe::WhichSucceeds("chromium")],
 };
 
 pub static FALKON: Dependency = Dependency {
@@ -484,7 +484,7 @@ pub static FALKON: Dependency = Dependency {
         PackageDefinition::new("falkon", PackageManager::Apk),
         PackageDefinition::new("falkon", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("falkon")],
+    probes: &[DependencyProbe::WhichSucceeds("falkon")],
 };
 
 pub static EPIPHANY: Dependency = Dependency {
@@ -494,7 +494,7 @@ pub static EPIPHANY: Dependency = Dependency {
         PackageDefinition::new("epiphany", PackageManager::Apk),
         PackageDefinition::new("epiphany-browser", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("epiphany")],
+    probes: &[DependencyProbe::WhichSucceeds("epiphany")],
 };
 
 pub static WEB_BROWSERS: &[InstallableApp] = &[

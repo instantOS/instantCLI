@@ -2,7 +2,7 @@
 
 use super::PackageDefinition;
 use crate::common::distro::OperatingSystem;
-use crate::common::requirements::InstallTest;
+use crate::common::requirements::DependencyProbe;
 
 /// A unified dependency that can be satisfied by one of multiple packages.
 ///
@@ -21,7 +21,7 @@ use crate::common::requirements::InstallTest;
 ///
 /// ```ignore
 /// use crate::common::package::{Dependency, PackageDefinition, PackageManager};
-/// use crate::common::requirements::InstallTest;
+/// use crate::common::requirements::DependencyProbe;
 ///
 /// static FIREFOX: Dependency = Dependency {
 ///     name: "Firefox",
@@ -30,7 +30,7 @@ use crate::common::requirements::InstallTest;
 ///         PackageDefinition::new("firefox", PackageManager::Apt),
 ///         PackageDefinition::new("org.mozilla.firefox", PackageManager::Flatpak),
 ///     ],
-///     tests: &[InstallTest::WhichSucceeds("firefox")],
+///     probes: &[DependencyProbe::WhichSucceeds("firefox")],
 /// };
 /// ```
 #[derive(Debug, Clone)]
@@ -47,14 +47,14 @@ pub struct Dependency {
     /// Tests to verify the dependency is satisfied.
     ///
     /// At least one test must pass for the dependency to be considered installed.
-    pub tests: &'static [InstallTest],
+    pub probes: &'static [DependencyProbe],
 }
 
 impl Dependency {
     /// Whether this dependency is already installed.
     /// Returns `true` if any of the install tests pass.
     pub fn is_installed(&self) -> bool {
-        self.tests.iter().any(|test| test.run())
+        self.probes.iter().any(|test| test.run())
     }
 
     /// The best package to install on the current system.
@@ -356,12 +356,12 @@ mod tests {
         },
     ];
 
-    static TEST_TESTS: &[InstallTest] = &[InstallTest::WhichSucceeds("test-pkg-binary")];
+    static TEST_TESTS: &[DependencyProbe] = &[DependencyProbe::WhichSucceeds("test-pkg-binary")];
 
     static TEST_DEPENDENCY: Dependency = Dependency {
         name: "test-pkg",
         packages: TEST_PACKAGES,
-        tests: TEST_TESTS,
+        probes: TEST_TESTS,
     };
 
     #[test]

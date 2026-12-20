@@ -3,14 +3,14 @@
 //! Dependency definitions for packages used by settings.
 
 use crate::common::package::{Dependency, PackageDefinition, PackageManager};
-use crate::common::requirements::InstallTest;
+use crate::common::requirements::DependencyProbe;
 
 // Clipboard
 
 pub static CLIPHIST: Dependency = Dependency {
     name: "cliphist",
     packages: &[PackageDefinition::new("cliphist", PackageManager::Pacman)],
-    tests: &[InstallTest::WhichSucceeds("cliphist")],
+    probes: &[DependencyProbe::WhichSucceeds("cliphist")],
 };
 
 // Storage
@@ -22,7 +22,7 @@ pub static UDISKIE: Dependency = Dependency {
         PackageDefinition::new("udiskie", PackageManager::Apk),
         PackageDefinition::new("udiskie", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("udiskie")],
+    probes: &[DependencyProbe::WhichSucceeds("udiskie")],
 };
 
 // Bluetooth
@@ -34,9 +34,9 @@ pub static BLUEZ: Dependency = Dependency {
         PackageDefinition::new("bluez", PackageManager::Apk),
         PackageDefinition::new("bluez", PackageManager::Apt),
     ],
-    tests: &[
-        InstallTest::WhichSucceeds("bluetoothd"),
-        InstallTest::FileExists("/usr/lib/systemd/system/bluetooth.service"),
+    probes: &[
+        DependencyProbe::WhichSucceeds("bluetoothd"),
+        DependencyProbe::FileExists("/usr/lib/systemd/system/bluetooth.service"),
     ],
 };
 
@@ -47,7 +47,7 @@ pub static BLUEZ_UTILS: Dependency = Dependency {
         PackageDefinition::new("bluez", PackageManager::Apk),
         PackageDefinition::new("bluez", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("bluetoothctl")],
+    probes: &[DependencyProbe::WhichSucceeds("bluetoothctl")],
 };
 
 // System
@@ -58,9 +58,9 @@ pub static COCKPIT: Dependency = Dependency {
         PackageDefinition::new("cockpit", PackageManager::Pacman),
         PackageDefinition::new("cockpit", PackageManager::Apt),
     ],
-    tests: &[
-        InstallTest::FileExists("/usr/lib/systemd/system/cockpit.socket"),
-        InstallTest::WhichSucceeds("cockpit-bridge"),
+    probes: &[
+        DependencyProbe::FileExists("/usr/lib/systemd/system/cockpit.socket"),
+        DependencyProbe::WhichSucceeds("cockpit-bridge"),
     ],
 };
 
@@ -71,7 +71,7 @@ pub static FASTFETCH: Dependency = Dependency {
         PackageDefinition::new("fastfetch", PackageManager::Apk),
         PackageDefinition::new("fastfetch", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("fastfetch")],
+    probes: &[DependencyProbe::WhichSucceeds("fastfetch")],
 };
 
 pub use crate::common::deps::{PACMAN_CONTRIB, TOPGRADE};
@@ -83,7 +83,7 @@ pub static GNOME_FIRMWARE: Dependency = Dependency {
         PackageDefinition::new("gnome-firmware", PackageManager::Apk),
         PackageDefinition::new("gnome-firmware", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("gnome-firmware")],
+    probes: &[DependencyProbe::WhichSucceeds("gnome-firmware")],
 };
 
 pub static CHROMIUM: Dependency = Dependency {
@@ -93,7 +93,7 @@ pub static CHROMIUM: Dependency = Dependency {
         PackageDefinition::new("chromium", PackageManager::Apk),
         PackageDefinition::new("chromium-browser", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("chromium")],
+    probes: &[DependencyProbe::WhichSucceeds("chromium")],
 };
 
 // Cockpit requires both cockpit and chromium for the browser interface
@@ -108,7 +108,7 @@ pub static XDG_UTILS: Dependency = Dependency {
         PackageDefinition::new("xdg-utils", PackageManager::Apk),
         PackageDefinition::new("xdg-utils", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("xdg-open")],
+    probes: &[DependencyProbe::WhichSucceeds("xdg-open")],
 };
 
 // Network (network.rs)
@@ -120,7 +120,7 @@ pub static NM_CONNECTION_EDITOR: Dependency = Dependency {
         PackageDefinition::new("network-manager-applet", PackageManager::Apk),
         PackageDefinition::new("network-manager-gnome", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("nm-connection-editor")],
+    probes: &[DependencyProbe::WhichSucceeds("nm-connection-editor")],
 };
 
 pub static NMTUI: Dependency = Dependency {
@@ -130,7 +130,7 @@ pub static NMTUI: Dependency = Dependency {
         PackageDefinition::new("networkmanager-tui", PackageManager::Apk),
         PackageDefinition::new("network-manager", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("nmtui")],
+    probes: &[DependencyProbe::WhichSucceeds("nmtui")],
 };
 
 // Appearance (appearance.rs)
@@ -142,7 +142,7 @@ pub static YAZI: Dependency = Dependency {
         PackageDefinition::new("yazi", PackageManager::Apk),
         PackageDefinition::new("yazi", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("yazi")],
+    probes: &[DependencyProbe::WhichSucceeds("yazi")],
 };
 
 pub static YAZI_CLI: Dependency = Dependency {
@@ -152,7 +152,7 @@ pub static YAZI_CLI: Dependency = Dependency {
         PackageDefinition::new("yazi-cli", PackageManager::Apk),
         PackageDefinition::new("yazi", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("ya")],
+    probes: &[DependencyProbe::WhichSucceeds("ya")],
 };
 
 pub static AWWW: Dependency = Dependency {
@@ -161,13 +161,13 @@ pub static AWWW: Dependency = Dependency {
         PackageDefinition::new("awww", PackageManager::Pacman),
         PackageDefinition::new("awww", PackageManager::Apk),
     ],
-    tests: &[InstallTest::WhichSucceeds("awww")],
+    probes: &[DependencyProbe::WhichSucceeds("awww")],
 };
 
 pub static HYPRPAPER: Dependency = Dependency {
     name: "hyprpaper",
     packages: &[PackageDefinition::new("hyprpaper", PackageManager::Pacman)],
-    tests: &[InstallTest::WhichSucceeds("hyprpaper")],
+    probes: &[DependencyProbe::WhichSucceeds("hyprpaper")],
 };
 
 pub static SWAYBG: Dependency = Dependency {
@@ -177,7 +177,7 @@ pub static SWAYBG: Dependency = Dependency {
         PackageDefinition::new("swaybg", PackageManager::Apk),
         PackageDefinition::new("swaybg", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("swaybg")],
+    probes: &[DependencyProbe::WhichSucceeds("swaybg")],
 };
 
 pub static ZENITY: Dependency = Dependency {
@@ -187,7 +187,7 @@ pub static ZENITY: Dependency = Dependency {
         PackageDefinition::new("zenity", PackageManager::Apk),
         PackageDefinition::new("zenity", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("zenity")],
+    probes: &[DependencyProbe::WhichSucceeds("zenity")],
 };
 
 // Printer (printer.rs)
@@ -199,9 +199,9 @@ pub static CUPS: Dependency = Dependency {
         PackageDefinition::new("cups", PackageManager::Apk),
         PackageDefinition::new("cups", PackageManager::Apt),
     ],
-    tests: &[
-        InstallTest::FileExists("/usr/bin/cupsd"),
-        InstallTest::FileExists("/usr/sbin/cupsd"),
+    probes: &[
+        DependencyProbe::FileExists("/usr/bin/cupsd"),
+        DependencyProbe::FileExists("/usr/sbin/cupsd"),
     ],
 };
 
@@ -212,7 +212,7 @@ pub static CUPS_FILTERS: Dependency = Dependency {
         PackageDefinition::new("cups-filters", PackageManager::Apk),
         PackageDefinition::new("cups-filters", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("cupsfilter")],
+    probes: &[DependencyProbe::WhichSucceeds("cupsfilter")],
 };
 
 pub static GHOSTSCRIPT: Dependency = Dependency {
@@ -222,7 +222,7 @@ pub static GHOSTSCRIPT: Dependency = Dependency {
         PackageDefinition::new("ghostscript", PackageManager::Apk),
         PackageDefinition::new("ghostscript", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("gs")],
+    probes: &[DependencyProbe::WhichSucceeds("gs")],
 };
 
 pub static AVAHI: Dependency = Dependency {
@@ -232,7 +232,7 @@ pub static AVAHI: Dependency = Dependency {
         PackageDefinition::new("avahi", PackageManager::Apk),
         PackageDefinition::new("avahi-daemon", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("avahi-daemon")],
+    probes: &[DependencyProbe::WhichSucceeds("avahi-daemon")],
 };
 
 pub static SYSTEM_CONFIG_PRINTER: Dependency = Dependency {
@@ -242,7 +242,7 @@ pub static SYSTEM_CONFIG_PRINTER: Dependency = Dependency {
         PackageDefinition::new("system-config-printer", PackageManager::Apk),
         PackageDefinition::new("system-config-printer", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("system-config-printer")],
+    probes: &[DependencyProbe::WhichSucceeds("system-config-printer")],
 };
 
 pub static NSS_MDNS: Dependency = Dependency {
@@ -251,9 +251,9 @@ pub static NSS_MDNS: Dependency = Dependency {
         PackageDefinition::new("nss-mdns", PackageManager::Pacman),
         PackageDefinition::new("libnss-mdns", PackageManager::Apt),
     ],
-    tests: &[
-        InstallTest::FileExists("/usr/lib/libnss_mdns.so.2"),
-        InstallTest::FileExists("/usr/lib/x86_64-linux-gnu/libnss_mdns.so.2"),
+    probes: &[
+        DependencyProbe::FileExists("/usr/lib/libnss_mdns.so.2"),
+        DependencyProbe::FileExists("/usr/lib/x86_64-linux-gnu/libnss_mdns.so.2"),
     ],
 };
 
@@ -276,7 +276,7 @@ pub static PIPER: Dependency = Dependency {
         PackageDefinition::new("piper", PackageManager::Apk),
         PackageDefinition::new("piper", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("piper")],
+    probes: &[DependencyProbe::WhichSucceeds("piper")],
 };
 
 pub static BLUEMAN: Dependency = Dependency {
@@ -286,7 +286,7 @@ pub static BLUEMAN: Dependency = Dependency {
         PackageDefinition::new("blueman", PackageManager::Apk),
         PackageDefinition::new("blueman", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("blueman-manager")],
+    probes: &[DependencyProbe::WhichSucceeds("blueman-manager")],
 };
 
 pub static BLUETUI: Dependency = Dependency {
@@ -296,7 +296,7 @@ pub static BLUETUI: Dependency = Dependency {
         PackageDefinition::new("bluetui", PackageManager::Apt),
         PackageDefinition::new("bluetui", PackageManager::Cargo),
     ],
-    tests: &[InstallTest::WhichSucceeds("bluetui")],
+    probes: &[DependencyProbe::WhichSucceeds("bluetui")],
 };
 
 // Storage (storage.rs)
@@ -308,7 +308,7 @@ pub static GNOME_DISKS: Dependency = Dependency {
         PackageDefinition::new("gnome-disk-utility", PackageManager::Apk),
         PackageDefinition::new("gnome-disk-utility", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("gnome-disks")],
+    probes: &[DependencyProbe::WhichSucceeds("gnome-disks")],
 };
 
 pub static GPARTED: Dependency = Dependency {
@@ -318,7 +318,7 @@ pub static GPARTED: Dependency = Dependency {
         PackageDefinition::new("gparted", PackageManager::Apk),
         PackageDefinition::new("gparted", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("gparted")],
+    probes: &[DependencyProbe::WhichSucceeds("gparted")],
 };
 
 // Audio (wiremix.rs)
@@ -326,7 +326,7 @@ pub static GPARTED: Dependency = Dependency {
 pub static WIREMIX: Dependency = Dependency {
     name: "Wiremix",
     packages: &[PackageDefinition::new("wiremix", PackageManager::Pacman)],
-    tests: &[InstallTest::WhichSucceeds("wiremix")],
+    probes: &[DependencyProbe::WhichSucceeds("wiremix")],
 };
 
 // Flatpak
@@ -338,7 +338,7 @@ pub static FLATPAK: Dependency = Dependency {
         PackageDefinition::new("flatpak", PackageManager::Apk),
         PackageDefinition::new("flatpak", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("flatpak")],
+    probes: &[DependencyProbe::WhichSucceeds("flatpak")],
 };
 
 // AppImages
@@ -349,7 +349,7 @@ pub static GEARLEVER: Dependency = Dependency {
         "it.mijorus.gearlever",
         PackageManager::Flatpak,
     )],
-    tests: &[InstallTest::CommandSucceeds {
+    probes: &[DependencyProbe::CommandSucceeds {
         program: "flatpak",
         args: &["info", "it.mijorus.gearlever"],
     }],

@@ -39,7 +39,7 @@ macro_rules! dep {
                         $crate::common::package::PackageManager::Apk,
                     ),
                 ],
-                tests: &[$crate::common::requirements::InstallTest::WhichSucceeds(
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds(
                     $pkg,
                 )],
             };
@@ -62,7 +62,7 @@ macro_rules! dep {
                         distros: None,
                     },
                 ],
-                tests: &[$crate::common::requirements::InstallTest::WhichSucceeds(
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds(
                     $pkg,
                 )],
             };
@@ -85,7 +85,7 @@ macro_rules! dep {
                         distros: None,
                     },
                 ],
-                tests: &[$crate::common::requirements::InstallTest::WhichSucceeds(
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds(
                     $pkg,
                 )],
             };
@@ -108,7 +108,7 @@ macro_rules! dep {
                         distros: None,
                     },
                 ],
-                tests: &[$crate::common::requirements::InstallTest::WhichSucceeds(
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds(
                     $pacman,
                 )],
             };
@@ -131,7 +131,7 @@ macro_rules! dep {
                         distros: None,
                     },
                 ],
-                tests: &[$crate::common::requirements::InstallTest::WhichSucceeds(
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds(
                     $bin,
                 )],
             };
@@ -159,7 +159,7 @@ macro_rules! dep {
                         distros: None,
                     },
                 ],
-                tests: &[$crate::common::requirements::InstallTest::WhichSucceeds(
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds(
                     $pkg,
                 )],
             };
@@ -182,7 +182,7 @@ macro_rules! dep {
                         distros: None,
                     },
                 ],
-                tests: &[$crate::common::requirements::InstallTest::WhichSucceeds(
+                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds(
                     $pacman,
                 )],
             };

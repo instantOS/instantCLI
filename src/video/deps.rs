@@ -5,7 +5,7 @@
 //! previously never verified.
 
 use crate::common::package::{Dependency, PackageDefinition, PackageManager};
-use crate::common::requirements::InstallTest;
+use crate::common::requirements::DependencyProbe;
 
 /// yt-dlp — downloads music from URLs referenced in music blocks.
 pub static YT_DLP: Dependency = Dependency {
@@ -16,7 +16,7 @@ pub static YT_DLP: Dependency = Dependency {
         PackageDefinition::new("yt-dlp", PackageManager::Apt),
         PackageDefinition::new("yt-dlp", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("yt-dlp")],
+    probes: &[DependencyProbe::WhichSucceeds("yt-dlp")],
 };
 
 /// chromium — headless screenshot engine for slide generation.
@@ -28,7 +28,7 @@ pub static CHROMIUM: Dependency = Dependency {
         PackageDefinition::new("chromium", PackageManager::Apt),
         PackageDefinition::new("chromium", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("chromium")],
+    probes: &[DependencyProbe::WhichSucceeds("chromium")],
 };
 
 /// pandoc — renders markdown slides to HTML before chromium captures them.
@@ -40,7 +40,7 @@ pub static PANDOC: Dependency = Dependency {
         PackageDefinition::new("pandoc", PackageManager::Apt),
         PackageDefinition::new("pandoc", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("pandoc")],
+    probes: &[DependencyProbe::WhichSucceeds("pandoc")],
 };
 
 /// mpv — real-time preview during rendering.
@@ -52,7 +52,7 @@ pub static MPV: Dependency = Dependency {
         PackageDefinition::new("mpv", PackageManager::Apt),
         PackageDefinition::new("mpv", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("mpv")],
+    probes: &[DependencyProbe::WhichSucceeds("mpv")],
 };
 
 /// All external tools the video pipeline may invoke, in priority order.

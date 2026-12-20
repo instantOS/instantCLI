@@ -4,7 +4,7 @@
 //! package management system.
 
 use crate::common::package::{Dependency, PackageDefinition, PackageManager};
-use crate::common::requirements::InstallTest;
+use crate::common::requirements::DependencyProbe;
 
 // =============================================================================
 // Package Definitions using new Dependency format
@@ -22,7 +22,7 @@ pub static PLAYERCTL: Dependency = Dependency {
         PackageDefinition::new("playerctl", PackageManager::Apt),
         PackageDefinition::new("playerctl", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("playerctl")],
+    probes: &[DependencyProbe::WhichSucceeds("playerctl")],
 };
 
 /// QR code encoder
@@ -34,7 +34,7 @@ pub static QRENCODE: Dependency = Dependency {
         PackageDefinition::new("qrencode", PackageManager::Apt),
         PackageDefinition::new("qrencode", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("qrencode")],
+    probes: &[DependencyProbe::WhichSucceeds("qrencode")],
 };
 
 /// ZBar - barcode/QR code reader
@@ -46,7 +46,7 @@ pub static ZBAR: Dependency = Dependency {
         PackageDefinition::new("zbar-tools", PackageManager::Apt),
         PackageDefinition::new("zbar", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("zbarimg")],
+    probes: &[DependencyProbe::WhichSucceeds("zbarimg")],
 };
 
 /// Flameshot - screenshot tool
@@ -59,7 +59,7 @@ pub static FLAMESHOT: Dependency = Dependency {
         PackageDefinition::new("flameshot", PackageManager::Dnf),
         PackageDefinition::new("org.flameshot.Flameshot", PackageManager::Flatpak),
     ],
-    tests: &[InstallTest::WhichSucceeds("flameshot")],
+    probes: &[DependencyProbe::WhichSucceeds("flameshot")],
 };
 
 /// pass - unix password store
@@ -71,7 +71,7 @@ pub static PASS: Dependency = Dependency {
         PackageDefinition::new("pass", PackageManager::Apt),
         PackageDefinition::new("pass", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("pass")],
+    probes: &[DependencyProbe::WhichSucceeds("pass")],
 };
 
 /// gpg - backend for pass
@@ -83,7 +83,7 @@ pub static GPG: Dependency = Dependency {
         PackageDefinition::new("gnupg", PackageManager::Apt),
         PackageDefinition::new("gnupg2", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("gpg")],
+    probes: &[DependencyProbe::WhichSucceeds("gpg")],
 };
 
 /// mpv - minimal video player
@@ -96,7 +96,7 @@ pub static MPV: Dependency = Dependency {
         PackageDefinition::new("mpv", PackageManager::Dnf),
         PackageDefinition::new("io.mpv.Mpv", PackageManager::Flatpak),
     ],
-    tests: &[InstallTest::WhichSucceeds("mpv")],
+    probes: &[DependencyProbe::WhichSucceeds("mpv")],
 };
 
 /// Tesseract OCR
@@ -108,7 +108,7 @@ pub static TESSERACT: Dependency = Dependency {
         PackageDefinition::new("tesseract-ocr", PackageManager::Apt),
         PackageDefinition::new("tesseract", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("tesseract")],
+    probes: &[DependencyProbe::WhichSucceeds("tesseract")],
 };
 
 /// Brightness control
@@ -120,7 +120,7 @@ pub static BRIGHTNESSCTL: Dependency = Dependency {
         PackageDefinition::new("brightnessctl", PackageManager::Apt),
         PackageDefinition::new("brightnessctl", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("brightnessctl")],
+    probes: &[DependencyProbe::WhichSucceeds("brightnessctl")],
 };
 
 /// ASCII aquarium animation
@@ -131,7 +131,7 @@ pub static ASCIIQUARIUM: Dependency = Dependency {
         PackageDefinition::new("asciiquarium", PackageManager::Pacman),
         PackageDefinition::new("asciiquarium", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("asciiquarium")],
+    probes: &[DependencyProbe::WhichSucceeds("asciiquarium")],
 };
 
 /// Matrix animation
@@ -143,7 +143,7 @@ pub static CMATRIX: Dependency = Dependency {
         PackageDefinition::new("cmatrix", PackageManager::Apt),
         PackageDefinition::new("cmatrix", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("cmatrix")],
+    probes: &[DependencyProbe::WhichSucceeds("cmatrix")],
 };
 
 /// Slurp - Wayland region selector
@@ -155,7 +155,7 @@ pub static SLURP: Dependency = Dependency {
         PackageDefinition::new("slurp", PackageManager::Apt),
         PackageDefinition::new("slurp", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("slurp")],
+    probes: &[DependencyProbe::WhichSucceeds("slurp")],
 };
 
 /// Slop - X11 region selector
@@ -166,7 +166,7 @@ pub static SLOP: Dependency = Dependency {
         PackageDefinition::new("slop", PackageManager::Pacman),
         PackageDefinition::new("slop", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("slop")],
+    probes: &[DependencyProbe::WhichSucceeds("slop")],
 };
 
 /// Grim - Wayland screenshot tool
@@ -178,7 +178,7 @@ pub static GRIM: Dependency = Dependency {
         PackageDefinition::new("grim", PackageManager::Apt),
         PackageDefinition::new("grim", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("grim")],
+    probes: &[DependencyProbe::WhichSucceeds("grim")],
 };
 
 /// wl-mirror - Wayland screen mirroring
@@ -190,7 +190,7 @@ pub static WL_MIRROR: Dependency = Dependency {
         PackageDefinition::new("wl-mirror", PackageManager::Apt),
         PackageDefinition::new("wl-mirror", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("wl-mirror")],
+    probes: &[DependencyProbe::WhichSucceeds("wl-mirror")],
 };
 
 /// xrandr - X11 extension for screen configuration
@@ -202,7 +202,7 @@ pub static XRANDR: Dependency = Dependency {
         PackageDefinition::new("x11-xserver-utils", PackageManager::Apt),
         PackageDefinition::new("xrandr", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("xrandr")],
+    probes: &[DependencyProbe::WhichSucceeds("xrandr")],
 };
 
 /// autorandr - Automatic X11 display configuration
@@ -214,7 +214,7 @@ pub static AUTORANDR: Dependency = Dependency {
         PackageDefinition::new("autorandr", PackageManager::Apt),
         PackageDefinition::new("autorandr", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("autorandr")],
+    probes: &[DependencyProbe::WhichSucceeds("autorandr")],
 };
 
 /// ImageMagick - image manipulation
@@ -226,7 +226,7 @@ pub static IMAGEMAGICK: Dependency = Dependency {
         PackageDefinition::new("imagemagick", PackageManager::Apt),
         PackageDefinition::new("ImageMagick", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("import")],
+    probes: &[DependencyProbe::WhichSucceeds("import")],
 };
 
 /// Wayland clipboard utilities
@@ -238,7 +238,7 @@ pub static WL_CLIPBOARD: Dependency = Dependency {
         PackageDefinition::new("wl-clipboard", PackageManager::Apt),
         PackageDefinition::new("wl-clipboard", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("wl-copy")],
+    probes: &[DependencyProbe::WhichSucceeds("wl-copy")],
 };
 
 /// X11 clipboard utility
@@ -250,7 +250,7 @@ pub static XCLIP: Dependency = Dependency {
         PackageDefinition::new("xclip", PackageManager::Apt),
         PackageDefinition::new("xclip", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("xclip")],
+    probes: &[DependencyProbe::WhichSucceeds("xclip")],
 };
 
 /// libnotify - notification library
@@ -262,7 +262,7 @@ pub static LIBNOTIFY: Dependency = Dependency {
         PackageDefinition::new("libnotify-bin", PackageManager::Apt),
         PackageDefinition::new("libnotify", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("notify-send")],
+    probes: &[DependencyProbe::WhichSucceeds("notify-send")],
 };
 
 /// Hyprpicker - Hyprland color picker
@@ -272,7 +272,7 @@ pub static HYPRPICKER: Dependency = Dependency {
         PackageDefinition::new("hyprpicker", PackageManager::Pacman),
         PackageDefinition::new("hyprpicker", PackageManager::Aur),
     ],
-    tests: &[InstallTest::WhichSucceeds("hyprpicker")],
+    probes: &[DependencyProbe::WhichSucceeds("hyprpicker")],
 };
 
 /// xcolor - X11 color picker (with Cargo fallback)
@@ -282,7 +282,7 @@ pub static XCOLOR: Dependency = Dependency {
         PackageDefinition::new("xcolor", PackageManager::Pacman),
         PackageDefinition::new("xcolor", PackageManager::Cargo),
     ],
-    tests: &[InstallTest::WhichSucceeds("xcolor")],
+    probes: &[DependencyProbe::WhichSucceeds("xcolor")],
 };
 
 /// kdialog - KDE dialog utility (includes color picker)
@@ -294,7 +294,7 @@ pub static KDIALOG: Dependency = Dependency {
         PackageDefinition::new("kdialog", PackageManager::Dnf),
         PackageDefinition::new("kdialog", PackageManager::Apt),
     ],
-    tests: &[InstallTest::WhichSucceeds("kdialog")],
+    probes: &[DependencyProbe::WhichSucceeds("kdialog")],
 };
 
 /// instantmenu - menu backend for instantOS tools.
@@ -304,7 +304,7 @@ pub static INSTANTMENU: Dependency = Dependency {
         PackageDefinition::new("instantmenu", PackageManager::Pacman),
         PackageDefinition::new("instantmenu", PackageManager::Aur),
     ],
-    tests: &[InstallTest::WhichSucceeds("instantmenu")],
+    probes: &[DependencyProbe::WhichSucceeds("instantmenu")],
 };
 
 /// Kooha - simple screen recorder (Flatpak only)
@@ -314,7 +314,7 @@ pub static KOOHA: Dependency = Dependency {
         "io.github.seadve.Kooha",
         PackageManager::Flatpak,
     )],
-    tests: &[InstallTest::CommandSucceeds {
+    probes: &[DependencyProbe::CommandSucceeds {
         program: "flatpak",
         args: &["info", "io.github.seadve.Kooha"],
     }],
@@ -329,7 +329,7 @@ pub static WF_RECORDER: Dependency = Dependency {
         PackageDefinition::new("wf-recorder", PackageManager::Apt),
         PackageDefinition::new("wf-recorder", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("wf-recorder")],
+    probes: &[DependencyProbe::WhichSucceeds("wf-recorder")],
 };
 
 /// FFmpeg - Multimedia framework
@@ -341,7 +341,7 @@ pub static FFMPEG: Dependency = Dependency {
         PackageDefinition::new("ffmpeg", PackageManager::Apt),
         PackageDefinition::new("ffmpeg", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("ffmpeg")],
+    probes: &[DependencyProbe::WhichSucceeds("ffmpeg")],
 };
 
 /// feh - lightweight image viewer
@@ -353,7 +353,7 @@ pub static FEH: Dependency = Dependency {
         PackageDefinition::new("feh", PackageManager::Apt),
         PackageDefinition::new("feh", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("feh")],
+    probes: &[DependencyProbe::WhichSucceeds("feh")],
 };
 
 /// figlet - ASCII art text banner generator
@@ -365,5 +365,5 @@ pub static FIGLET: Dependency = Dependency {
         PackageDefinition::new("figlet", PackageManager::Apt),
         PackageDefinition::new("figlet", PackageManager::Dnf),
     ],
-    tests: &[InstallTest::WhichSucceeds("figlet")],
+    probes: &[DependencyProbe::WhichSucceeds("figlet")],
 };

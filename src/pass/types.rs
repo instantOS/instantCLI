@@ -11,7 +11,7 @@ pub(super) const DEFAULT_PASSWORD_LENGTH: usize = 20;
 pub(super) const EXPORT_THRESHOLD_BYTES: usize = 100 * 1024;
 
 use crate::common::package::{Dependency, PackageDefinition, PackageManager};
-use crate::common::requirements::InstallTest;
+use crate::common::requirements::DependencyProbe;
 use crate::menu::protocol::FzfPreview;
 use crate::menu_utils::FzfSelectable;
 use crate::ui::catppuccin::{colors, format_icon_colored, format_with_color};
@@ -27,7 +27,7 @@ pub(super) static PASS_OTP_DEP: Dependency = Dependency {
         PackageDefinition::new("pass-otp", PackageManager::Dnf),
         PackageDefinition::new("pass-otp", PackageManager::Aur),
     ],
-    tests: &[InstallTest::CommandSucceeds {
+    probes: &[DependencyProbe::CommandSucceeds {
         program: "pass",
         args: &["otp", "help"],
     }],
