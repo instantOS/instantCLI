@@ -11,7 +11,10 @@ use crate::common::display_server::DisplayServer;
 use crate::common::instantwmctl;
 use crate::common::paths;
 
-pub fn screenshot_annotate() -> Result<()> {
+pub fn screenshot_annotate(outcome: &crate::common::package::EnsureOutcome) -> Result<()> {
+    let tool = outcome
+        .command(&crate::assist::deps::FLAMESHOT)
+        .ok_or_else(|| anyhow::anyhow!("Missing resolved FLAMESHOT command"))?;
     use crate::common::display_server::DisplayServer;
 
     let display_server = DisplayServer::detect();
@@ -24,7 +27,7 @@ pub fn screenshot_annotate() -> Result<()> {
             .unwrap_or(false);
 
         if !flameshot_running {
-            Command::new("flameshot")
+            tool.command()
                 .env("SDL_VIDEODRIVER", "wayland")
                 .env("_JAVA_AWT_WM_NONREPARENTING", "1")
                 .env("QT_QPA_PLATFORM", "wayland")
@@ -36,7 +39,7 @@ pub fn screenshot_annotate() -> Result<()> {
             std::thread::sleep(std::time::Duration::from_secs(2));
         }
 
-        Command::new("flameshot")
+        tool.command()
             .arg("gui")
             .env("SDL_VIDEODRIVER", "wayland")
             .env("_JAVA_AWT_WM_NONREPARENTING", "1")
@@ -48,7 +51,7 @@ pub fn screenshot_annotate() -> Result<()> {
     } else {
         std::thread::sleep(std::time::Duration::from_millis(100));
 
-        Command::new("flameshot")
+        tool.command()
             .arg("gui")
             .spawn()
             .context("Failed to launch flameshot gui")?;

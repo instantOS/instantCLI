@@ -59,7 +59,13 @@ pub static FLAMESHOT: Dependency = Dependency {
         PackageDefinition::dnf("flameshot"),
         PackageDefinition::flatpak("org.flameshot.Flameshot"),
     ],
-    probes: &[DependencyProbe::WhichSucceeds("flameshot")],
+    probes: &[
+        DependencyProbe::WhichSucceeds("flameshot"),
+        DependencyProbe::FlatpakApp {
+            app_id: "org.flameshot.Flameshot",
+            command: None,
+        },
+    ],
 };
 
 /// pass - unix password store
@@ -96,7 +102,13 @@ pub static MPV: Dependency = Dependency {
         PackageDefinition::dnf("mpv"),
         PackageDefinition::flatpak("io.mpv.Mpv"),
     ],
-    probes: &[DependencyProbe::WhichSucceeds("mpv")],
+    probes: &[
+        DependencyProbe::WhichSucceeds("mpv"),
+        DependencyProbe::FlatpakApp {
+            app_id: "io.mpv.Mpv",
+            command: None,
+        },
+    ],
 };
 
 /// Tesseract OCR

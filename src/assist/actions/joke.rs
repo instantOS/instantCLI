@@ -3,7 +3,10 @@ use std::process::Command;
 
 use crate::assist::utils;
 
-pub fn bruh() -> Result<()> {
+pub fn bruh(outcome: &crate::common::package::EnsureOutcome) -> Result<()> {
+    let tool = outcome
+        .command(&crate::assist::deps::MPV)
+        .ok_or_else(|| anyhow::anyhow!("Missing resolved MPV command"))?;
     // Create cache directory if it doesn't exist. Honor $TMPDIR via
     // std::env::temp_dir() so platforms like Termux (where /tmp doesn't exist
     // and $PREFIX/tmp is used instead) still resolve to a writable path.
@@ -48,12 +51,15 @@ pub fn bruh() -> Result<()> {
         return Ok(());
     }
 
-    // Play the bruh sound with default config (ignore user config and resume position)
-    Command::new("mpv")
+    // A sandboxed player cannot necessarily read the host cache directory.
+    let status = tool
+        .command()
         .arg("--no-config")
         .arg("--no-resume-playback")
-        .arg(&bruh_file)
+        .arg("-")
+        .stdin(std::fs::File::open(bruh_file)?)
         .status()?;
+    anyhow::ensure!(status.success(), "mpv exited with {status}");
 
     Ok(())
 }

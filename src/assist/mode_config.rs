@@ -260,7 +260,7 @@ mod tests {
         description: "Nested leaf",
         icon: NerdFont::Question,
         dependencies: &[],
-        execute: noop,
+        execute: |_| noop(),
     })];
     static NESTED_GROUP: &[AssistEntry] = &[AssistEntry::Group(AssistGroup {
         key: 'y',

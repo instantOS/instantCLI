@@ -96,7 +96,13 @@ macro_rules! dep {
                     $crate::common::package::PackageDefinition::apt($pkg),
                     $crate::common::package::PackageDefinition::flatpak($flatpak),
                 ],
-                probes: &[$crate::common::requirements::DependencyProbe::WhichSucceeds($pkg)],
+                probes: &[
+                    $crate::common::requirements::DependencyProbe::WhichSucceeds($pkg),
+                    $crate::common::requirements::DependencyProbe::FlatpakApp {
+                        app_id: $flatpak,
+                        command: None,
+                    },
+                ],
             };
     };
 

@@ -232,28 +232,32 @@ impl EnsureOutcome {
         }
     }
 
-    /// Construct an outcome without probe data, for callers that only have a
-    /// status (for example when an external terminal install path was used).
-    pub fn from_result(result: InstallResult) -> Self {
-        Self {
-            result,
-            entries: Vec::new(),
-        }
+    /// Check readiness without prompting, including after an external install.
+    pub fn probe_installed(deps: &[&'static Dependency]) -> Option<Self> {
+        let states: Vec<_> = deps.iter().map(|d| d.probe()).collect();
+        states
+            .iter()
+            .all(|state| state.installed)
+            .then(|| Self::new(InstallResult::AlreadyInstalled, deps, states))
+    }
+
+    pub fn all_installed(&self) -> bool {
+        self.entries.iter().all(|(_, state)| state.installed)
     }
 
     pub fn is_available(&self) -> bool {
         self.result.is_available()
     }
 
-    fn find(&self, dependency: &Dependency) -> Option<&DependencyState> {
+    fn find(&self, dependency: &'static Dependency) -> Option<&DependencyState> {
         self.entries
             .iter()
             .find(|(candidate, _)| std::ptr::eq(*candidate, dependency))
             .map(|(_, state)| state)
     }
 
-    /// Return the command resolved during the ensure pass for `dependency`.
-    pub fn command(&self, dependency: &Dependency) -> Option<&ResolvedCommand> {
+    /// Look up the same static dependency instance passed to `ensure_all`.
+    pub fn command(&self, dependency: &'static Dependency) -> Option<&ResolvedCommand> {
         self.find(dependency)
             .and_then(|state| state.command.as_ref())
     }
