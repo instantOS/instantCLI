@@ -115,9 +115,19 @@ pub fn handle_game_command(command: GameCommands, debug: bool) -> Result<()> {
         GameCommands::Exec { command } => exec_game_command(command),
         GameCommands::List => display::list_games(),
         GameCommands::Info { game_name } => handle_info(game_name),
-        GameCommands::Menu { game_name, gui } => {
+        GameCommands::Menu {
+            game_name,
+            gui,
+            from_steam,
+        } => {
             if gui {
-                let extra: Vec<String> = game_name.iter().map(|n| n.to_string()).collect();
+                let mut extra = Vec::new();
+                if from_steam {
+                    extra.push("--from-steam".to_string());
+                }
+                if let Some(name) = game_name {
+                    extra.push(name);
+                }
                 return crate::common::terminal::launch_menu_in_terminal(
                     "game",
                     "Game Menu",
@@ -125,7 +135,7 @@ pub fn handle_game_command(command: GameCommands, debug: bool) -> Result<()> {
                     debug,
                 );
             }
-            menu::game_menu(game_name)
+            menu::game_menu_with_options(game_name, from_steam)
         }
         GameCommands::Remove { game_name, force } => remove_game(game_name, force),
         GameCommands::Backup { game_name } => {

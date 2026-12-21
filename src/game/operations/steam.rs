@@ -3,11 +3,18 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 
 use crate::game::operations::GAME_MENU_SHORTCUT_NAME;
-use crate::ui::nerd_font::NerdFont;
 
 mod collections;
+mod runtime;
+mod sync;
 use collections::{INS_SHORTCUT_TAG, sync_ins_collection_best_effort};
 pub use collections::{INS_STEAM_COLLECTION_NAME, reconcile_ins_collection};
+use runtime::is_steam_running;
+pub use runtime::{
+    DesktopSteamRestart, FileWriteAccess, FileWriteBlocker, file_write_access,
+    mark_launched_from_steam,
+};
+pub use sync::{GameShortcutSyncResult, apply_game_shortcut_sync, plan_game_shortcut_sync};
 
 #[derive(Debug, Clone)]
 pub struct SteamShortcut {
@@ -393,14 +400,6 @@ fn crc32(bytes: &[u8]) -> u32 {
     !crc
 }
 
-fn is_steam_running() -> bool {
-    std::process::Command::new("pgrep")
-        .arg("-x")
-        .arg("steam")
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
-
 /// Detect if running as an AppImage binary
 fn is_appimage() -> bool {
     // Check APPIMAGE environment variable (set by AppImage runtime)
@@ -433,17 +432,67 @@ fn build_launch_options(game_name: &str) -> String {
     }
 }
 
-pub fn add_game_to_steam(game_name: &str, _launch_command: &str) -> Result<(bool, bool)> {
-    let steam_running = is_steam_running();
-    if steam_running {
-        eprintln!(
-            "Warning: Steam is currently running. Shortcuts added now will only appear after restarting Steam.\n\
-             Steam may overwrite shortcuts.vdf when it exits.\n\
-             The '{}' Steam collection will not be updated while Steam is running.",
-            INS_STEAM_COLLECTION_NAME
-        );
+pub(super) fn ensure_steam_closed() -> Result<()> {
+    if is_steam_running() {
+        bail!("Steam is running. Close Steam before changing shortcuts or collections.");
     }
+    Ok(())
+}
 
+pub(super) fn write_shortcuts_with_backup(
+    vdf_path: &Path,
+    shortcuts: &[SteamShortcut],
+) -> Result<()> {
+    if let Some(parent) = vdf_path.parent() {
+        std::fs::create_dir_all(parent).ok();
+    }
+    let data = write_shortcuts_vdf(shortcuts);
+    if vdf_path.exists() {
+        let backup_path = vdf_path.with_extension("vdf.bak");
+        std::fs::copy(vdf_path, &backup_path).context("Failed to backup shortcuts.vdf")?;
+    }
+    std::fs::write(vdf_path, data).context("Failed to write shortcuts.vdf")?;
+    Ok(())
+}
+
+fn ins_launch_target() -> (String, String) {
+    let ins_bin = crate::common::shell::resolve_current_binary();
+    let exe = format!("\"{}\"", ins_bin.to_string_lossy());
+    let start_dir = format!(
+        "\"{}\"",
+        ins_bin
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default()
+    );
+    (exe, start_dir)
+}
+
+fn build_game_shortcut(game_name: &str) -> SteamShortcut {
+    let (exe, start_dir) = ins_launch_target();
+    let launch_options = build_launch_options(game_name);
+    let app_name = ins_shortcut_name(game_name);
+    let mut shortcut = SteamShortcut::new(&app_name, &exe, &start_dir, &launch_options);
+    shortcut.tags = vec![INS_SHORTCUT_TAG.to_string()];
+    shortcut
+}
+
+fn build_menu_shortcut() -> SteamShortcut {
+    let (exe, start_dir) = ins_launch_target();
+    use crate::common::distro::OperatingSystem;
+    let launch_options = if is_appimage() && OperatingSystem::detect() == OperatingSystem::SteamOS {
+        "--appimage-extract-and-run game menu --gui --from-steam".to_string()
+    } else {
+        "game menu --gui --from-steam".to_string()
+    };
+    let mut shortcut =
+        SteamShortcut::new(GAME_MENU_SHORTCUT_NAME, &exe, &start_dir, &launch_options);
+    shortcut.tags = vec![INS_SHORTCUT_TAG.to_string()];
+    shortcut
+}
+
+pub fn add_game_to_steam(game_name: &str, _launch_command: &str) -> Result<(bool, bool)> {
+    ensure_steam_closed()?;
     let userdata_dirs = find_steam_userdata_dirs()?;
     if userdata_dirs.is_empty() {
         bail!(
@@ -452,25 +501,10 @@ pub fn add_game_to_steam(game_name: &str, _launch_command: &str) -> Result<(bool
         );
     }
 
-    let ins_bin = crate::common::shell::resolve_current_binary();
-    let ins_bin_str = ins_bin.to_string_lossy().to_string();
-
-    let exe = format!("\"{}\"", ins_bin_str);
-    let start_dir = format!(
-        "\"{}\"",
-        ins_bin
-            .parent()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_default()
-    );
-    let launch_options = build_launch_options(game_name);
-    let app_name = ins_shortcut_name(game_name);
-
     let mut added_count = 0;
 
     for userdata_dir in &userdata_dirs {
         let vdf_path = shortcuts_vdf_path(userdata_dir);
-
         if let Some(parent) = vdf_path.parent() {
             std::fs::create_dir_all(parent).ok();
         }
@@ -481,26 +515,15 @@ pub fn add_game_to_steam(game_name: &str, _launch_command: &str) -> Result<(bool
             .iter()
             .any(|s| matches_game_shortcut_name(&s.app_name, game_name));
         if !already_exists {
-            let mut shortcut = SteamShortcut::new(&app_name, &exe, &start_dir, &launch_options);
-            shortcut.tags = vec![INS_SHORTCUT_TAG.to_string()];
-            shortcuts.push(shortcut);
-
-            let data = write_shortcuts_vdf(&shortcuts);
-
-            if vdf_path.exists() {
-                let backup_path = vdf_path.with_extension("vdf.bak");
-                std::fs::copy(&vdf_path, &backup_path).context("Failed to backup shortcuts.vdf")?;
-            }
-
-            std::fs::write(&vdf_path, data).context("Failed to write shortcuts.vdf")?;
-
+            shortcuts.push(build_game_shortcut(game_name));
+            write_shortcuts_with_backup(&vdf_path, &shortcuts)?;
             added_count += 1;
         }
 
-        sync_ins_collection_best_effort(userdata_dir, &shortcuts, steam_running);
+        sync_ins_collection_best_effort(userdata_dir, &shortcuts, false);
     }
 
-    Ok((added_count > 0, steam_running))
+    Ok((added_count > 0, false))
 }
 
 pub fn is_game_in_steam(game_name: &str) -> Result<bool> {
@@ -546,28 +569,8 @@ pub fn get_game_shortcut(game_name: &str) -> Result<Option<SteamShortcut>> {
     Ok(None)
 }
 
-/// Build a user-friendly warning message when Steam is running during shortcut modifications
-pub fn format_steam_running_warning(operation: &str) -> String {
-    format!(
-        "{} Steam is currently running.\n\
-         The shortcut has been {operation}, but changes will only take effect after restarting Steam.\n\
-         Note: If Steam exits before you restart, the changes may be lost.\n\
-         The '{}' Steam collection is only updated while Steam is closed.",
-        char::from(NerdFont::Warning),
-        INS_STEAM_COLLECTION_NAME
-    )
-}
-
 pub fn remove_game_from_steam(game_name: &str) -> Result<(bool, bool)> {
-    let steam_running = is_steam_running();
-    if steam_running {
-        eprintln!(
-            "Warning: Steam is currently running. Shortcuts removed now will only be removed after restarting Steam.\n\
-             Steam may overwrite shortcuts.vdf when it exits.\n\
-             The '{}' Steam collection will not be updated while Steam is running.",
-            INS_STEAM_COLLECTION_NAME
-        );
-    }
+    ensure_steam_closed()?;
 
     let userdata_dirs = find_steam_userdata_dirs()?;
     if userdata_dirs.is_empty() {
@@ -588,33 +591,18 @@ pub fn remove_game_from_steam(game_name: &str) -> Result<(bool, bool)> {
         shortcuts.retain(|s| !matches_game_shortcut_name(&s.app_name, game_name));
 
         if shortcuts.len() < initial_len {
-            let data = write_shortcuts_vdf(&shortcuts);
-
-            if vdf_path.exists() {
-                let backup_path = vdf_path.with_extension("vdf.bak");
-                std::fs::copy(&vdf_path, &backup_path).context("Failed to backup shortcuts.vdf")?;
-            }
-
-            std::fs::write(&vdf_path, data).context("Failed to write shortcuts.vdf")?;
+            write_shortcuts_with_backup(&vdf_path, &shortcuts)?;
             removed_count += 1;
         }
 
-        sync_ins_collection_best_effort(userdata_dir, &shortcuts, steam_running);
+        sync_ins_collection_best_effort(userdata_dir, &shortcuts, false);
     }
 
-    Ok((removed_count > 0, steam_running))
+    Ok((removed_count > 0, false))
 }
 
 pub fn add_game_menu_to_steam() -> Result<(bool, bool)> {
-    let steam_running = is_steam_running();
-    if steam_running {
-        eprintln!(
-            "Warning: Steam is currently running. Shortcuts added now will only appear after restarting Steam.\n\
-             Steam may overwrite shortcuts.vdf when it exits.\n\
-             The '{}' Steam collection will not be updated while Steam is running.",
-            INS_STEAM_COLLECTION_NAME
-        );
-    }
+    ensure_steam_closed()?;
 
     let userdata_dirs = find_steam_userdata_dirs()?;
     if userdata_dirs.is_empty() {
@@ -624,34 +612,10 @@ pub fn add_game_menu_to_steam() -> Result<(bool, bool)> {
         );
     }
 
-    let ins_bin = crate::common::shell::resolve_current_binary();
-    let ins_bin_str = ins_bin.to_string_lossy().to_string();
-
-    let exe = format!("\"{}\"", ins_bin_str);
-    let start_dir = format!(
-        "\"{}\"",
-        ins_bin
-            .parent()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_default()
-    );
-
-    // Build launch options for the game menu shortcut
-    // On SteamOS with AppImage, we need --appimage-extract-and-run
-    use crate::common::distro::OperatingSystem;
-    let launch_options = if is_appimage() && OperatingSystem::detect() == OperatingSystem::SteamOS {
-        "--appimage-extract-and-run game menu --gui".to_string()
-    } else {
-        "game menu --gui".to_string()
-    };
-
-    let app_name = GAME_MENU_SHORTCUT_NAME;
-
     let mut added_count = 0;
 
     for userdata_dir in &userdata_dirs {
         let vdf_path = shortcuts_vdf_path(userdata_dir);
-
         if let Some(parent) = vdf_path.parent() {
             std::fs::create_dir_all(parent).ok();
         }
@@ -660,28 +624,17 @@ pub fn add_game_menu_to_steam() -> Result<(bool, bool)> {
 
         let already_exists = shortcuts
             .iter()
-            .any(|s| matches_game_shortcut_name(&s.app_name, app_name));
+            .any(|s| matches_game_shortcut_name(&s.app_name, GAME_MENU_SHORTCUT_NAME));
         if !already_exists {
-            let mut shortcut = SteamShortcut::new(app_name, &exe, &start_dir, &launch_options);
-            shortcut.tags = vec![INS_SHORTCUT_TAG.to_string()];
-            shortcuts.push(shortcut);
-
-            let data = write_shortcuts_vdf(&shortcuts);
-
-            if vdf_path.exists() {
-                let backup_path = vdf_path.with_extension("vdf.bak");
-                std::fs::copy(&vdf_path, &backup_path).context("Failed to backup shortcuts.vdf")?;
-            }
-
-            std::fs::write(&vdf_path, data).context("Failed to write shortcuts.vdf")?;
-
+            shortcuts.push(build_menu_shortcut());
+            write_shortcuts_with_backup(&vdf_path, &shortcuts)?;
             added_count += 1;
         }
 
-        sync_ins_collection_best_effort(userdata_dir, &shortcuts, steam_running);
+        sync_ins_collection_best_effort(userdata_dir, &shortcuts, false);
     }
 
-    Ok((added_count > 0, steam_running))
+    Ok((added_count > 0, false))
 }
 
 #[cfg(test)]

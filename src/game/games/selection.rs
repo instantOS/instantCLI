@@ -2,7 +2,6 @@ use crate::common::shell::shell_quote;
 use crate::game::config::{Game, InstallationsConfig, InstantGameConfig, PathContentKind};
 use crate::game::frecency::LaunchHistory;
 use crate::game::menu::sort::{GameSort, sort_games};
-use crate::game::operations::{GAME_MENU_SHORTCUT_NAME, desktop, steam};
 use crate::game::utils::save_files::{
     format_file_size, format_system_time_for_display, get_save_directory_info,
 };
@@ -23,8 +22,7 @@ pub enum GameMenuEntry {
     Game(String, bool), // name, has_local_save_path
     SetupGames,
     SyncAll,
-    AddMenuToSteam,
-    AddMenuToDesktop,
+    ManageShortcuts,
     CloseMenu,
 }
 
@@ -56,16 +54,10 @@ impl FzfSelectable for GameMenuEntry {
                     format_icon_colored(NerdFont::CloudSync, colors::BLUE)
                 )
             }
-            GameMenuEntry::AddMenuToSteam => {
+            GameMenuEntry::ManageShortcuts => {
                 format!(
-                    "{} Add Menu to Steam",
-                    format_icon_colored(NerdFont::Steam, colors::SAPPHIRE)
-                )
-            }
-            GameMenuEntry::AddMenuToDesktop => {
-                format!(
-                    "{} Add Menu to Desktop",
-                    format_icon_colored(NerdFont::Desktop, colors::MAUVE)
+                    "{} Manage Shortcuts",
+                    format_icon_colored(NerdFont::Link, colors::TEAL)
                 )
             }
             GameMenuEntry::CloseMenu => format!("{} Close Menu", format_back_icon()),
@@ -77,8 +69,7 @@ impl FzfSelectable for GameMenuEntry {
             GameMenuEntry::Game(name, _) => name.clone(),
             GameMenuEntry::SetupGames => "!__setup_games__".to_string(),
             GameMenuEntry::SyncAll => "!__sync_all__".to_string(),
-            GameMenuEntry::AddMenuToSteam => "!__add_menu_to_steam__".to_string(),
-            GameMenuEntry::AddMenuToDesktop => "!__add_menu_to_desktop__".to_string(),
+            GameMenuEntry::ManageShortcuts => "!__manage_shortcuts__".to_string(),
             GameMenuEntry::CloseMenu => "!__close_menu__".to_string(),
         }
     }
@@ -103,8 +94,9 @@ impl FzfSelectable for GameMenuEntry {
                 .blank()
                 .text("Compares local saves with repository backups and uploads or restores as needed.")
                 .build(),
-            GameMenuEntry::AddMenuToSteam => menu_steam_preview(),
-            GameMenuEntry::AddMenuToDesktop => menu_desktop_preview(),
+            GameMenuEntry::ManageShortcuts => {
+                crate::game::menu::shortcuts::manage_shortcuts_summary_preview()
+            }
             GameMenuEntry::CloseMenu => PreviewBuilder::new()
                 .header(NerdFont::Cross, "Close Menu")
                 .text("Close the game menu.")
@@ -114,95 +106,6 @@ impl FzfSelectable for GameMenuEntry {
                 .build(),
         }
     }
-}
-
-fn menu_shortcut_status(added: bool, added_label: &str, missing_label: &str) -> String {
-    if added {
-        format!(
-            "{} {}",
-            format_icon_colored(NerdFont::Check, colors::GREEN),
-            added_label
-        )
-    } else {
-        format!(
-            "{} {}",
-            format_icon_colored(NerdFont::Info, colors::SUBTEXT0),
-            missing_label
-        )
-    }
-}
-
-fn menu_steam_preview() -> FzfPreview {
-    let is_in_steam = steam::is_game_in_steam(GAME_MENU_SHORTCUT_NAME).unwrap_or(false);
-    let status_text =
-        menu_shortcut_status(is_in_steam, "Steam shortcut added", "No Steam shortcut yet");
-
-    let mut builder = PreviewBuilder::new()
-        .header(NerdFont::Steam, "Add Menu to Steam")
-        .text("Add the game menu as a non-Steam shortcut.")
-        .blank()
-        .text(&status_text);
-
-    if is_in_steam {
-        builder = builder.subtext("Select to remove the shortcut.");
-        if let Ok(Some(shortcut)) = steam::get_game_shortcut(GAME_MENU_SHORTCUT_NAME) {
-            builder = builder
-                .blank()
-                .text("Current shortcut details:")
-                .subtext(&format!("Exe:        {}", shortcut.exe))
-                .subtext(&format!("Start dir:  {}", shortcut.start_dir));
-
-            if !shortcut.launch_options.is_empty() {
-                builder = builder.subtext(&format!("Options:    {}", shortcut.launch_options));
-            }
-        }
-    }
-
-    builder
-        .blank()
-        .text("Launches ins game menu in a terminal emulator")
-        .text("directly from your Steam library.")
-        .blank()
-        .subtext(&format!(
-            "Shortcuts are grouped in the Steam collection '{}'.",
-            steam::INS_STEAM_COLLECTION_NAME
-        ))
-        .subtext("Steam must not be running when adding shortcuts.")
-        .build()
-}
-
-fn menu_desktop_preview() -> FzfPreview {
-    let is_on_desktop = desktop::is_game_on_desktop(GAME_MENU_SHORTCUT_NAME).unwrap_or(false);
-    let status_text = menu_shortcut_status(
-        is_on_desktop,
-        "Desktop shortcut added",
-        "No desktop shortcut yet",
-    );
-
-    let mut builder = PreviewBuilder::new()
-        .header(NerdFont::Desktop, "Add Menu to Desktop")
-        .text("Create a desktop shortcut for the game menu.")
-        .blank()
-        .text(&status_text);
-
-    if is_on_desktop {
-        builder = builder.subtext("Select to remove the shortcut.");
-        if let Ok(Some(path)) = desktop::get_game_desktop_path(GAME_MENU_SHORTCUT_NAME) {
-            builder = builder
-                .blank()
-                .text("Current shortcut location:")
-                .subtext(&path.display().to_string());
-        }
-    }
-
-    builder
-        .blank()
-        .text("Launches ins game menu in a terminal emulator")
-        .text("directly from your desktop.")
-        .blank()
-        .subtext("The shortcut will be placed on your Desktop if possible,")
-        .subtext("otherwise in the applications menu.")
-        .build()
 }
 
 pub(crate) fn render_game_preview(name: &str) -> String {
@@ -450,8 +353,7 @@ pub(crate) fn menu_entries(
     let mut entries = vec![
         GameMenuEntry::SetupGames,
         GameMenuEntry::SyncAll,
-        GameMenuEntry::AddMenuToSteam,
-        GameMenuEntry::AddMenuToDesktop,
+        GameMenuEntry::ManageShortcuts,
         GameMenuEntry::CloseMenu,
     ];
 
@@ -596,18 +498,18 @@ mod tests {
 
         let entries = current_entries(GameSort::Alphabetical)?;
 
-        assert_eq!(entries.len(), 7);
+        assert_eq!(entries.len(), 6);
         assert!(matches!(entries[0], GameMenuEntry::SetupGames));
-        assert!(matches!(entries[4], GameMenuEntry::CloseMenu));
+        assert!(matches!(entries[3], GameMenuEntry::CloseMenu));
         assert_eq!(game_names(&entries), ["Alpha", "Zeta"]);
         assert_eq!(
-            entries[5],
+            entries[4],
             GameMenuEntry::Game("Alpha".into(), true),
             "the game with a local save path is marked for sorting"
         );
-        assert!(entries[5].fzf_display_text().contains("[save path set]"));
+        assert!(entries[4].fzf_display_text().contains("[save path set]"));
         assert!(
-            entries[6]
+            entries[5]
                 .fzf_display_text()
                 .contains("[save setup available]")
         );
@@ -617,6 +519,9 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn menu_shortcut_previews_reflect_added_state() -> Result<()> {
+        use crate::game::operations::{GAME_MENU_SHORTCUT_NAME, desktop, steam};
+        use std::os::unix::fs::PermissionsExt;
+
         let temp = tempfile::tempdir()?;
         let home = temp.path().join("home");
         let desktop_dir = home.join("Desktop");
@@ -624,6 +529,15 @@ mod tests {
         std::fs::create_dir_all(&desktop_dir)?;
         std::fs::create_dir_all(&data_home)?;
         std::fs::create_dir_all(home.join(".local/share/Steam/userdata/123456"))?;
+        let bin = temp.path().join("bin");
+        std::fs::create_dir_all(&bin)?;
+        let pgrep = bin.join("pgrep");
+        std::fs::write(&pgrep, "#!/bin/sh\nexit 1\n")?;
+        std::fs::set_permissions(&pgrep, std::fs::Permissions::from_mode(0o755))?;
+        let old_path = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![bin];
+        paths.extend(std::env::split_paths(&old_path));
+        let _path = EnvGuard::set("PATH", std::env::join_paths(paths)?);
 
         let _home = EnvGuard::set("HOME", &home);
         let _desktop = EnvGuard::set("XDG_DESKTOP_DIR", &desktop_dir);
@@ -635,28 +549,19 @@ mod tests {
             other => panic!("expected static menu preview, got {other:?}"),
         };
 
-        let steam_before = preview_text(GameMenuEntry::AddMenuToSteam);
-        assert!(steam_before.contains("No Steam shortcut yet"));
-        let desktop_before = preview_text(GameMenuEntry::AddMenuToDesktop);
-        assert!(
-            desktop_before.contains("No desktop shortcut yet"),
-            "preview was: {desktop_before:?}"
-        );
+        let before = preview_text(GameMenuEntry::ManageShortcuts);
+        assert!(before.contains("No Steam shortcut yet"));
+        assert!(before.contains("No desktop shortcut yet"));
 
         assert!(steam::add_game_menu_to_steam()?.0);
         assert!(desktop::add_menu_to_desktop()?.0);
 
-        let steam_after = preview_text(GameMenuEntry::AddMenuToSteam);
-        assert!(steam_after.contains("Steam shortcut added"));
-        assert!(steam_after.contains("Select to remove the shortcut."));
-        assert!(steam_after.contains("Current shortcut details:"));
-
+        let after = preview_text(GameMenuEntry::ManageShortcuts);
+        assert!(after.contains("Steam shortcut added"));
+        assert!(after.contains("Desktop shortcut added"));
         let desktop_path = desktop::get_game_desktop_path(GAME_MENU_SHORTCUT_NAME)?
             .expect("desktop shortcut should exist");
-        let desktop_after = preview_text(GameMenuEntry::AddMenuToDesktop);
-        assert!(desktop_after.contains("Desktop shortcut added"));
-        assert!(desktop_after.contains("Select to remove the shortcut."));
-        assert!(desktop_after.contains(&desktop_path.display().to_string()));
+        assert!(desktop_path.exists());
         Ok(())
     }
 
@@ -680,13 +585,13 @@ mod tests {
         record_launch("Zeta");
         let mut cursor = MenuCursor::new();
         let mut sort = GameSort::default();
-        // Rows: five actions, then Zeta (played) and Alpha. Zeta is focused
+        // Rows: four actions, then Zeta (played) and Alpha. Zeta is focused
         // when the sort key is pressed; Alphabetical is the fourth row of the
         // sort chooser, after Back.
         let _mock = MockQueue::new()
-            .keybind_action("ctrl-s", vec![5])
+            .keybind_action("ctrl-s", vec![4])
             .select_index(3)
-            .select_index(5)
+            .select_index(4)
             .guard();
 
         let entry = select_game_menu_entry(&mut cursor, &mut sort)?;
@@ -705,9 +610,9 @@ mod tests {
         let mut cursor = MenuCursor::new();
         let mut sort = GameSort::default();
         // Save paths first is the third row of the sort chooser. It puts
-        // Alpha first, so Zeta moves from index 5 to index 6.
+        // Alpha first, so Zeta moves from index 4 to index 5.
         let _mock = MockQueue::new()
-            .keybind_action("ctrl-s", vec![5])
+            .keybind_action("ctrl-s", vec![4])
             .select_index(2)
             .cancel_selection()
             .guard();
@@ -717,7 +622,7 @@ mod tests {
         assert_eq!(sort, GameSort::SavePathFirst);
         let entries = current_entries(sort)?;
         assert_eq!(game_names(&entries), ["Alpha", "Zeta"]);
-        assert_eq!(cursor.initial_index(&entries), Some(6));
+        assert_eq!(cursor.initial_index(&entries), Some(5));
         assert_eq!(scripted_responses_remaining(), 0);
         Ok(())
     }
@@ -730,9 +635,9 @@ mod tests {
         let mut cursor = MenuCursor::new();
         let mut sort = GameSort::default();
         let _mock = MockQueue::new()
-            .keybind_action("ctrl-s", vec![5])
+            .keybind_action("ctrl-s", vec![4])
             .cancel_selection()
-            .select_index(5)
+            .select_index(4)
             .guard();
 
         let entry = select_game_menu_entry(&mut cursor, &mut sort)?;

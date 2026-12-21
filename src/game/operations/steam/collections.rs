@@ -25,7 +25,7 @@ fn collection_key() -> String {
     format!("{INS_COLLECTION_KEY_PREFIX}{INS_STEAM_COLLECTION_ID}")
 }
 
-fn is_ins_managed_shortcut(shortcut: &SteamShortcut) -> bool {
+pub(super) fn is_ins_managed_shortcut(shortcut: &SteamShortcut) -> bool {
     shortcut.tags.iter().any(|tag| tag == INS_SHORTCUT_TAG)
         || shortcut.app_name == GAME_MENU_SHORTCUT_NAME
         || (shortcut.app_name.ends_with(" (ins)")

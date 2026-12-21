@@ -300,50 +300,55 @@ fn handle_steam_action(game_name: &str, launch_cmd: &str) -> Result<()> {
             .default_no()
             .confirm_dialog()?
             == ConfirmResult::Yes
+            && let Some(super::steam_guard::MutationOutcome::Applied { value, restarted }) =
+                super::steam_guard::run_steam_mutation(
+                    "Removing the game shortcut updates Steam.",
+                    || steam::remove_game_from_steam(game_name),
+                )?
         {
-            match steam::remove_game_from_steam(game_name) {
-                Ok((true, steam_running)) => {
+            match value {
+                (true, _) => {
                     let base_msg = format!("Removed '{}' from Steam.", game_name);
-                    let msg = if steam_running {
+                    let msg = if restarted {
                         format!(
-                            "{}\n\n{}",
-                            base_msg,
-                            steam::format_steam_running_warning("removed")
+                            "{}\n\nSteam was restarted with the updated library.",
+                            base_msg
                         )
                     } else {
-                        format!("{}\n\nRestart Steam to update your library.", base_msg)
+                        format!("{}\n\nStart Steam to update your library.", base_msg)
                     };
                     game_menu_message(&msg)?;
                 }
-                Ok((false, _)) => game_menu_message(&format!(
+                (false, _) => game_menu_message(&format!(
                     "'{}' was not found in Steam (maybe already removed).",
                     game_name
                 ))?,
-                Err(e) => game_menu_message(&format!("Failed to remove from Steam: {}", e))?,
             }
         }
-    } else {
-        match steam::add_game_to_steam(game_name, launch_cmd) {
-            Ok((true, steam_running)) => {
+    } else if let Some(super::steam_guard::MutationOutcome::Applied { value, restarted }) =
+        super::steam_guard::run_steam_mutation("Adding the game shortcut updates Steam.", || {
+            steam::add_game_to_steam(game_name, launch_cmd)
+        })?
+    {
+        match value {
+            (true, _) => {
                 let base_msg = format!("Added '{}' to Steam as a non-Steam game.", game_name);
-                let msg = if steam_running {
+                let msg = if restarted {
                     format!(
-                        "{}\n\n{}",
-                        base_msg,
-                        steam::format_steam_running_warning("added")
+                        "{}\n\nSteam was restarted with the updated library.",
+                        base_msg
                     )
                 } else {
-                    format!("{}\n\nRestart Steam to see it in your library.", base_msg)
+                    format!("{}\n\nStart Steam to see it in your library.", base_msg)
                 };
                 game_menu_message(&msg)?;
             }
-            Ok((false, _)) => {
+            (false, _) => {
                 game_menu_message(&format!(
                     "'{}' is already in your Steam library.",
                     game_name
                 ))?;
             }
-            Err(e) => game_menu_message(&format!("Failed to add to Steam: {}", e))?,
         }
     }
     Ok(())

@@ -194,6 +194,22 @@ impl FzfSelectable for LaunchableGame {
     }
 }
 
+pub(crate) fn effective_launch_command(
+    games: &[Game],
+    installations: &[GameInstallation],
+    game_name: &str,
+) -> Option<LaunchCommand> {
+    let installation_command = installations
+        .iter()
+        .find(|installation| installation.game_name.0 == game_name)
+        .and_then(|installation| installation.launch_command.clone());
+    let game_command = games
+        .iter()
+        .find(|game| game.name.0 == game_name)
+        .and_then(|game| game.launch_command.clone());
+    installation_command.or(game_command)
+}
+
 fn collect_launchable_games(
     games: &[Game],
     installations: &[GameInstallation],
