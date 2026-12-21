@@ -163,6 +163,10 @@ fn menu_steam_preview() -> FzfPreview {
         .text("Launches ins game menu in a terminal emulator")
         .text("directly from your Steam library.")
         .blank()
+        .subtext(&format!(
+            "Shortcuts are grouped in the Steam collection '{}'.",
+            steam::INS_STEAM_COLLECTION_NAME
+        ))
         .subtext("Steam must not be running when adding shortcuts.")
         .build()
 }

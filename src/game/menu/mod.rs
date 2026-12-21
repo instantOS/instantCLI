@@ -148,6 +148,8 @@ fn handle_menu_desktop_action() -> Result<()> {
 }
 
 pub fn game_menu(provided_game_name: Option<String>) -> Result<()> {
+    // Reconcile existing shortcuts into the ins Steam collection after upgrades.
+    steam::reconcile_ins_collection();
     // Check if game manager is initialized
     let config = InstantGameConfig::load().context("Failed to load game configuration")?;
     if !config.is_initialized() {
