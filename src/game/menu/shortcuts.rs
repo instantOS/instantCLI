@@ -1,5 +1,6 @@
 use anyhow::Result;
 
+use crate::game::operations::steam::GameShortcutSyncResult;
 use crate::game::operations::{GAME_MENU_SHORTCUT_NAME, desktop, steam};
 use crate::menu::protocol::FzfPreview;
 use crate::menu_utils::{
@@ -370,65 +371,220 @@ fn sync_game_shortcuts_operation() -> Result<steam::GameShortcutSyncResult> {
     steam::apply_game_shortcut_sync(&plan, remove_stale)
 }
 
-fn format_sync_result(result: &steam::GameShortcutSyncResult, restarted: bool) -> String {
-    let mut lines = Vec::new();
-    if result.added == 0 && result.refreshed == 0 && result.removed == 0 {
-        if result.kept > 0 {
-            lines.push(format!(
-                "No shortcut changes applied. Kept {} stale shortcut{}.",
-                result.kept,
-                if result.kept == 1 { "" } else { "s" }
-            ));
-        } else {
-            lines.push(
-                "All fully configured games already have up-to-date Steam shortcuts.".to_string(),
-            );
-        }
-    } else {
-        lines.push("Synced game shortcuts with Steam.".to_string());
-        lines.push(String::new());
-        if result.added > 0 {
-            lines.push(format!("Added: {}", result.added));
-        }
-        if result.refreshed > 0 {
-            lines.push(format!("Refreshed: {}", result.refreshed));
-        }
-        if result.removed > 0 {
-            lines.push(format!("Removed stale: {}", result.removed));
-        }
-        if result.kept > 0 {
-            lines.push(format!("Stale kept: {}", result.kept));
-        }
-        if result.profiles_updated > 1 {
-            lines.push(format!(
-                "Steam profiles updated: {}",
-                result.profiles_updated
-            ));
+#[derive(Clone)]
+struct SyncResultItem {
+    key: String,
+    display: String,
+    preview: FzfPreview,
+}
+
+impl SyncResultItem {
+    fn new(key: String, display: String, preview: FzfPreview) -> Self {
+        Self {
+            key,
+            display,
+            preview,
         }
     }
-    if result.collisions > 0 {
-        lines.push(String::new());
-        lines.push(format!(
-            "Skipped {} game{} whose shortcut name already exists outside ins.",
-            result.collisions,
-            if result.collisions == 1 { "" } else { "s" }
+}
+
+impl FzfSelectable for SyncResultItem {
+    fn fzf_display_text(&self) -> String {
+        self.display.clone()
+    }
+
+    fn fzf_key(&self) -> String {
+        self.key.clone()
+    }
+
+    fn fzf_preview(&self) -> FzfPreview {
+        self.preview.clone()
+    }
+}
+
+fn sync_result_items(result: &GameShortcutSyncResult) -> Vec<SyncResultItem> {
+    let mut items = Vec::new();
+    for (index, name) in result.added.iter().enumerate() {
+        items.push(SyncResultItem::new(
+            format!("added-{index}"),
+            format!(
+                "{} Added       {}",
+                format_icon_colored(NerdFont::Check, colors::GREEN),
+                name
+            ),
+            PreviewBuilder::new()
+                .header(NerdFont::Steam, "Added to Steam")
+                .text(&format!("Added '{}' as a Steam shortcut.", name))
+                .blank()
+                .text(&format!(
+                    "Included in the '{}' Steam collection.",
+                    steam::INS_STEAM_COLLECTION_NAME
+                ))
+                .build(),
         ));
     }
-    if !result.skipped.is_empty() {
-        lines.push(String::new());
-        lines.push("Skipped games:".to_string());
-        for skipped in &result.skipped {
-            lines.push(format!("• {} — {}", skipped.name, skipped.reason.label()));
-        }
+    for (index, name) in result.refreshed.iter().enumerate() {
+        items.push(SyncResultItem::new(
+            format!("refreshed-{index}"),
+            format!(
+                "{} Refreshed   {}",
+                format_icon_colored(NerdFont::Refresh, colors::BLUE),
+                name
+            ),
+            PreviewBuilder::new()
+                .header(NerdFont::Refresh, "Refreshed shortcut")
+                .text(&format!(
+                    "Updated the existing Steam shortcut for '{}'.",
+                    name
+                ))
+                .blank()
+                .text("Its executable, start directory, launch options, or ins tag changed.")
+                .build(),
+        ));
+    }
+    for (index, shortcut) in result.removed.iter().enumerate() {
+        items.push(SyncResultItem::new(
+            format!("removed-{index}"),
+            format!(
+                "{} Removed     {} — {}",
+                format_icon_colored(NerdFont::Trash, colors::RED),
+                shortcut.app_name,
+                shortcut.reason.label()
+            ),
+            PreviewBuilder::new()
+                .header(NerdFont::Trash, "Removed stale shortcut")
+                .text(&format!("Removed '{}' from Steam.", shortcut.app_name))
+                .blank()
+                .text(&format!("Reason: {}", shortcut.reason.label()))
+                .build(),
+        ));
+    }
+    for (index, shortcut) in result.kept.iter().enumerate() {
+        items.push(SyncResultItem::new(
+            format!("kept-{index}"),
+            format!(
+                "{} Kept        {} — {}",
+                format_icon_colored(NerdFont::Flag, colors::YELLOW),
+                shortcut.app_name,
+                shortcut.reason.label()
+            ),
+            PreviewBuilder::new()
+                .header(NerdFont::Flag, "Kept stale shortcut")
+                .text(&format!("Kept '{}' in Steam.", shortcut.app_name))
+                .blank()
+                .text(&format!(
+                    "Reason it was flagged: {}",
+                    shortcut.reason.label()
+                ))
+                .subtext("It will be offered for removal again on the next sync.")
+                .build(),
+        ));
+    }
+    for (index, name) in result.collisions.iter().enumerate() {
+        items.push(SyncResultItem::new(
+            format!("collision-{index}"),
+            format!(
+                "{} Skipped     {} — shortcut exists outside ins",
+                format_icon_colored(NerdFont::Warning, colors::YELLOW),
+                name
+            ),
+            PreviewBuilder::new()
+                .header(NerdFont::Warning, "Shortcut name already in use")
+                .text(&format!(
+                    "Skipped '{}' because a Steam shortcut with that name already exists outside ins.",
+                    name
+                ))
+                .blank()
+                .subtext("Remove or rename the existing shortcut to let ins manage it.")
+                .build(),
+        ));
+    }
+    for (index, skipped) in result.skipped.iter().enumerate() {
+        items.push(SyncResultItem::new(
+            format!("skipped-{index}"),
+            format!(
+                "{} Skipped     {} — {}",
+                format_icon_colored(NerdFont::Info, colors::SUBTEXT0),
+                skipped.name,
+                skipped.reason.label()
+            ),
+            PreviewBuilder::new()
+                .header(NerdFont::Info, "Skipped game")
+                .text(&format!("Skipped '{}'.", skipped.name))
+                .blank()
+                .text(&format!("Reason: {}", skipped.reason.label()))
+                .build(),
+        ));
+    }
+    items.push(SyncResultItem::new(
+        "done".to_string(),
+        format!(
+            "{} Done",
+            format_icon_colored(NerdFont::Check, colors::GREEN)
+        ),
+        PreviewBuilder::new()
+            .header(NerdFont::Check, "Done")
+            .text("Close the sync summary.")
+            .build(),
+    ));
+    items
+}
+
+fn sync_result_header(
+    result: &GameShortcutSyncResult,
+    restarted: bool,
+) -> crate::menu_utils::Header {
+    let mut builder = HeaderBuilder::new(NerdFont::Sync, "Sync Game Shortcuts to Steam")
+        .field("Added", result.added.len().to_string())
+        .field("Refreshed", result.refreshed.len().to_string())
+        .field("Removed", result.removed.len().to_string());
+    if !result.kept.is_empty() {
+        builder = builder.field("Kept", result.kept.len().to_string());
+    }
+    let skipped = result.collisions.len() + result.skipped.len();
+    if skipped > 0 {
+        builder = builder.field("Skipped", skipped.to_string());
+    }
+    if result.profiles_updated > 1 {
+        builder = builder.field("Profiles", result.profiles_updated.to_string());
     }
     if restarted {
-        lines.push(String::new());
-        lines.push("Steam was restarted with the updated library.".to_string());
-    } else if result.profiles_updated > 0 || result.removed > 0 {
-        lines.push(String::new());
-        lines.push("Start Steam to load the updated shortcuts.".to_string());
+        builder = builder.subtitle("Steam was restarted with the updated shortcuts.");
+    } else if result.profiles_updated > 0 {
+        builder = builder.subtitle("Start Steam to load the updated shortcuts.");
     }
-    lines.join("\n")
+    builder
+        .subtitle("Use arrows to inspect entries; select Done or press Esc to close.")
+        .build()
+}
+
+fn show_sync_result(result: &GameShortcutSyncResult, restarted: bool) -> Result<()> {
+    if !result.has_changes() {
+        let mut message = "All fully configured games already have up-to-date Steam shortcuts.";
+        if restarted {
+            message = "All fully configured games already have up-to-date Steam shortcuts.\n\nSteam was restarted.";
+        }
+        return game_menu_message(message);
+    }
+    let items = sync_result_items(result);
+    let header = sync_result_header(result, restarted);
+    let done_index = items.len().saturating_sub(1);
+    let mut focus_done = false;
+    loop {
+        let mut builder = FzfWrapper::builder()
+            .gamepad_navigation(true)
+            .header(header.clone())
+            .prompt("Select")
+            .responsive_layout();
+        if focus_done {
+            builder = builder.initial_index(done_index);
+        }
+        match builder.items(items.clone()).padded().select_one()? {
+            DialogOutcome::Submitted(item) if item.key == "done" => return Ok(()),
+            DialogOutcome::Submitted(_) => focus_done = true,
+            DialogOutcome::Cancelled => return Ok(()),
+        }
+    }
 }
 
 fn handle_sync_game_shortcuts() -> Result<()> {
@@ -439,7 +595,7 @@ fn handle_sync_game_shortcuts() -> Result<()> {
     else {
         return Ok(());
     };
-    game_menu_message(&format_sync_result(&value, restarted))
+    show_sync_result(&value, restarted)
 }
 
 #[cfg(test)]
@@ -565,7 +721,11 @@ mod tests {
         game_sync_fixture(&temp)?;
 
         assert!(steam::add_game_to_steam("Old Game", "")?);
-        let _mock = MockQueue::new().confirm_yes().message_ack().guard();
+        let _mock = MockQueue::new()
+            .confirm_yes()
+            .select_index(0)
+            .select_index(2)
+            .guard();
         handle_sync_game_shortcuts()?;
         assert_eq!(scripted_responses_remaining(), 0);
         assert!(steam::is_game_in_steam("Halo")?);
@@ -588,5 +748,62 @@ mod tests {
         handle_sync_game_shortcuts()?;
         assert_eq!(scripted_responses_remaining(), 0);
         Ok(())
+    }
+    #[test]
+    fn sync_result_items_list_all_change_titles_and_reasons() {
+        let result = steam::GameShortcutSyncResult {
+            profiles_updated: 1,
+            added: vec!["Halo".into()],
+            refreshed: vec!["Hollow Knight".into()],
+            removed: vec![steam::StaleShortcut {
+                app_name: "Old Game (ins)".into(),
+                reason: steam::StaleReason::NoLongerTracked,
+            }],
+            kept: vec![steam::StaleShortcut {
+                app_name: "Kept Game (ins)".into(),
+                reason: steam::StaleReason::MissingSaveSetup,
+            }],
+            collisions: vec!["Unmanaged Game".into()],
+            skipped: vec![steam::SkippedGame {
+                name: "No Command".into(),
+                reason: steam::SkippedReason::MissingLaunchCommand,
+            }],
+        };
+        let items = sync_result_items(&result);
+        let texts: Vec<String> = items
+            .iter()
+            .map(|item| crate::ui::text::strip_ansi(&item.fzf_display_text()))
+            .collect();
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.contains("Added") && text.contains("Halo"))
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.contains("Refreshed") && text.contains("Hollow Knight"))
+        );
+        assert!(texts.iter().any(|text| {
+            text.contains("Removed")
+                && text.contains("Old Game (ins)")
+                && text.contains("no longer tracked")
+        }));
+        assert!(texts.iter().any(|text| {
+            text.contains("Kept")
+                && text.contains("Kept Game (ins)")
+                && text.contains("save setup missing")
+        }));
+        assert!(texts.iter().any(|text| {
+            text.contains("Skipped")
+                && text.contains("Unmanaged Game")
+                && text.contains("outside ins")
+        }));
+        assert!(texts.iter().any(|text| {
+            text.contains("Skipped")
+                && text.contains("No Command")
+                && text.contains("launch command missing")
+        }));
+        assert!(texts.last().is_some_and(|text| text.ends_with("Done")));
     }
 }

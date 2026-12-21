@@ -15,6 +15,8 @@ pub use runtime::{
     mark_launched_from_steam,
 };
 pub use sync::{GameShortcutSyncResult, apply_game_shortcut_sync, plan_game_shortcut_sync};
+#[cfg(test)]
+pub(crate) use sync::{SkippedGame, SkippedReason, StaleReason, StaleShortcut};
 
 #[derive(Debug, Clone)]
 pub struct SteamShortcut {

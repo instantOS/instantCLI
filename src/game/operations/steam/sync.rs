@@ -88,14 +88,17 @@ pub struct GameShortcutSyncPlan {
 }
 
 impl GameShortcutSyncPlan {
+    #[cfg(test)]
     pub fn added_count(&self) -> usize {
         self.profiles.iter().map(|p| p.added_games.len()).sum()
     }
 
+    #[cfg(test)]
     pub fn refreshed_count(&self) -> usize {
         self.profiles.iter().map(|p| p.refreshed_games.len()).sum()
     }
 
+    #[cfg(test)]
     pub fn collision_count(&self) -> usize {
         self.profiles.iter().map(|p| p.collisions.len()).sum()
     }
@@ -115,12 +118,23 @@ impl GameShortcutSyncPlan {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GameShortcutSyncResult {
     pub profiles_updated: usize,
-    pub added: usize,
-    pub refreshed: usize,
-    pub removed: usize,
-    pub kept: usize,
-    pub collisions: usize,
+    pub added: Vec<String>,
+    pub refreshed: Vec<String>,
+    pub removed: Vec<StaleShortcut>,
+    pub kept: Vec<StaleShortcut>,
+    pub collisions: Vec<String>,
     pub skipped: Vec<SkippedGame>,
+}
+
+impl GameShortcutSyncResult {
+    pub fn has_changes(&self) -> bool {
+        !self.added.is_empty()
+            || !self.refreshed.is_empty()
+            || !self.removed.is_empty()
+            || !self.kept.is_empty()
+            || !self.collisions.is_empty()
+            || !self.skipped.is_empty()
+    }
 }
 
 enum TrackedEligibility {
@@ -276,16 +290,22 @@ fn apply_game_shortcut_sync_unchecked(
     remove_stale: bool,
 ) -> Result<GameShortcutSyncResult> {
     let mut result = GameShortcutSyncResult {
-        added: plan.added_count(),
-        refreshed: plan.refreshed_count(),
-        removed: if remove_stale { plan.stale_count() } else { 0 },
-        kept: if remove_stale { 0 } else { plan.stale_count() },
-        collisions: plan.collision_count(),
         skipped: plan.skipped.clone(),
-        profiles_updated: 0,
+        ..Default::default()
     };
 
     for profile in &plan.profiles {
+        result.added.extend(profile.added_games.iter().cloned());
+        result
+            .refreshed
+            .extend(profile.refreshed_games.iter().cloned());
+        result.collisions.extend(profile.collisions.iter().cloned());
+        if remove_stale {
+            result.removed.extend(profile.stale.iter().cloned());
+        } else {
+            result.kept.extend(profile.stale.iter().cloned());
+        }
+
         if !profile.has_membership_changes(remove_stale) {
             continue;
         }
@@ -425,10 +445,24 @@ mod tests {
 
         let result = apply_game_shortcut_sync_unchecked(&plan, true).unwrap();
         assert_eq!(result.profiles_updated, 1);
-        assert_eq!(result.added, 1);
-        assert_eq!(result.refreshed, 1);
-        assert_eq!(result.removed, 2);
-        assert_eq!(result.collisions, 1);
+        assert_eq!(result.added, vec!["New Game"]);
+        assert_eq!(result.refreshed, vec!["Existing Game"]);
+        assert_eq!(
+            result.removed,
+            vec![
+                StaleShortcut {
+                    app_name: "Removed Game (ins)".into(),
+                    reason: StaleReason::NoLongerTracked
+                },
+                StaleShortcut {
+                    app_name: "No Command (ins)".into(),
+                    reason: StaleReason::MissingLaunchCommand
+                },
+            ]
+        );
+        assert!(result.kept.is_empty());
+        assert_eq!(result.collisions, vec!["Unmanaged Game"]);
+        assert_eq!(result.skipped.len(), 2);
 
         let written = read_shortcuts_vdf(&shortcuts_vdf_path(&userdata)).unwrap();
         assert_eq!(written.len(), 5);
@@ -489,9 +523,15 @@ mod tests {
         )
         .unwrap();
         let result = apply_game_shortcut_sync_unchecked(&plan, false).unwrap();
-        assert_eq!(result.added, 1);
-        assert_eq!(result.removed, 0);
-        assert_eq!(result.kept, 1);
+        assert_eq!(result.added, vec!["New Game"]);
+        assert!(result.removed.is_empty());
+        assert_eq!(
+            result.kept,
+            vec![StaleShortcut {
+                app_name: "Old Game (ins)".into(),
+                reason: StaleReason::NoLongerTracked
+            }]
+        );
         let written = read_shortcuts_vdf(&shortcuts_vdf_path(&userdata)).unwrap();
         assert!(written.iter().any(|s| s.app_name == "Old Game (ins)"));
         assert!(written.iter().any(|s| s.app_name == "New Game (ins)"));
