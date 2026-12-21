@@ -795,8 +795,9 @@ mod tests {
             .launch_command
             .as_ref()
             .context("No override")?;
+        let parsed = command.parsed();
         assert!(matches!(
-            &command.kind,
+            &parsed.kind,
             LaunchCommandKind::Emulator(emulator)
                 if matches!(emulator.launcher, EmulatorLauncher::Flatpak { .. })
                     && emulator.game == home.join("flatpak-games/Flatpak.iso")
@@ -817,7 +818,7 @@ mod tests {
         assert!(matches!(
             outcome,
             Some(DialogOutcome::Submitted(command)) if matches!(
-                &command.kind, LaunchCommandKind::Emulator(emulator) if emulator.game == manual
+                &command.parsed().kind, LaunchCommandKind::Emulator(emulator) if emulator.game == manual
             )
         ));
         assert_eq!(scripted_responses_remaining(), 0);
@@ -897,7 +898,7 @@ mod tests {
             .as_ref()
             .context("No override")?;
         assert!(matches!(
-            &command.kind,
+            &command.parsed().kind,
             LaunchCommandKind::Emulator(emulator)
                 if emulator.platform == EmulatorPlatform::Eden && emulator.game == second
         ));

@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::game::launch_command::{
-    EmulatorLauncher, EmulatorPlatform, LaunchCommand, LaunchCommandKind, SteamLaunchCommand,
+    EmulatorLauncher, EmulatorPlatform, LaunchCommand, LaunchCommandKind, LaunchCommandSpec,
+    SteamLaunchCommand,
 };
 
 /// The configuration namespace that owns the discovered saves. Native binaries
@@ -68,10 +69,13 @@ impl DiscoveryLaunchHint {
 
     fn command_from_launchers(&self, launchers: &[EmulatorLauncher]) -> Option<LaunchCommand> {
         match self {
-            Self::Steam { app_id } => Some(LaunchCommand {
-                wrappers: Default::default(),
-                kind: LaunchCommandKind::Steam(SteamLaunchCommand { app_id: *app_id }),
-            }),
+            Self::Steam { app_id } => Some(
+                LaunchCommandSpec {
+                    wrappers: Default::default(),
+                    kind: LaunchCommandKind::Steam(SteamLaunchCommand { app_id: *app_id }),
+                }
+                .into_launch_command(),
+            ),
             Self::Emulator {
                 platform,
                 source,
@@ -86,6 +90,7 @@ impl DiscoveryLaunchHint {
                         game,
                         Default::default(),
                     )
+                    .into_launch_command()
                 }),
             _ => None,
         }
@@ -118,7 +123,8 @@ mod tests {
             let command = hint
                 .command_from_launchers(&[other, expected.clone()])
                 .unwrap();
-            let LaunchCommandKind::Emulator(emulator) = command.kind else {
+            let parsed = command.parsed();
+            let LaunchCommandKind::Emulator(emulator) = parsed.kind else {
                 panic!("expected emulator command");
             };
             assert_eq!(emulator.launcher, expected);
@@ -143,10 +149,13 @@ mod tests {
             .command_from_launchers(&[flatpak, appimage.clone()])
             .unwrap();
         assert_eq!(
-            command.to_string().parse::<LaunchCommand>().unwrap(),
-            command
+            LaunchCommand::from_shell(command.to_string())
+                .parsed()
+                .to_shell_command(),
+            command.to_string()
         );
-        let LaunchCommandKind::Emulator(emulator) = command.kind else {
+        let parsed = command.parsed();
+        let LaunchCommandKind::Emulator(emulator) = parsed.kind else {
             panic!("Expected emulator command")
         };
         assert_eq!(emulator.launcher, appimage);

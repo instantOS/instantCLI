@@ -90,7 +90,7 @@ pub(super) fn resolve_game_details(
     };
 
     let launch_command = match launch_command {
-        Some(command) => some_if_not_empty(command).map(LaunchCommand::from_shell_or_manual),
+        Some(command) => some_if_not_empty(command).map(LaunchCommand::from_shell),
         None if interactive_prompts => {
             let save_path_hint = save_path
                 .as_deref()
@@ -303,10 +303,12 @@ mod tests {
             saves
         );
         let command = details.launch_command.context("No command was built")?;
+        let parsed = command.parsed();
         assert!(
-            matches!(command.kind, LaunchCommandKind::Steam(ref steam) if steam.app_id == 12345)
+            matches!(parsed.kind, LaunchCommandKind::Steam(ref steam) if steam.app_id == 12345)
         );
-        assert!(command.wrappers.gamemode);
+        assert!(parsed.wrappers.gamemode);
+        assert!(command.as_str().starts_with("gamemoderun "));
         assert_eq!(scripted_responses_remaining(), 0);
         assert!(context.config.games.is_empty());
         assert!(context.installations.installations.is_empty());
@@ -376,7 +378,11 @@ mod tests {
         assert_eq!(details.name, "New Wine Game");
         assert!(details.saves.is_none());
         assert!(matches!(
-            details.launch_command.context("Launcher lost")?.kind,
+            details
+                .launch_command
+                .context("Launcher lost")?
+                .parsed()
+                .kind,
             LaunchCommandKind::Wine(_)
         ));
         assert_eq!(scripted_responses_remaining(), 0);

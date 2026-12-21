@@ -305,7 +305,7 @@ fn prepare_prefilled_state(
     game.launch_command = options
         .launch_command
         .filter(|value| !value.trim().is_empty())
-        .map(LaunchCommand::from_shell_or_manual);
+        .map(LaunchCommand::from_shell);
     let installation_index = if let Some(id) = group {
         anyhow::ensure!(
             game_config.save_groups.iter().any(|group| group.id == id),

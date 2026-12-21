@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use walkdir::WalkDir;
 
-use crate::game::launch_command::LaunchCommandKind;
+use crate::game::launch_command::{LaunchCommand, LaunchCommandKind};
 use crate::game::ownership::normalized_path;
 use crate::game::platforms::discovery::{
     self as platform_discovery, DiscoveredGame, DiscoveryEvent, DiscoveryLaunchHint,
@@ -875,7 +875,8 @@ impl<'a> TrackedGames<'a> {
                 .find(|entry| entry.game_name == game.name)
                 .and_then(|entry| entry.launch_command.as_ref())
                 .or(game.launch_command.as_ref());
-            match (hint, command.map(|command| &command.kind)) {
+            let parsed = command.map(LaunchCommand::parsed);
+            match (hint, parsed.as_ref().map(|command| &command.kind)) {
                 (DiscoveryLaunchHint::Steam { app_id }, Some(LaunchCommandKind::Steam(steam))) => {
                     *app_id == steam.app_id
                 }
@@ -1222,9 +1223,7 @@ mod tests {
         use crate::game::launch_command::{EmulatorPlatform, LaunchCommand};
         use crate::game::platforms::discovery::{DiscoveryLaunchHint, EmulatorSaveSource};
         let mut tracked = Game::new("Renamed game");
-        tracked.launch_command = Some(LaunchCommand::from_shell_or_manual(
-            "pcsx2-qt -- '/games/title.iso'",
-        ));
+        tracked.launch_command = Some(LaunchCommand::from_shell("pcsx2-qt -- '/games/title.iso'"));
         let context = GameCreationContext {
             config: InstantGameConfig {
                 games: vec![tracked],
@@ -1261,9 +1260,7 @@ mod tests {
         use crate::game::launch_command::LaunchCommand;
         use crate::game::platforms::discovery::DiscoveryLaunchHint;
         let mut tracked = Game::new("The Witcher 3: Wild Hunt");
-        tracked.launch_command = Some(LaunchCommand::from_shell_or_manual(
-            "steam steam://rungameid/292030",
-        ));
+        tracked.launch_command = Some(LaunchCommand::from_shell("steam steam://rungameid/292030"));
         let context = GameCreationContext {
             config: InstantGameConfig {
                 games: vec![tracked],
@@ -1290,9 +1287,7 @@ mod tests {
     fn only_the_bound_save_is_tracked_even_if_launch_identity_matches() {
         use crate::game::launch_command::LaunchCommand;
         let mut game = Game::new("Witcher 3");
-        game.launch_command = Some(LaunchCommand::from_shell_or_manual(
-            "steam steam://rungameid/292030",
-        ));
+        game.launch_command = Some(LaunchCommand::from_shell("steam steam://rungameid/292030"));
         let context = GameCreationContext {
             config: InstantGameConfig {
                 games: vec![game],
