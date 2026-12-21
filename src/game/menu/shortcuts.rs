@@ -242,54 +242,48 @@ fn handle_menu_steam_action() -> Result<()> {
                     steam::remove_game_from_steam(GAME_MENU_SHORTCUT_NAME)
                 })?
         {
-            match value {
-                (true, _) => {
-                    let msg = if restarted {
-                        format!(
-                            "Removed '{}' from Steam.\n\nSteam was restarted with the updated library.",
-                            GAME_MENU_SHORTCUT_NAME
-                        )
-                    } else {
-                        format!(
-                            "Removed '{}' from Steam.\n\nStart Steam to update your library.",
-                            GAME_MENU_SHORTCUT_NAME
-                        )
-                    };
-                    game_menu_message(&msg)?;
-                }
-                (false, _) => {
-                    game_menu_message(&format!(
-                        "'{}' was not found in Steam (maybe already removed).",
+            if value {
+                let msg = if restarted {
+                    format!(
+                        "Removed '{}' from Steam.\n\nSteam was restarted with the updated library.",
                         GAME_MENU_SHORTCUT_NAME
-                    ))?;
-                }
+                    )
+                } else {
+                    format!(
+                        "Removed '{}' from Steam.\n\nStart Steam to update your library.",
+                        GAME_MENU_SHORTCUT_NAME
+                    )
+                };
+                game_menu_message(&msg)?;
+            } else {
+                game_menu_message(&format!(
+                    "'{}' was not found in Steam (maybe already removed).",
+                    GAME_MENU_SHORTCUT_NAME
+                ))?;
             }
         }
     } else if let Some(MutationOutcome::Applied { value, restarted }) = run_steam_mutation(
         "Adding the game menu shortcut updates Steam.",
         steam::add_game_menu_to_steam,
     )? {
-        match value {
-            (true, _) => {
-                let msg = if restarted {
-                    format!(
-                        "Added '{}' to Steam.\n\nSteam was restarted with the updated library.",
-                        GAME_MENU_SHORTCUT_NAME
-                    )
-                } else {
-                    format!(
-                        "Added '{}' to Steam.\n\nStart Steam to see it in your library.",
-                        GAME_MENU_SHORTCUT_NAME
-                    )
-                };
-                game_menu_message(&msg)?;
-            }
-            (false, _) => {
-                game_menu_message(&format!(
-                    "'{}' is already in your Steam library.",
+        if value {
+            let msg = if restarted {
+                format!(
+                    "Added '{}' to Steam.\n\nSteam was restarted with the updated library.",
                     GAME_MENU_SHORTCUT_NAME
-                ))?;
-            }
+                )
+            } else {
+                format!(
+                    "Added '{}' to Steam.\n\nStart Steam to see it in your library.",
+                    GAME_MENU_SHORTCUT_NAME
+                )
+            };
+            game_menu_message(&msg)?;
+        } else {
+            game_menu_message(&format!(
+                "'{}' is already in your Steam library.",
+                GAME_MENU_SHORTCUT_NAME
+            ))?;
         }
     }
     Ok(())
@@ -483,7 +477,7 @@ mod tests {
         let _data = EnvGuard::set("XDG_DATA_HOME", &data_home);
         let _path = fake_pgrep(&temp);
 
-        assert!(steam::add_game_menu_to_steam()?.0);
+        assert!(steam::add_game_menu_to_steam()?);
         assert!(desktop::add_menu_to_desktop()?.0);
         let menu_shortcut =
             steam::get_game_shortcut(GAME_MENU_SHORTCUT_NAME)?.expect("menu shortcut should exist");
@@ -570,7 +564,7 @@ mod tests {
         let _path = write_fake_pgrep(&temp, false);
         game_sync_fixture(&temp)?;
 
-        assert!(steam::add_game_to_steam("Old Game", "")?.0);
+        assert!(steam::add_game_to_steam("Old Game", "")?);
         let _mock = MockQueue::new().confirm_yes().message_ack().guard();
         handle_sync_game_shortcuts()?;
         assert_eq!(scripted_responses_remaining(), 0);

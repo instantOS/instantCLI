@@ -418,14 +418,7 @@ fn sync_ins_collection(userdata_dir: &Path, shortcuts: &[SteamShortcut]) -> Resu
     Ok(())
 }
 
-pub(super) fn sync_ins_collection_best_effort(
-    userdata_dir: &Path,
-    shortcuts: &[SteamShortcut],
-    steam_running: bool,
-) {
-    if steam_running {
-        return;
-    }
+pub(super) fn sync_ins_collection_best_effort(userdata_dir: &Path, shortcuts: &[SteamShortcut]) {
     if let Err(error) = sync_ins_collection(userdata_dir, shortcuts) {
         eprintln!(
             "Warning: Steam shortcut changes applied, but the '{}' Steam collection could not be updated: {:#}",

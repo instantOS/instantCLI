@@ -553,7 +553,7 @@ mod tests {
         assert!(before.contains("No Steam shortcut yet"));
         assert!(before.contains("No desktop shortcut yet"));
 
-        assert!(steam::add_game_menu_to_steam()?.0);
+        assert!(steam::add_game_menu_to_steam()?);
         assert!(desktop::add_menu_to_desktop()?.0);
 
         let after = preview_text(GameMenuEntry::ManageShortcuts);

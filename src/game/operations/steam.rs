@@ -491,7 +491,7 @@ fn build_menu_shortcut() -> SteamShortcut {
     shortcut
 }
 
-pub fn add_game_to_steam(game_name: &str, _launch_command: &str) -> Result<(bool, bool)> {
+pub fn add_game_to_steam(game_name: &str, _launch_command: &str) -> Result<bool> {
     ensure_steam_closed()?;
     let userdata_dirs = find_steam_userdata_dirs()?;
     if userdata_dirs.is_empty() {
@@ -520,10 +520,10 @@ pub fn add_game_to_steam(game_name: &str, _launch_command: &str) -> Result<(bool
             added_count += 1;
         }
 
-        sync_ins_collection_best_effort(userdata_dir, &shortcuts, false);
+        sync_ins_collection_best_effort(userdata_dir, &shortcuts);
     }
 
-    Ok((added_count > 0, false))
+    Ok(added_count > 0)
 }
 
 pub fn is_game_in_steam(game_name: &str) -> Result<bool> {
@@ -569,7 +569,7 @@ pub fn get_game_shortcut(game_name: &str) -> Result<Option<SteamShortcut>> {
     Ok(None)
 }
 
-pub fn remove_game_from_steam(game_name: &str) -> Result<(bool, bool)> {
+pub fn remove_game_from_steam(game_name: &str) -> Result<bool> {
     ensure_steam_closed()?;
 
     let userdata_dirs = find_steam_userdata_dirs()?;
@@ -595,13 +595,13 @@ pub fn remove_game_from_steam(game_name: &str) -> Result<(bool, bool)> {
             removed_count += 1;
         }
 
-        sync_ins_collection_best_effort(userdata_dir, &shortcuts, false);
+        sync_ins_collection_best_effort(userdata_dir, &shortcuts);
     }
 
-    Ok((removed_count > 0, false))
+    Ok(removed_count > 0)
 }
 
-pub fn add_game_menu_to_steam() -> Result<(bool, bool)> {
+pub fn add_game_menu_to_steam() -> Result<bool> {
     ensure_steam_closed()?;
 
     let userdata_dirs = find_steam_userdata_dirs()?;
@@ -631,10 +631,10 @@ pub fn add_game_menu_to_steam() -> Result<(bool, bool)> {
             added_count += 1;
         }
 
-        sync_ins_collection_best_effort(userdata_dir, &shortcuts, false);
+        sync_ins_collection_best_effort(userdata_dir, &shortcuts);
     }
 
-    Ok((added_count > 0, false))
+    Ok(added_count > 0)
 }
 
 #[cfg(test)]

@@ -306,23 +306,22 @@ fn handle_steam_action(game_name: &str, launch_cmd: &str) -> Result<()> {
                     || steam::remove_game_from_steam(game_name),
                 )?
         {
-            match value {
-                (true, _) => {
-                    let base_msg = format!("Removed '{}' from Steam.", game_name);
-                    let msg = if restarted {
-                        format!(
-                            "{}\n\nSteam was restarted with the updated library.",
-                            base_msg
-                        )
-                    } else {
-                        format!("{}\n\nStart Steam to update your library.", base_msg)
-                    };
-                    game_menu_message(&msg)?;
-                }
-                (false, _) => game_menu_message(&format!(
+            if value {
+                let base_msg = format!("Removed '{}' from Steam.", game_name);
+                let msg = if restarted {
+                    format!(
+                        "{}\n\nSteam was restarted with the updated library.",
+                        base_msg
+                    )
+                } else {
+                    format!("{}\n\nStart Steam to update your library.", base_msg)
+                };
+                game_menu_message(&msg)?;
+            } else {
+                game_menu_message(&format!(
                     "'{}' was not found in Steam (maybe already removed).",
                     game_name
-                ))?,
+                ))?;
             }
         }
     } else if let Some(super::steam_guard::MutationOutcome::Applied { value, restarted }) =
@@ -330,25 +329,22 @@ fn handle_steam_action(game_name: &str, launch_cmd: &str) -> Result<()> {
             steam::add_game_to_steam(game_name, launch_cmd)
         })?
     {
-        match value {
-            (true, _) => {
-                let base_msg = format!("Added '{}' to Steam as a non-Steam game.", game_name);
-                let msg = if restarted {
-                    format!(
-                        "{}\n\nSteam was restarted with the updated library.",
-                        base_msg
-                    )
-                } else {
-                    format!("{}\n\nStart Steam to see it in your library.", base_msg)
-                };
-                game_menu_message(&msg)?;
-            }
-            (false, _) => {
-                game_menu_message(&format!(
-                    "'{}' is already in your Steam library.",
-                    game_name
-                ))?;
-            }
+        if value {
+            let base_msg = format!("Added '{}' to Steam as a non-Steam game.", game_name);
+            let msg = if restarted {
+                format!(
+                    "{}\n\nSteam was restarted with the updated library.",
+                    base_msg
+                )
+            } else {
+                format!("{}\n\nStart Steam to see it in your library.", base_msg)
+            };
+            game_menu_message(&msg)?;
+        } else {
+            game_menu_message(&format!(
+                "'{}' is already in your Steam library.",
+                game_name
+            ))?;
         }
     }
     Ok(())

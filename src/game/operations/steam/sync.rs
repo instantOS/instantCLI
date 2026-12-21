@@ -301,7 +301,7 @@ fn apply_game_shortcut_sync_unchecked(
 
         write_shortcuts_with_backup(&profile.vdf_path, &final_shortcuts)
             .with_context(|| format!("Failed to write {}", profile.vdf_path.display()))?;
-        sync_ins_collection_best_effort(&profile.userdata_dir, &final_shortcuts, false);
+        sync_ins_collection_best_effort(&profile.userdata_dir, &final_shortcuts);
         result.profiles_updated += 1;
     }
 
