@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 
+use crate::game::operations::GAME_MENU_SHORTCUT_NAME;
 use crate::ui::nerd_font::NerdFont;
 
 #[derive(Debug, Clone)]
@@ -633,7 +634,7 @@ pub fn add_game_menu_to_steam() -> Result<(bool, bool)> {
         "game menu --gui".to_string()
     };
 
-    let app_name = "ins game menu";
+    let app_name = GAME_MENU_SHORTCUT_NAME;
 
     let mut added_count = 0;
 
@@ -646,7 +647,9 @@ pub fn add_game_menu_to_steam() -> Result<(bool, bool)> {
 
         let mut shortcuts = read_shortcuts_vdf(&vdf_path).unwrap_or_default();
 
-        let already_exists = shortcuts.iter().any(|s| s.app_name == app_name);
+        let already_exists = shortcuts
+            .iter()
+            .any(|s| matches_game_shortcut_name(&s.app_name, app_name));
         if already_exists {
             continue;
         }

@@ -2,6 +2,7 @@ use crate::common::shell::shell_quote;
 use crate::game::config::{Game, InstallationsConfig, InstantGameConfig, PathContentKind};
 use crate::game::frecency::LaunchHistory;
 use crate::game::menu::sort::{GameSort, sort_games};
+use crate::game::operations::{GAME_MENU_SHORTCUT_NAME, desktop, steam};
 use crate::game::utils::save_files::{
     format_file_size, format_system_time_for_display, get_save_directory_info,
 };
@@ -13,6 +14,7 @@ use crate::menu_utils::{
 use crate::preview::{PreviewId, preview_command};
 use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored, format_with_color};
 use crate::ui::nerd_font::NerdFont;
+use crate::ui::preview::PreviewBuilder;
 use anyhow::{Context, Result};
 
 /// Menu entry for game selection - can be a game or a special action
@@ -82,8 +84,6 @@ impl FzfSelectable for GameMenuEntry {
     }
 
     fn fzf_preview(&self) -> FzfPreview {
-        use crate::ui::preview::PreviewBuilder;
-
         match self {
             // fzf runs this only for the highlighted game. Preparing the list
             // must not load both configs and walk every game's save directory.
@@ -103,25 +103,8 @@ impl FzfSelectable for GameMenuEntry {
                 .blank()
                 .text("Compares local saves with repository backups and uploads or restores as needed.")
                 .build(),
-            GameMenuEntry::AddMenuToSteam => PreviewBuilder::new()
-                .header(NerdFont::Steam, "Add Menu to Steam")
-                .text("Add the game menu as a non-Steam shortcut.")
-                .blank()
-                .text("Launches ins game menu in a terminal emulator")
-                .text("directly from your Steam library.")
-                .blank()
-                .subtext("Steam must not be running when adding shortcuts.")
-                .build(),
-            GameMenuEntry::AddMenuToDesktop => PreviewBuilder::new()
-                .header(NerdFont::Desktop, "Add Menu to Desktop")
-                .text("Create a desktop shortcut for the game menu.")
-                .blank()
-                .text("Launches ins game menu in a terminal emulator")
-                .text("directly from your desktop.")
-                .blank()
-                .subtext("The shortcut will be placed on your Desktop if possible,")
-                .subtext("otherwise in the applications menu.")
-                .build(),
+            GameMenuEntry::AddMenuToSteam => menu_steam_preview(),
+            GameMenuEntry::AddMenuToDesktop => menu_desktop_preview(),
             GameMenuEntry::CloseMenu => PreviewBuilder::new()
                 .header(NerdFont::Cross, "Close Menu")
                 .text("Close the game menu.")
@@ -131,6 +114,91 @@ impl FzfSelectable for GameMenuEntry {
                 .build(),
         }
     }
+}
+
+fn menu_shortcut_status(added: bool, added_label: &str, missing_label: &str) -> String {
+    if added {
+        format!(
+            "{} {}",
+            format_icon_colored(NerdFont::Check, colors::GREEN),
+            added_label
+        )
+    } else {
+        format!(
+            "{} {}",
+            format_icon_colored(NerdFont::Info, colors::SUBTEXT0),
+            missing_label
+        )
+    }
+}
+
+fn menu_steam_preview() -> FzfPreview {
+    let is_in_steam = steam::is_game_in_steam(GAME_MENU_SHORTCUT_NAME).unwrap_or(false);
+    let status_text =
+        menu_shortcut_status(is_in_steam, "Steam shortcut added", "No Steam shortcut yet");
+
+    let mut builder = PreviewBuilder::new()
+        .header(NerdFont::Steam, "Add Menu to Steam")
+        .text("Add the game menu as a non-Steam shortcut.")
+        .blank()
+        .text(&status_text);
+
+    if is_in_steam {
+        builder = builder.subtext("Select to remove the shortcut.");
+        if let Ok(Some(shortcut)) = steam::get_game_shortcut(GAME_MENU_SHORTCUT_NAME) {
+            builder = builder
+                .blank()
+                .text("Current shortcut details:")
+                .subtext(&format!("Exe:        {}", shortcut.exe))
+                .subtext(&format!("Start dir:  {}", shortcut.start_dir));
+
+            if !shortcut.launch_options.is_empty() {
+                builder = builder.subtext(&format!("Options:    {}", shortcut.launch_options));
+            }
+        }
+    }
+
+    builder
+        .blank()
+        .text("Launches ins game menu in a terminal emulator")
+        .text("directly from your Steam library.")
+        .blank()
+        .subtext("Steam must not be running when adding shortcuts.")
+        .build()
+}
+
+fn menu_desktop_preview() -> FzfPreview {
+    let is_on_desktop = desktop::is_game_on_desktop(GAME_MENU_SHORTCUT_NAME).unwrap_or(false);
+    let status_text = menu_shortcut_status(
+        is_on_desktop,
+        "Desktop shortcut added",
+        "No desktop shortcut yet",
+    );
+
+    let mut builder = PreviewBuilder::new()
+        .header(NerdFont::Desktop, "Add Menu to Desktop")
+        .text("Create a desktop shortcut for the game menu.")
+        .blank()
+        .text(&status_text);
+
+    if is_on_desktop {
+        builder = builder.subtext("Select to remove the shortcut.");
+        if let Ok(Some(path)) = desktop::get_game_desktop_path(GAME_MENU_SHORTCUT_NAME) {
+            builder = builder
+                .blank()
+                .text("Current shortcut location:")
+                .subtext(&path.display().to_string());
+        }
+    }
+
+    builder
+        .blank()
+        .text("Launches ins game menu in a terminal emulator")
+        .text("directly from your desktop.")
+        .blank()
+        .subtext("The shortcut will be placed on your Desktop if possible,")
+        .subtext("otherwise in the applications menu.")
+        .build()
 }
 
 pub(crate) fn render_game_preview(name: &str) -> String {
@@ -539,6 +607,52 @@ mod tests {
                 .fzf_display_text()
                 .contains("[save setup available]")
         );
+        Ok(())
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn menu_shortcut_previews_reflect_added_state() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path().join("home");
+        let desktop_dir = home.join("Desktop");
+        let data_home = temp.path().join("data");
+        std::fs::create_dir_all(&desktop_dir)?;
+        std::fs::create_dir_all(&data_home)?;
+        std::fs::create_dir_all(home.join(".local/share/Steam/userdata/123456"))?;
+
+        let _home = EnvGuard::set("HOME", &home);
+        let _desktop = EnvGuard::set("XDG_DESKTOP_DIR", &desktop_dir);
+        let _data = EnvGuard::set("XDG_DATA_HOME", &data_home);
+        let _width = crate::ui::preview::PreviewWidthGuard::set(120);
+
+        let preview_text = |entry: GameMenuEntry| match entry.fzf_preview() {
+            FzfPreview::Text(text) => text,
+            other => panic!("expected static menu preview, got {other:?}"),
+        };
+
+        let steam_before = preview_text(GameMenuEntry::AddMenuToSteam);
+        assert!(steam_before.contains("No Steam shortcut yet"));
+        let desktop_before = preview_text(GameMenuEntry::AddMenuToDesktop);
+        assert!(
+            desktop_before.contains("No desktop shortcut yet"),
+            "preview was: {desktop_before:?}"
+        );
+
+        assert!(steam::add_game_menu_to_steam()?.0);
+        assert!(desktop::add_menu_to_desktop()?.0);
+
+        let steam_after = preview_text(GameMenuEntry::AddMenuToSteam);
+        assert!(steam_after.contains("Steam shortcut added"));
+        assert!(steam_after.contains("Select to remove the shortcut."));
+        assert!(steam_after.contains("Current shortcut details:"));
+
+        let desktop_path = desktop::get_game_desktop_path(GAME_MENU_SHORTCUT_NAME)?
+            .expect("desktop shortcut should exist");
+        let desktop_after = preview_text(GameMenuEntry::AddMenuToDesktop);
+        assert!(desktop_after.contains("Desktop shortcut added"));
+        assert!(desktop_after.contains("Select to remove the shortcut."));
+        assert!(desktop_after.contains(&desktop_path.display().to_string()));
         Ok(())
     }
 

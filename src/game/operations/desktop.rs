@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, anyhow};
 
 use crate::common::distro::OperatingSystem;
+use crate::game::operations::GAME_MENU_SHORTCUT_NAME;
 
 /// Desktop entry structure
 #[derive(Debug, Clone)]
@@ -241,7 +242,7 @@ pub fn remove_game_from_desktop(name: &str) -> Result<bool> {
 
 /// Add the game menu to the desktop
 pub fn add_menu_to_desktop() -> Result<(bool, Option<PathBuf>)> {
-    let menu_name = "ins game menu";
+    let menu_name = GAME_MENU_SHORTCUT_NAME;
 
     // Check if already exists
     if is_game_on_desktop(menu_name)? {

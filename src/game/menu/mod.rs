@@ -15,9 +15,9 @@ use crate::game::games::AddGameOptions;
 use crate::game::games::selection::{GameMenuEntry, select_game_menu_entry};
 use crate::game::launch_command::LaunchCommand;
 use crate::game::operations::sync::sync_game_saves;
-use crate::game::operations::{desktop, steam};
+use crate::game::operations::{GAME_MENU_SHORTCUT_NAME, desktop, steam};
 use crate::game::setup;
-use crate::menu_utils::{FzfWrapper, Header, HeaderBuilder, MenuCursor};
+use crate::menu_utils::{ConfirmResult, FzfWrapper, Header, HeaderBuilder, MenuCursor};
 use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
 
@@ -31,6 +31,120 @@ fn game_menu_message(message: &str) -> Result<()> {
         .gamepad_navigation(true)
         .message(message)
         .message_dialog()
+}
+
+fn handle_menu_steam_action() -> Result<()> {
+    if steam::is_game_in_steam(GAME_MENU_SHORTCUT_NAME).unwrap_or(false) {
+        if FzfWrapper::builder()
+            .gamepad_navigation(true)
+            .confirm(format!(
+                "'{}' is already in Steam.\n\nRemove it?",
+                GAME_MENU_SHORTCUT_NAME
+            ))
+            .yes_text("Remove from Steam")
+            .no_text("Keep it")
+            .default_no()
+            .confirm_dialog()?
+            == ConfirmResult::Yes
+        {
+            match steam::remove_game_from_steam(GAME_MENU_SHORTCUT_NAME) {
+                Ok((true, steam_running)) => {
+                    let base_msg = format!("Removed '{}' from Steam.", GAME_MENU_SHORTCUT_NAME);
+                    let msg = if steam_running {
+                        format!(
+                            "{}\n\n{}",
+                            base_msg,
+                            steam::format_steam_running_warning("removed")
+                        )
+                    } else {
+                        format!("{}\n\nRestart Steam to update your library.", base_msg)
+                    };
+                    game_menu_message(&msg)?;
+                }
+                Ok((false, _)) => {
+                    game_menu_message(&format!(
+                        "'{}' was not found in Steam (maybe already removed).",
+                        GAME_MENU_SHORTCUT_NAME
+                    ))?;
+                }
+                Err(e) => game_menu_message(&format!("Failed to remove from Steam: {}", e))?,
+            }
+        }
+    } else {
+        match steam::add_game_menu_to_steam() {
+            Ok((true, steam_running)) => {
+                let base_msg = format!("Added '{}' to Steam.", GAME_MENU_SHORTCUT_NAME);
+                let msg = if steam_running {
+                    format!(
+                        "{}\n\n{}",
+                        base_msg,
+                        steam::format_steam_running_warning("added")
+                    )
+                } else {
+                    format!("{}\n\nRestart Steam to see it in your library.", base_msg)
+                };
+                game_menu_message(&msg)?;
+            }
+            Ok((false, _)) => {
+                game_menu_message(&format!(
+                    "'{}' is already in your Steam library.",
+                    GAME_MENU_SHORTCUT_NAME
+                ))?;
+            }
+            Err(e) => game_menu_message(&format!("Failed to add to Steam: {}", e))?,
+        }
+    }
+    Ok(())
+}
+
+fn handle_menu_desktop_action() -> Result<()> {
+    if desktop::is_game_on_desktop(GAME_MENU_SHORTCUT_NAME).unwrap_or(false) {
+        if FzfWrapper::builder()
+            .gamepad_navigation(true)
+            .confirm(format!(
+                "'{}' is already on the Desktop.\n\nRemove it?",
+                GAME_MENU_SHORTCUT_NAME
+            ))
+            .yes_text("Remove from Desktop")
+            .no_text("Keep it")
+            .default_no()
+            .confirm_dialog()?
+            == ConfirmResult::Yes
+        {
+            match desktop::remove_game_from_desktop(GAME_MENU_SHORTCUT_NAME) {
+                Ok(true) => game_menu_message(&format!(
+                    "Removed '{}' from Desktop.",
+                    GAME_MENU_SHORTCUT_NAME
+                ))?,
+                Ok(false) => game_menu_message(&format!(
+                    "'{}' was not found on the Desktop (maybe already removed).",
+                    GAME_MENU_SHORTCUT_NAME
+                ))?,
+                Err(e) => game_menu_message(&format!("Failed to remove from Desktop: {}", e))?,
+            }
+        }
+    } else {
+        match desktop::add_menu_to_desktop() {
+            Ok((true, Some(path))) => {
+                game_menu_message(&format!(
+                    "Added '{}' to Desktop.\n\nLocation: {}",
+                    GAME_MENU_SHORTCUT_NAME,
+                    path.display()
+                ))?;
+            }
+            Ok((true, None)) => {
+                game_menu_message(&format!("Added '{}' to Desktop.", GAME_MENU_SHORTCUT_NAME))?;
+            }
+            Ok((false, _)) => {
+                game_menu_message(&format!(
+                    "'{}' is already on your Desktop.",
+                    GAME_MENU_SHORTCUT_NAME
+                ))?;
+            }
+            Err(e) => game_menu_message(&format!("Failed to add to Desktop: {}", e))?,
+        }
+    }
+    Ok(())
 }
 
 pub fn game_menu(provided_game_name: Option<String>) -> Result<()> {
@@ -74,47 +188,11 @@ pub fn game_menu(provided_game_name: Option<String>) -> Result<()> {
                 continue;
             }
             GameMenuEntry::AddMenuToSteam => {
-                match steam::add_game_menu_to_steam() {
-                    Ok((true, steam_running)) => {
-                        let base_msg = "Added 'ins game menu' to Steam.";
-                        let msg = if steam_running {
-                            format!(
-                                "{}\n\n{}",
-                                base_msg,
-                                steam::format_steam_running_warning("added")
-                            )
-                        } else {
-                            format!("{}\n\nRestart Steam to see it in your library.", base_msg)
-                        };
-                        game_menu_message(&msg)?;
-                    }
-                    Ok((false, _)) => {
-                        game_menu_message("'ins game menu' is already in your Steam library.")?;
-                    }
-                    Err(e) => {
-                        game_menu_message(&format!("Failed to add to Steam: {}", e))?;
-                    }
-                }
+                handle_menu_steam_action()?;
                 continue;
             }
             GameMenuEntry::AddMenuToDesktop => {
-                match desktop::add_menu_to_desktop() {
-                    Ok((true, Some(path))) => {
-                        game_menu_message(&format!(
-                            "Added 'ins game menu' to Desktop.\n\nLocation: {}",
-                            path.display()
-                        ))?;
-                    }
-                    Ok((true, None)) => {
-                        game_menu_message("Added 'ins game menu' to Desktop.")?;
-                    }
-                    Ok((false, _)) => {
-                        game_menu_message("'ins game menu' is already on your Desktop.")?;
-                    }
-                    Err(e) => {
-                        game_menu_message(&format!("Failed to add to Desktop: {}", e))?;
-                    }
-                }
+                handle_menu_desktop_action()?;
                 continue;
             }
             GameMenuEntry::Game(game_name, _) => {
@@ -421,6 +499,49 @@ mod tests {
             ActionResult::Back
         ));
         assert_eq!(crate::menu_utils::scripted_responses_remaining(), 0);
+        Ok(())
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn menu_shortcuts_are_removed_only_after_confirmation() -> Result<()> {
+        use crate::dot::test_util::EnvGuard;
+        use crate::menu_utils::MockQueue;
+
+        let temp = tempfile::tempdir()?;
+        let home = temp.path().join("home");
+        let desktop_dir = home.join("Desktop");
+        let data_home = temp.path().join("data");
+        std::fs::create_dir_all(&desktop_dir)?;
+        std::fs::create_dir_all(&data_home)?;
+        std::fs::create_dir_all(home.join(".local/share/Steam/userdata/123456"))?;
+
+        let _home = EnvGuard::set("HOME", &home);
+        let _desktop = EnvGuard::set("XDG_DESKTOP_DIR", &desktop_dir);
+        let _data = EnvGuard::set("XDG_DATA_HOME", &data_home);
+
+        assert!(steam::add_game_menu_to_steam()?.0);
+        assert!(desktop::add_menu_to_desktop()?.0);
+
+        let _mock = MockQueue::new().confirm_no().confirm_no().guard();
+        handle_menu_steam_action()?;
+        handle_menu_desktop_action()?;
+        assert_eq!(crate::menu_utils::scripted_responses_remaining(), 0);
+        assert!(steam::is_game_in_steam(GAME_MENU_SHORTCUT_NAME)?);
+        assert!(desktop::is_game_on_desktop(GAME_MENU_SHORTCUT_NAME)?);
+        drop(_mock);
+
+        let _mock = MockQueue::new()
+            .confirm_yes()
+            .message_ack()
+            .confirm_yes()
+            .message_ack()
+            .guard();
+        handle_menu_steam_action()?;
+        handle_menu_desktop_action()?;
+        assert_eq!(crate::menu_utils::scripted_responses_remaining(), 0);
+        assert!(!steam::is_game_in_steam(GAME_MENU_SHORTCUT_NAME)?);
+        assert!(!desktop::is_game_on_desktop(GAME_MENU_SHORTCUT_NAME)?);
         Ok(())
     }
 
