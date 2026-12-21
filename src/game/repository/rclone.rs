@@ -4,22 +4,10 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::common::package::{Dependency, InstallResult, PackageDefinition, ensure_all};
-use crate::common::requirements::DependencyProbe;
+use crate::common::deps::RCLONE;
+use crate::common::package::{InstallResult, ensure_all, expose_dependency_commands};
 use crate::menu_utils::{DialogOutcome, FzfSelectable, FzfWrapper, HeaderBuilder};
 use crate::ui::nerd_font::NerdFont;
-
-pub(super) static RCLONE: Dependency = Dependency {
-    name: "rclone",
-    packages: &[
-        PackageDefinition::apk("rclone"),
-        PackageDefinition::pacman("rclone"),
-        PackageDefinition::apt("rclone"),
-        PackageDefinition::dnf("rclone"),
-        PackageDefinition::zypper("rclone"),
-    ],
-    probes: &[DependencyProbe::WhichSucceeds("rclone")],
-};
 
 const DEFAULT_FOLDER: &str = "instant-games";
 
@@ -95,6 +83,7 @@ pub(super) fn check_configured(repository: &str) -> Result<()> {
     let Some(remote) = repository_remote(repository)? else {
         return Ok(());
     };
+    expose_dependency_commands(&[&RCLONE])?;
     ensure!(which::which("rclone").is_ok(), "rclone is not installed");
     ensure!(
         SystemRclone

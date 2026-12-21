@@ -300,50 +300,51 @@ fn handle_steam_action(game_name: &str, launch_cmd: &str) -> Result<()> {
             .default_no()
             .confirm_dialog()?
             == ConfirmResult::Yes
+            && let Some(super::steam_guard::MutationOutcome::Applied { value, restarted }) =
+                super::steam_guard::run_steam_mutation(
+                    "Removing the game shortcut updates Steam.",
+                    || steam::remove_game_from_steam(game_name),
+                )?
         {
-            match steam::remove_game_from_steam(game_name) {
-                Ok((true, steam_running)) => {
-                    let base_msg = format!("Removed '{}' from Steam.", game_name);
-                    let msg = if steam_running {
-                        format!(
-                            "{}\n\n{}",
-                            base_msg,
-                            steam::format_steam_running_warning("removed")
-                        )
-                    } else {
-                        format!("{}\n\nRestart Steam to update your library.", base_msg)
-                    };
-                    game_menu_message(&msg)?;
-                }
-                Ok((false, _)) => game_menu_message(&format!(
-                    "'{}' was not found in Steam (maybe already removed).",
-                    game_name
-                ))?,
-                Err(e) => game_menu_message(&format!("Failed to remove from Steam: {}", e))?,
-            }
-        }
-    } else {
-        match steam::add_game_to_steam(game_name, launch_cmd) {
-            Ok((true, steam_running)) => {
-                let base_msg = format!("Added '{}' to Steam as a non-Steam game.", game_name);
-                let msg = if steam_running {
+            if value {
+                let base_msg = format!("Removed '{}' from Steam.", game_name);
+                let msg = if restarted {
                     format!(
-                        "{}\n\n{}",
-                        base_msg,
-                        steam::format_steam_running_warning("added")
+                        "{}\n\nSteam was restarted with the updated library.",
+                        base_msg
                     )
                 } else {
-                    format!("{}\n\nRestart Steam to see it in your library.", base_msg)
+                    format!("{}\n\nStart Steam to update your library.", base_msg)
                 };
                 game_menu_message(&msg)?;
-            }
-            Ok((false, _)) => {
+            } else {
                 game_menu_message(&format!(
-                    "'{}' is already in your Steam library.",
+                    "'{}' was not found in Steam (maybe already removed).",
                     game_name
                 ))?;
             }
-            Err(e) => game_menu_message(&format!("Failed to add to Steam: {}", e))?,
+        }
+    } else if let Some(super::steam_guard::MutationOutcome::Applied { value, restarted }) =
+        super::steam_guard::run_steam_mutation("Adding the game shortcut updates Steam.", || {
+            steam::add_game_to_steam(game_name, launch_cmd)
+        })?
+    {
+        if value {
+            let base_msg = format!("Added '{}' to Steam as a non-Steam game.", game_name);
+            let msg = if restarted {
+                format!(
+                    "{}\n\nSteam was restarted with the updated library.",
+                    base_msg
+                )
+            } else {
+                format!("{}\n\nStart Steam to see it in your library.", base_msg)
+            };
+            game_menu_message(&msg)?;
+        } else {
+            game_menu_message(&format!(
+                "'{}' is already in your Steam library.",
+                game_name
+            ))?;
         }
     }
     Ok(())
@@ -555,6 +556,10 @@ fn save_directory_target(saves: &crate::game::config::OwnedSaves) -> PathBuf {
 }
 
 fn resolve_yazi_path() -> Result<PathBuf> {
+    crate::common::package::expose_dependency_commands(&[
+        &crate::settings::deps::YAZI,
+        &crate::settings::deps::YAZI_CLI,
+    ])?;
     which::which("yazi").context(
         "`yazi` command was not found in PATH. Install it or ensure it is on PATH to open the save directory in yazi.",
     )
@@ -791,8 +796,9 @@ mod tests {
             .launch_command
             .as_ref()
             .context("No override")?;
+        let parsed = command.parsed();
         assert!(matches!(
-            &command.kind,
+            &parsed.kind,
             LaunchCommandKind::Emulator(emulator)
                 if matches!(emulator.launcher, EmulatorLauncher::Flatpak { .. })
                     && emulator.game == home.join("flatpak-games/Flatpak.iso")
@@ -813,7 +819,7 @@ mod tests {
         assert!(matches!(
             outcome,
             Some(DialogOutcome::Submitted(command)) if matches!(
-                &command.kind, LaunchCommandKind::Emulator(emulator) if emulator.game == manual
+                &command.parsed().kind, LaunchCommandKind::Emulator(emulator) if emulator.game == manual
             )
         ));
         assert_eq!(scripted_responses_remaining(), 0);
@@ -893,7 +899,7 @@ mod tests {
             .as_ref()
             .context("No override")?;
         assert!(matches!(
-            &command.kind,
+            &command.parsed().kind,
             LaunchCommandKind::Emulator(emulator)
                 if emulator.platform == EmulatorPlatform::Eden && emulator.game == second
         ));

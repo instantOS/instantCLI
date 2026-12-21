@@ -27,7 +27,10 @@ pub use crate::common::requirements::ResolvedCommand;
 #[allow(unused_imports)] // Re-exported as part of the structured package model.
 pub use definition::PackageSpec;
 pub use definition::{MiseBackend, MiseTool, PackageDefinition};
-pub use dependency::{Dependency, EnsureOutcome, InstallResult, ensure_all, ensure_all_auto};
+pub use dependency::{
+    Dependency, EnsureOutcome, InstallResult, ensure_all, ensure_all_auto,
+    expose_dependency_commands,
+};
 pub use install::{install_package_names, uninstall_packages};
 pub(crate) use manager::mise_binary;
 pub use manager::{PackageManager, detect_aur_helper};

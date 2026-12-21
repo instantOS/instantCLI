@@ -2,17 +2,39 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use super::detect::matches_flatpak_app;
-use super::render::shell_escape;
 use super::{
     EmulatorLaunchCommand, EmulatorLauncher, EmulatorOptions, EmulatorPlatform, GamescopeOptions,
-    LaunchCommand, LaunchCommandKind, LaunchWrappers, ProtonSelection, SteamLaunchCommand,
+    LaunchCommandKind, LaunchCommandSpec, LaunchWrappers, ProtonSelection, SteamLaunchCommand,
     WineLaunchCommand, WineRunner,
 };
 
-pub fn parse_launch_command(input: &str, tokens: Vec<String>) -> LaunchCommand {
-    let mut remaining = tokens.as_slice();
-    let mut env = BTreeMap::new();
+/// Best-effort interpretation of a raw shell command.
+///
+/// Failure to recognize a command returns a `Manual` spec carrying the
+/// original text. Callers must never use this view as the executed command.
+pub fn parse_launch_command(input: &str) -> LaunchCommandSpec {
+    let Ok(tokens) = shell_words::split(input) else {
+        return LaunchCommandSpec::manual(input);
+    };
 
+    let mut remaining = tokens.as_slice();
+    let mut working_dir: Option<PathBuf> = None;
+
+    // Builder-generated Wine commands start with `cd -- <dir> && ...`.
+    if remaining.first().map(String::as_str) == Some("cd") {
+        let mut index = 1;
+        if remaining.get(index).map(String::as_str) == Some("--") {
+            index += 1;
+        }
+        if let (Some(directory), Some(operator)) = (remaining.get(index), remaining.get(index + 1))
+            && operator == "&&"
+        {
+            working_dir = Some(PathBuf::from(directory));
+            remaining = &remaining[index + 2..];
+        }
+    }
+
+    let mut env = BTreeMap::new();
     while let Some((key, value)) = parse_env_assignment(remaining.first()) {
         env.insert(key.to_string(), value.to_string());
         remaining = &remaining[1..];
@@ -27,7 +49,7 @@ pub fn parse_launch_command(input: &str, tokens: Vec<String>) -> LaunchCommand {
             }
             Some("gamescope") if wrappers.gamescope.is_none() => {
                 let Some(separator_idx) = remaining.iter().position(|token| token == "--") else {
-                    return LaunchCommand::manual(input);
+                    return LaunchCommandSpec::manual(input);
                 };
                 wrappers.gamescope = Some(GamescopeOptions {
                     options: remaining[1..separator_idx].to_vec(),
@@ -38,35 +60,28 @@ pub fn parse_launch_command(input: &str, tokens: Vec<String>) -> LaunchCommand {
         }
     }
 
-    if let Some(command) = parse_manual_bash_command(remaining) {
-        return LaunchCommand {
-            wrappers,
-            kind: LaunchCommandKind::Manual { command },
-        };
-    }
+    let kind = parse_manual_bash_command(remaining)
+        .map(|command| LaunchCommandKind::Manual { command })
+        .or_else(|| parse_steam_command(remaining))
+        .or_else(|| parse_wine_command(remaining, &env, working_dir.as_ref()))
+        .or_else(|| parse_emulator_command(remaining));
 
-    if let Some(kind) = parse_steam_command(remaining) {
-        return LaunchCommand { wrappers, kind };
+    match kind {
+        Some(kind @ LaunchCommandKind::Wine(_)) => LaunchCommandSpec { wrappers, kind },
+        // A leading `cd` is only representable in the structured Wine view.
+        // Preserve any other prefixed command verbatim as a manual command.
+        Some(_) if working_dir.is_some() => LaunchCommandSpec::manual(input),
+        Some(kind) => LaunchCommandSpec { wrappers, kind },
+        None if wrappers != LaunchWrappers::default() && working_dir.is_none() => {
+            LaunchCommandSpec {
+                wrappers,
+                kind: LaunchCommandKind::Manual {
+                    command: join_shell_words(remaining),
+                },
+            }
+        }
+        None => LaunchCommandSpec::manual(input),
     }
-
-    if let Some(kind) = parse_wine_command(remaining, &env) {
-        return LaunchCommand { wrappers, kind };
-    }
-
-    if let Some(kind) = parse_emulator_command(remaining) {
-        return LaunchCommand { wrappers, kind };
-    }
-
-    if wrappers != LaunchWrappers::default() {
-        return LaunchCommand {
-            wrappers,
-            kind: LaunchCommandKind::Manual {
-                command: join_shell_words(remaining),
-            },
-        };
-    }
-
-    LaunchCommand::manual(input)
 }
 
 fn parse_manual_bash_command(tokens: &[String]) -> Option<String> {
@@ -94,6 +109,7 @@ fn parse_steam_command(tokens: &[String]) -> Option<LaunchCommandKind> {
 fn parse_wine_command(
     tokens: &[String],
     env: &BTreeMap<String, String>,
+    working_dir: Option<&PathBuf>,
 ) -> Option<LaunchCommandKind> {
     let command = tokens.first()?;
     let executable = tokens.get(1)?;
@@ -122,6 +138,7 @@ fn parse_wine_command(
             WineRunner::Wine => ProtonSelection::UmuProtonLatest,
         },
         executable: PathBuf::from(executable),
+        working_dir: working_dir.cloned(),
     }))
 }
 
@@ -376,7 +393,7 @@ fn parse_env_assignment(token: Option<&String>) -> Option<(&str, &str)> {
 fn join_shell_words(tokens: &[String]) -> String {
     tokens
         .iter()
-        .map(|token| shell_escape(token))
+        .map(|token| super::render::shell_escape(token))
         .collect::<Vec<_>>()
         .join(" ")
 }

@@ -317,7 +317,11 @@ fn re_execute_current_process(fzf_path: Option<&Path>) {
 /// remains a non-package-manager path, and the ordering (package manager, then
 /// mise) is unchanged.
 fn try_setup_fzf_with_package_manager() -> bool {
-    let manager = match crate::common::distro::OperatingSystem::detect().native_package_manager() {
+    let os = crate::common::distro::OperatingSystem::detect();
+    if os.is_immutable() {
+        return false;
+    }
+    let manager = match os.native_package_manager() {
         Some(manager) => manager,
         None => return false,
     };
@@ -360,6 +364,21 @@ fn try_setup_fzf_with_package_manager() -> bool {
     }
 }
 
+fn try_resolve_mise_fzf(mise_bin: &Path) -> Option<PathBuf> {
+    let output = Command::new(mise_bin)
+        .args(["which", "fzf"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    if !path.is_absolute() || !path.is_file() {
+        return None;
+    }
+    Some(path)
+}
+
 fn resolve_mise_fzf(mise_bin: &Path) -> Option<PathBuf> {
     let output = match Command::new(mise_bin).args(["which", "fzf"]).output() {
         Ok(output) if output.status.success() => output,
@@ -388,51 +407,53 @@ fn resolve_mise_fzf(mise_bin: &Path) -> Option<PathBuf> {
     Some(path)
 }
 
-/// Try setting up fzf using mise if installed and activated.
+fn mise_fzf_spec() -> Option<String> {
+    crate::common::deps::FZF
+        .packages
+        .iter()
+        .find(|package| package.manager() == crate::common::package::PackageManager::Mise)
+        .map(|package| package.install_arg().into_owned())
+}
+
+/// Try setting up fzf using mise when it is installed.
+///
 /// Returns the resolved binary path when it satisfies the minimum version.
+/// MISE does not need to be activated in the current shell: this is important
+/// for Steam-launched processes with a minimal PATH and no MISE_SHELL.
 fn try_setup_fzf_with_mise() -> Option<PathBuf> {
-    let home = dirs::home_dir();
-    let mise_path = home.as_ref().map(|h| h.join(".local/bin/mise"));
-    let mise_installed =
-        which::which("mise").is_ok() || mise_path.as_ref().map(|p| p.exists()).unwrap_or(false);
-    let mise_activated = std::env::var("MISE_SHELL").is_ok();
+    let mise_bin = crate::common::package::mise_binary()?;
 
-    if mise_installed && mise_activated {
-        let mise_bin = if which::which("mise").is_ok() {
-            PathBuf::from("mise")
-        } else {
-            mise_path.unwrap()
-        };
+    if let Some(path) = try_resolve_mise_fzf(&mise_bin)
+        && fzf_meets_minimum_version(&path)
+    {
+        return Some(path);
+    }
 
-        eprintln!("\nDetecting mise is installed and activated.");
-        eprintln!("Attempting to install/setup a recent version of fzf using mise...");
-        eprintln!("Running: {:?} use -g fzf\n", mise_bin);
+    let spec = mise_fzf_spec()?;
+    eprintln!("\nDetecting mise is installed.");
+    eprintln!("Attempting to install/setup a recent version of fzf using mise...");
+    eprintln!("Running: {:?} use -g {}\n", mise_bin, spec);
 
-        let status = Command::new(&mise_bin)
-            .arg("use")
-            .arg("-g")
-            .arg("fzf")
-            .status();
+    let status = Command::new(&mise_bin).args(["use", "-g", &spec]).status();
 
-        match status {
-            Ok(s) if s.success() => {
-                if let Some(path) = resolve_mise_fzf(&mise_bin) {
-                    if fzf_meets_minimum_version(&path) {
-                        eprintln!("\nSuccessfully set up a recent version of fzf via mise!");
-                        return Some(path);
-                    }
-                    eprintln!(
-                        "Warning: mise's fzf at {} still does not meet the minimum version",
-                        path.display()
-                    );
+    match status {
+        Ok(s) if s.success() => {
+            if let Some(path) = resolve_mise_fzf(&mise_bin) {
+                if fzf_meets_minimum_version(&path) {
+                    eprintln!("\nSuccessfully set up a recent version of fzf via mise!");
+                    return Some(path);
                 }
+                eprintln!(
+                    "Warning: mise's fzf at {} still does not meet the minimum version",
+                    path.display()
+                );
             }
-            Ok(s) => {
-                eprintln!("Warning: mise failed with exit status: {}", s);
-            }
-            Err(e) => {
-                eprintln!("Warning: Failed to execute mise: {}", e);
-            }
+        }
+        Ok(s) => {
+            eprintln!("Warning: mise failed with exit status: {}", s);
+        }
+        Err(e) => {
+            eprintln!("Warning: Failed to execute mise: {}", e);
         }
     }
     None
@@ -697,69 +718,46 @@ mod tests {
     }
 
     #[test]
-    fn test_try_setup_fzf_with_mise_not_activated() {
-        // Ensure MISE_SHELL is not set
-        let original_mise_shell = std::env::var("MISE_SHELL");
-        unsafe {
-            std::env::remove_var("MISE_SHELL");
-        }
+    #[serial_test::serial]
+    fn try_setup_fzf_with_mise_requires_mise() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let _path = crate::dot::test_util::EnvGuard::set("PATH", temp_dir.path());
+        let _home = crate::dot::test_util::EnvGuard::set("HOME", temp_dir.path());
+        let _shell = crate::dot::test_util::EnvGuard::set("MISE_SHELL", "bash");
 
-        // Should return None because it's not activated
         assert!(try_setup_fzf_with_mise().is_none());
-
-        // Restore env
-        if let Ok(val) = original_mise_shell {
-            unsafe {
-                std::env::set_var("MISE_SHELL", val);
-            }
-        }
     }
 
     #[test]
-    fn test_try_setup_fzf_with_mise_activated_and_mocked() {
-        // Setup env
-        let original_mise_shell = std::env::var("MISE_SHELL");
-        let original_path = std::env::var("PATH").unwrap_or_default();
-        unsafe {
-            std::env::set_var("MISE_SHELL", "bash");
-        }
-
-        // Create a temp directory for our mock mise and fzf
+    #[serial_test::serial]
+    fn try_setup_fzf_with_mise_installs_pinned_spec_without_activation() {
         let temp_dir = tempfile::tempdir().unwrap();
-        let mock_mise_path = temp_dir.path().join("mise");
+        let bin_dir = temp_dir.path().join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
         let mock_fzf_path = temp_dir.path().join("fzf");
-        let run_marker_path = temp_dir.path().join("run_marker");
-
+        let installed_marker = temp_dir.path().join("installed");
+        let args_log = temp_dir.path().join("args");
         write_executable(&mock_fzf_path, "#!/bin/sh\necho '0.76.0 (mock)'\n");
 
+        let mock_mise_path = bin_dir.join("mise");
         let script_content = format!(
-            "#!/bin/sh\ntouch \"{}\"\nif [ \"$1\" = \"which\" ] && [ \"$2\" = \"fzf\" ]; then\n  printf '%s\\n' \"{}\"\n  exit 0\nfi\nexit 0\n",
-            run_marker_path.to_str().unwrap(),
-            mock_fzf_path.to_str().unwrap()
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"{}\"\nif [ \"$1\" = \"which\" ] && [ \"$2\" = \"fzf\" ]; then\n  if [ -f \"{}\" ]; then printf '%s\\n' \"{}\"; exit 0; fi\n  exit 1\nfi\nif [ \"$1\" = \"use\" ]; then : > \"{}\"; exit 0; fi\nexit 0\n",
+            args_log.display(),
+            installed_marker.display(),
+            mock_fzf_path.display(),
+            installed_marker.display(),
         );
         write_executable(&mock_mise_path, &script_content);
 
-        // Update PATH to include our temp dir
-        let new_path = format!("{}:{}", temp_dir.path().to_str().unwrap(), original_path);
-        unsafe {
-            std::env::set_var("PATH", new_path);
-        }
+        let _path = crate::dot::test_util::EnvGuard::set("PATH", &bin_dir);
+        let _home = crate::dot::test_util::EnvGuard::set("HOME", temp_dir.path());
+        let _shell = crate::dot::test_util::EnvGuard::set("MISE_SHELL", "");
 
-        // Run the setup helper
         let result = try_setup_fzf_with_mise();
 
-        // Restore PATH and MISE_SHELL
-        unsafe {
-            std::env::set_var("PATH", original_path);
-            if let Ok(val) = original_mise_shell {
-                std::env::set_var("MISE_SHELL", val);
-            } else {
-                std::env::remove_var("MISE_SHELL");
-            }
-        }
-
-        // Assert that the command succeeded, resolved the binary, and ran
         assert_eq!(result.as_deref(), Some(mock_fzf_path.as_path()));
-        assert!(run_marker_path.exists());
+        assert!(installed_marker.exists());
+        let args = std::fs::read_to_string(args_log).unwrap();
+        assert!(args.lines().any(|line| line == "aqua:junegunn/fzf@0.76.0"));
     }
 }

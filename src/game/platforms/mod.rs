@@ -20,7 +20,7 @@ use anyhow::Result;
 use std::path::{Path, PathBuf};
 
 use crate::game::launch_command::{
-    EmulatorPlatform, GamescopeOptions, LaunchCommand, LaunchCommandKind,
+    EmulatorPlatform, GamescopeOptions, LaunchCommand, LaunchCommandKind, LaunchCommandSpec,
 };
 use crate::game::utils::path::is_valid_wine_prefix;
 use crate::menu::protocol::FzfPreview;
@@ -166,7 +166,8 @@ impl LaunchCommandBuilderContext {
     }
 
     fn add_presets_from_launch_command(&mut self, command: &LaunchCommand) {
-        match &command.kind {
+        let parsed = command.parsed();
+        match &parsed.kind {
             LaunchCommandKind::Steam(steam) => {
                 self.push_preset(LaunchCommandBuilderPreset {
                     launcher: LauncherType::Steam,
@@ -510,7 +511,10 @@ pub fn build_launch_command_with_context(
         None => return Ok(None),
     };
 
-    build_selected_launcher(launcher_type, context)
+    Ok(
+        build_selected_launcher(launcher_type, context)?
+            .map(LaunchCommandSpec::into_launch_command),
+    )
 }
 
 pub(crate) fn build_emulator_launch_from_save(
@@ -533,7 +537,9 @@ pub(crate) fn build_optional_launch_command(
             Some(LauncherType::Skip) => return Ok(DialogOutcome::Submitted(None)),
             Some(launcher) => {
                 if let Some(command) = build_selected_launcher(launcher, context)? {
-                    return Ok(DialogOutcome::Submitted(Some(command)));
+                    return Ok(DialogOutcome::Submitted(Some(
+                        command.into_launch_command(),
+                    )));
                 }
             }
         }
@@ -543,7 +549,7 @@ pub(crate) fn build_optional_launch_command(
 fn build_selected_launcher(
     launcher_type: LauncherType,
     context: Option<&LaunchCommandBuilderContext>,
-) -> Result<Option<LaunchCommand>> {
+) -> Result<Option<LaunchCommandSpec>> {
     let command = match launcher_type {
         LauncherType::Manual => {
             prompt_manual_command(context.and_then(|ctx| ctx.existing_launch_command.as_deref()))
@@ -662,7 +668,7 @@ mod tests {
 
     #[test]
     fn manual_entry_prefills_the_existing_launch_command() -> Result<()> {
-        let command = LaunchCommand::from_shell_or_manual("steam steam://rungameid/12345");
+        let command = LaunchCommand::from_shell("steam steam://rungameid/12345");
         let context = LaunchCommandBuilderContext::from_game(None, Some(&command));
         let manual = build_launcher_items(Some(&context), false)
             .iter()
@@ -706,7 +712,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         std::fs::create_dir(temp.path().join("drive_c")).unwrap();
         let executable = temp.path().join("drive_c/game.exe");
-        let command = LaunchCommand::from_shell_or_manual(format!("wine {}", executable.display()));
+        let command = LaunchCommand::from_shell(format!("wine {}", executable.display()));
         let context = LaunchCommandBuilderContext::from_game(None, Some(&command));
         let preset = context.preset_for(LauncherType::UmuRun).unwrap();
         assert!(matches!(&preset.data, BuilderPresetData::WinePrefix(path) if path == temp.path()));
@@ -717,8 +723,7 @@ mod tests {
     fn explicit_wine_prefix_takes_priority_over_inferred_save_prefix() {
         let temp = tempfile::tempdir().unwrap();
         std::fs::create_dir(temp.path().join("drive_c")).unwrap();
-        let command =
-            LaunchCommand::from_shell_or_manual("WINEPREFIX=/explicit wine /games/game.exe");
+        let command = LaunchCommand::from_shell("WINEPREFIX=/explicit wine /games/game.exe");
         let context = LaunchCommandBuilderContext::from_game(
             Some(&temp.path().join("drive_c/save")),
             Some(&command),
@@ -744,7 +749,7 @@ mod tests {
 
     #[test]
     fn recommends_eden_from_existing_launch_command() {
-        let command = LaunchCommand {
+        let command = LaunchCommandSpec {
             wrappers: Default::default(),
             kind: LaunchCommandKind::Emulator(EmulatorLaunchCommand {
                 platform: EmulatorPlatform::Eden,
@@ -754,7 +759,8 @@ mod tests {
                 game: PathBuf::from("/games/Test.xci"),
                 options: EmulatorOptions::default(),
             }),
-        };
+        }
+        .into_launch_command();
 
         let context = LaunchCommandBuilderContext::from_game(None, Some(&command));
 
@@ -786,10 +792,11 @@ mod tests {
 
     #[test]
     fn existing_launch_command_takes_priority_over_save_path_inference() {
-        let command = LaunchCommand {
+        let command = LaunchCommandSpec {
             wrappers: Default::default(),
             kind: LaunchCommandKind::Steam(SteamLaunchCommand { app_id: 12345 }),
-        };
+        }
+        .into_launch_command();
         let save_path =
             Path::new("/home/test/.local/share/eden/nand/user/save/0000000000000000/abcdef");
 
@@ -817,7 +824,7 @@ mod tests {
 }
 
 /// Prompt user to manually enter a launch command
-fn prompt_manual_command(current: Option<&str>) -> Result<Option<LaunchCommand>> {
+fn prompt_manual_command(current: Option<&str>) -> Result<Option<LaunchCommandSpec>> {
     let prompt = TextEditPrompt::new("Launch command", current)
         .header("Enter the launch command")
         .ghost("e.g., flatpak run com.valvesoftware.Steam -applaunch 12345");
@@ -827,9 +834,7 @@ fn prompt_manual_command(current: Option<&str>) -> Result<Option<LaunchCommand>>
             if command.trim().is_empty() {
                 Ok(None)
             } else {
-                Ok(Some(LaunchCommand::from_shell_or_manual(
-                    command.trim().to_string(),
-                )))
+                Ok(Some(LaunchCommandSpec::manual(command.trim())))
             }
         }
         _ => Ok(None),
@@ -839,7 +844,7 @@ fn prompt_manual_command(current: Option<&str>) -> Result<Option<LaunchCommand>>
 /// Prompt user to select an executable file
 fn prompt_executable_command(
     context: Option<&LaunchCommandBuilderContext>,
-) -> Result<Option<LaunchCommand>> {
+) -> Result<Option<LaunchCommandSpec>> {
     let mut builder = FilePickerBuilder::new()
         .hint("Select a binary or script to launch the game")
         .show_hidden(false);
@@ -856,13 +861,13 @@ fn prompt_executable_command(
 
     match builder.pick_one()? {
         crate::menu_utils::DialogOutcome::Submitted(path) => {
-            Ok(Some(LaunchCommand::executable(&path)))
+            Ok(Some(LaunchCommandSpec::executable(&path)))
         }
         crate::menu_utils::DialogOutcome::Cancelled => Ok(None),
     }
 }
 
-fn apply_launch_wrappers(mut command: LaunchCommand) -> Result<LaunchCommand> {
+fn apply_launch_wrappers(mut command: LaunchCommandSpec) -> Result<LaunchCommandSpec> {
     let selected = ask_launch_wrappers()?;
 
     command.wrappers.gamemode = selected.contains(&LaunchWrapperOption::Gamemode);

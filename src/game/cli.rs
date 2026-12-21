@@ -124,6 +124,9 @@ pub enum GameCommands {
         /// Open the menu in a GUI terminal window
         #[arg(long = "gui")]
         gui: bool,
+        /// Internal: launched from the ins-created Steam menu shortcut
+        #[arg(long, hide = true)]
+        from_steam: bool,
     },
     /// Remove a game from tracking
     Remove {

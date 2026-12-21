@@ -16,8 +16,18 @@ pub static FZF: Dependency = Dependency {
         PackageDefinition::pacman("fzf"),
         PackageDefinition::apk("fzf"),
         PackageDefinition::apt("fzf"),
+        PackageDefinition::mise(MiseTool::new(
+            "fzf",
+            MiseBackend::Aqua {
+                package: "junegunn/fzf",
+            },
+            "0.76.0",
+        )),
     ],
-    probes: &[DependencyProbe::WhichSucceeds("fzf")],
+    probes: &[
+        DependencyProbe::WhichSucceeds("fzf"),
+        DependencyProbe::MiseTool { binary: "fzf" },
+    ],
 };
 
 pub static GIT: Dependency = Dependency {
@@ -47,8 +57,18 @@ pub static GUM: Dependency = Dependency {
     packages: &[
         PackageDefinition::pacman("gum"),
         PackageDefinition::apk("gum"),
+        PackageDefinition::mise(MiseTool::new(
+            "gum",
+            MiseBackend::Aqua {
+                package: "charmbracelet/gum",
+            },
+            "0.17.0",
+        )),
     ],
-    probes: &[DependencyProbe::WhichSucceeds("gum")],
+    probes: &[
+        DependencyProbe::WhichSucceeds("gum"),
+        DependencyProbe::MiseTool { binary: "gum" },
+    ],
 };
 
 pub static CFDISK: Dependency = Dependency {
@@ -161,8 +181,40 @@ pub static RESTIC: Dependency = Dependency {
         PackageDefinition::pacman("restic"),
         PackageDefinition::apk("restic"),
         PackageDefinition::apt("restic"),
+        PackageDefinition::mise(MiseTool::new(
+            "restic",
+            MiseBackend::Aqua {
+                package: "restic/restic",
+            },
+            "0.20.0",
+        )),
     ],
-    probes: &[DependencyProbe::WhichSucceeds("restic")],
+    probes: &[
+        DependencyProbe::WhichSucceeds("restic"),
+        DependencyProbe::MiseTool { binary: "restic" },
+    ],
+};
+
+pub static RCLONE: Dependency = Dependency {
+    name: "rclone",
+    packages: &[
+        PackageDefinition::apk("rclone"),
+        PackageDefinition::pacman("rclone"),
+        PackageDefinition::apt("rclone"),
+        PackageDefinition::dnf("rclone"),
+        PackageDefinition::zypper("rclone"),
+        PackageDefinition::mise(MiseTool::new(
+            "rclone",
+            MiseBackend::Aqua {
+                package: "rclone/rclone",
+            },
+            "1.76.0",
+        )),
+    ],
+    probes: &[
+        DependencyProbe::WhichSucceeds("rclone"),
+        DependencyProbe::MiseTool { binary: "rclone" },
+    ],
 };
 
 pub static UMU_LAUNCHER: Dependency = Dependency {
@@ -247,6 +299,28 @@ mod tests {
             tested_commands(&ARCH_INSTALL_SCRIPTS),
             ["pacstrap", "arch-chroot", "genfstab"]
         );
+    }
+
+    #[test]
+    fn appimage_tools_have_pinned_mise_fallbacks() {
+        for (dependency, binary) in [
+            (&FZF, "fzf"),
+            (&GUM, "gum"),
+            (&RESTIC, "restic"),
+            (&RCLONE, "rclone"),
+        ] {
+            let mise = dependency
+                .packages
+                .iter()
+                .find(|package| package.manager() == PackageManager::Mise)
+                .unwrap_or_else(|| panic!("{} should have a Mise package", dependency.name));
+            assert_eq!(mise.package_name(), binary);
+            assert!(mise.install_arg().starts_with("aqua:"));
+            assert!(matches!(
+                dependency.probes.last(),
+                Some(DependencyProbe::MiseTool { binary: probe_binary }) if *probe_binary == binary
+            ));
+        }
     }
 
     #[test]

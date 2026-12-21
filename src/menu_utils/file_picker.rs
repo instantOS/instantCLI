@@ -175,6 +175,10 @@ impl FilePickerBuilder {
     }
 
     fn resolve_yazi_path() -> Result<PathBuf> {
+        crate::common::package::expose_dependency_commands(&[
+            &crate::settings::deps::YAZI,
+            &crate::settings::deps::YAZI_CLI,
+        ])?;
         which("yazi")
             .context("`yazi` command was not found. Install it to use the menu file picker.")
     }

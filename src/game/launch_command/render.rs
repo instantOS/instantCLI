@@ -1,13 +1,32 @@
 use super::{
-    EmulatorLaunchCommand, EmulatorLauncher, EmulatorPlatform, LaunchCommand, LaunchCommandKind,
-    WineRunner,
+    EmulatorLaunchCommand, EmulatorLauncher, EmulatorPlatform, LaunchCommandKind,
+    LaunchCommandSpec, LaunchWrappers, WineRunner,
 };
 
-pub(super) fn render_to_shell_command(command: &LaunchCommand) -> String {
+pub(super) fn render_to_shell_command(command: &LaunchCommandSpec) -> String {
     let env_assignments = env_assignments(command);
     let raw_command = raw_shell_command(command);
+    let body = render_body(command, env_assignments, raw_command);
 
-    if command.wrappers == Default::default() {
+    match &command.kind {
+        LaunchCommandKind::Wine(wine) => match &wine.working_dir {
+            Some(directory) => format!(
+                "cd -- {} && {}",
+                shell_escape(&directory.to_string_lossy()),
+                body
+            ),
+            None => body,
+        },
+        _ => body,
+    }
+}
+
+fn render_body(
+    command: &LaunchCommandSpec,
+    env_assignments: Vec<String>,
+    raw_command: Vec<String>,
+) -> String {
+    if command.wrappers == LaunchWrappers::default() {
         return match &command.kind {
             LaunchCommandKind::Manual { command } => command.clone(),
             _ => {
@@ -40,7 +59,7 @@ pub(super) fn render_to_shell_command(command: &LaunchCommand) -> String {
     parts.join(" ")
 }
 
-fn env_assignments(command: &LaunchCommand) -> Vec<String> {
+fn env_assignments(command: &LaunchCommandSpec) -> Vec<String> {
     let mut envs = Vec::new();
     if let LaunchCommandKind::Wine(wine) = &command.kind {
         if let Some(prefix) = &wine.prefix {
@@ -55,7 +74,7 @@ fn env_assignments(command: &LaunchCommand) -> Vec<String> {
     envs
 }
 
-fn raw_shell_command(command: &LaunchCommand) -> Vec<String> {
+fn raw_shell_command(command: &LaunchCommandSpec) -> Vec<String> {
     match &command.kind {
         LaunchCommandKind::Manual { command } => vec![command.clone()],
         LaunchCommandKind::Steam(steam) => {

@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 
-use crate::common::deps::RESTIC;
+use crate::common::deps::{RCLONE, RESTIC};
 use crate::common::package::{InstallResult, ensure_all};
 use crate::game::config::InstantGameConfig;
 use crate::game::utils::validation;
@@ -24,7 +24,7 @@ pub(crate) fn prepare() -> Result<bool> {
     let repository = config.repo.as_path().to_string_lossy();
     let mut dependencies = vec![&RESTIC];
     if rclone::repository_remote(&repository)?.is_some() {
-        dependencies.push(&rclone::RCLONE);
+        dependencies.push(&RCLONE);
     }
     match ensure_all(&dependencies)?.result {
         InstallResult::AlreadyInstalled | InstallResult::Installed => {}

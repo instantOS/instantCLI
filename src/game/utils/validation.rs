@@ -1,3 +1,5 @@
+use crate::common::deps::{RCLONE, RESTIC};
+use crate::common::package::expose_dependency_commands;
 use crate::game::config::InstantGameConfig;
 use crate::game::restic::backup;
 use crate::menu_utils::{ConfirmResult, FzfWrapper};
@@ -7,6 +9,7 @@ use anyhow::{Context, Result};
 /// Common validation utilities for game manager operations
 /// Check if restic is available and show error message if not
 pub fn check_restic_availability() -> Result<()> {
+    expose_dependency_commands(&[&RESTIC, &RCLONE])?;
     backup::GameBackup::validate_restic_version().map_err(|error| {
         anyhow::anyhow!(
             "{} Error: {error}\n\nInstall or upgrade restic before using game backups.",

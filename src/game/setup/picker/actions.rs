@@ -154,7 +154,7 @@ pub(super) fn setup_existing(
     let launch = if let Some(command) =
         manual.and_then(|(_, options)| options.launch_command.as_deref())
     {
-        Some(LaunchCommand::from_shell_or_manual(command))
+        Some(LaunchCommand::from_shell(command))
     } else if local_launch_configured || local.is_none() && portable_launch_configured {
         None
     } else if unresolved_launch.is_some() {
@@ -170,7 +170,7 @@ pub(super) fn setup_existing(
             "{} Using Steam app {app_id} from the selected backup history as the launch command.",
             char::from(NerdFont::Info)
         );
-        Some(LaunchCommand::from_shell_or_manual(format!(
+        Some(LaunchCommand::from_shell(format!(
             "steam steam://rungameid/{app_id}"
         )))
     } else {
@@ -237,7 +237,7 @@ pub(super) fn configure_launch_only(
         return Ok(false);
     }
     let command = if let Some(command) = manual_command {
-        Some(LaunchCommand::from_shell_or_manual(command))
+        Some(LaunchCommand::from_shell(command))
     } else {
         match device_command(local, local.and_then(|game| game.save_path.as_deref()))? {
             DialogOutcome::Submitted(command) => command,
