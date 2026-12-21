@@ -1,9 +1,21 @@
 use anyhow::{Result, anyhow};
 
+use crate::common::progress::create_spinner;
 use crate::game::operations::steam::{self, FileWriteAccess, FileWriteBlocker};
 use crate::menu_utils::{ConfirmResult, FzfWrapper};
+use crate::ui::{OutputFormat, get_output_format};
 
 use super::game_menu_message;
+
+fn with_spinner<T>(message: &str, operation: impl FnOnce() -> Result<T>) -> Result<T> {
+    if get_output_format() == OutputFormat::Json {
+        return operation();
+    }
+    let spinner = create_spinner(message.to_string());
+    let result = operation();
+    spinner.finish_and_clear();
+    result
+}
 
 pub(super) enum MutationOutcome<T> {
     Applied { value: T, restarted: bool },
@@ -65,9 +77,12 @@ pub(super) fn run_steam_mutation<T>(
                 return Ok(None);
             }
 
-            let restart = steam::DesktopSteamRestart::close_for_update()?;
+            let restart = with_spinner(
+                "Closing Steam...",
+                steam::DesktopSteamRestart::close_for_update,
+            )?;
             let result = operation();
-            let reopen_result = restart.reopen();
+            let reopen_result = with_spinner("Starting Steam...", || restart.reopen());
             match (result, reopen_result) {
                 (Ok(value), Ok(())) => Ok(Some(MutationOutcome::Applied {
                     value,
