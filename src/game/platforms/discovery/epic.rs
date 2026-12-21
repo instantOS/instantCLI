@@ -10,13 +10,21 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
+use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
+use walkdir::WalkDir;
 
 use super::DiscoveredGame;
+use super::steam::collect_steam_library_roots;
 use crate::common::TildePath;
-use crate::game::platforms::ludusavi::{DiscoveredWineSave, collect_primary_wine_prefix_saves};
+use crate::game::operations::steam::{SteamShortcut, list_steam_shortcuts};
+use crate::game::platforms::ludusavi::{
+    DiscoveredWineSave, WinePrefixScanOptions, choose_primary_save,
+    collect_primary_wine_prefix_saves, collect_primary_wine_prefix_saves_with,
+};
 use crate::menu::protocol::FzfPreview;
 use crate::ui::nerd_font::NerdFont;
 use crate::ui::preview::PreviewBuilder;
@@ -237,6 +245,164 @@ fn find_wine_prefix(path: &Path) -> Option<PathBuf> {
     }
 }
 
+fn load_junk_store_prefix_ids() -> HashMap<String, u32> {
+    let Some(home) = dirs::home_dir() else {
+        return HashMap::new();
+    };
+    load_junk_store_prefix_ids_from(&home.join("homebrew/data/Junk-Store/epic.db"))
+}
+
+fn load_junk_store_prefix_ids_from(path: &Path) -> HashMap<String, u32> {
+    let mut ids = HashMap::new();
+    if !path.is_file() {
+        return ids;
+    }
+    let Ok(connection) = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+        return ids;
+    };
+    let Ok(mut statement) = connection.prepare(
+        "SELECT ShortName, SteamClientID FROM Game \
+         WHERE SteamClientID IS NOT NULL AND SteamClientID != ''",
+    ) else {
+        return ids;
+    };
+    let Ok(rows) = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, Option<String>>(0)?,
+            row.get::<_, Option<String>>(1)?,
+        ))
+    }) else {
+        return ids;
+    };
+    for (short_name, client_id) in rows.flatten() {
+        let (Some(short_name), Some(client_id)) = (short_name, client_id) else {
+            continue;
+        };
+        if let Ok(app_id) = client_id.trim().parse::<u32>() {
+            ids.insert(short_name, app_id);
+        }
+    }
+    ids
+}
+
+fn compatdata_prefix(libraries: &[PathBuf], app_id: u32) -> Option<PathBuf> {
+    for library in libraries {
+        let prefix = library
+            .join("steamapps")
+            .join("compatdata")
+            .join(app_id.to_string())
+            .join("pfx");
+        if prefix.join("drive_c").is_dir() {
+            return Some(prefix);
+        }
+    }
+    None
+}
+
+fn shortcut_matches_game(shortcut: &SteamShortcut, game: &LegendaryInstalled) -> bool {
+    let launch = &shortcut.launch_options;
+    if launch.contains(&game.app_name)
+        && (launch.contains("epic-launcher")
+            || launch.contains("Junk-Store")
+            || launch.contains("legendary"))
+    {
+        return true;
+    }
+
+    let shortcut_exe = shortcut.exe.trim().trim_matches('"');
+    let expected_exe = game.install_path.join(&game.executable);
+    !shortcut_exe.is_empty() && Path::new(shortcut_exe) == expected_exe
+}
+
+fn shortcut_prefix(
+    game: &LegendaryInstalled,
+    libraries: &[PathBuf],
+    shortcuts: &[SteamShortcut],
+) -> Option<PathBuf> {
+    for shortcut in shortcuts {
+        if !shortcut_matches_game(shortcut, game) {
+            continue;
+        }
+        let explicit = shortcut.effective_app_id();
+        let computed = shortcut.compute_app_id();
+        for app_id in [explicit, computed] {
+            if let Some(prefix) = compatdata_prefix(libraries, app_id) {
+                return Some(prefix);
+            }
+        }
+    }
+    None
+}
+
+fn latest_modified(path: &Path) -> SystemTime {
+    let mut latest = std::fs::metadata(path)
+        .ok()
+        .and_then(|metadata| metadata.modified().ok())
+        .unwrap_or(UNIX_EPOCH);
+    if path.is_dir() {
+        for entry in WalkDir::new(path)
+            .into_iter()
+            .filter_map(|entry| entry.ok())
+        {
+            if let Some(modified) = entry
+                .metadata()
+                .ok()
+                .and_then(|metadata| metadata.modified().ok())
+            {
+                latest = latest.max(modified);
+            }
+        }
+    }
+    latest
+}
+
+/// Last-resort mapping for launchers that keep prefixes in Steam compatdata
+/// but do not record the shortcut app ID in a place we can read.
+fn prefix_by_save_match(libraries: &[PathBuf], game: &LegendaryInstalled) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    for library in libraries {
+        let compatdata = library.join("steamapps").join("compatdata");
+        for entry in std::fs::read_dir(&compatdata)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let prefix = entry.path().join("pfx");
+            if !prefix.join("drive_c").is_dir() {
+                continue;
+            }
+            let matches_title = |name: &str| names_match(name, &game.title);
+            let options = WinePrefixScanOptions::new(&prefix).with_name_filter(&matches_title);
+            if let Some(save) = choose_primary_save(collect_primary_wine_prefix_saves_with(options))
+            {
+                candidates.push((latest_modified(Path::new(&save.save_path)), prefix));
+            }
+        }
+    }
+    candidates.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+    candidates.into_iter().next().map(|(_, prefix)| prefix)
+}
+
+fn find_game_prefix(
+    game: &LegendaryInstalled,
+    libraries: &[PathBuf],
+    shortcuts: &[SteamShortcut],
+    junk_store_prefix_ids: &HashMap<String, u32>,
+) -> Option<PathBuf> {
+    if let Some(prefix) = find_wine_prefix(&game.install_path) {
+        return Some(prefix);
+    }
+    if let Some(app_id) = junk_store_prefix_ids.get(&game.app_name)
+        && let Some(prefix) = compatdata_prefix(libraries, *app_id)
+    {
+        return Some(prefix);
+    }
+    if let Some(prefix) = shortcut_prefix(game, libraries, shortcuts) {
+        return Some(prefix);
+    }
+    prefix_by_save_match(libraries, game)
+}
+
 /// Check if a Ludusavi game name matches an Epic game title.
 /// Uses case-insensitive matching with normalization so compact launcher
 /// titles like `RollerCoasterTycoon3` still match manifest names.
@@ -284,9 +450,14 @@ where
         .filter(|g| g.install_path.exists())
         .collect();
 
+    let libraries = collect_steam_library_roots().unwrap_or_default();
+    let shortcuts = list_steam_shortcuts().unwrap_or_default();
+    let junk_store_prefix_ids = load_junk_store_prefix_ids();
+
     let mut prefix_to_games: HashMap<PathBuf, Vec<&LegendaryInstalled>> = HashMap::new();
     for game in &valid_games {
-        if let Some(prefix) = find_wine_prefix(&game.install_path) {
+        if let Some(prefix) = find_game_prefix(game, &libraries, &shortcuts, &junk_store_prefix_ids)
+        {
             prefix_to_games.entry(prefix).or_default().push(game);
         }
     }
@@ -459,6 +630,49 @@ mod tests {
 
         let prefix = find_wine_prefix(&game_dir);
         assert!(prefix.is_none());
+    }
+
+    #[test]
+    fn loads_junk_store_short_name_prefix_ids() {
+        let temp = tempfile::tempdir().unwrap();
+        let db_path = temp.path().join("epic.db");
+        let connection = Connection::open(&db_path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE Game (ShortName TEXT, SteamClientID TEXT);\
+                 INSERT INTO Game VALUES ('guacamelee-app', '2682989042');\
+                 INSERT INTO Game VALUES ('missing-id', '');",
+            )
+            .unwrap();
+        drop(connection);
+
+        let ids = load_junk_store_prefix_ids_from(&db_path);
+
+        assert_eq!(ids.get("guacamelee-app"), Some(&2_682_989_042));
+        assert!(!ids.contains_key("missing-id"));
+    }
+
+    #[test]
+    fn resolves_install_outside_prefix_via_junk_store_db() {
+        let temp = tempfile::tempdir().unwrap();
+        let library = temp.path().join("SteamLibrary");
+        let prefix = library.join("steamapps/compatdata/2682989042/pfx");
+        std::fs::create_dir_all(prefix.join("drive_c")).unwrap();
+
+        let install_path = temp.path().join("Games/epic/Guacamelee2");
+        std::fs::create_dir_all(&install_path).unwrap();
+        let game = LegendaryInstalled {
+            app_name: "guacamelee-app".to_string(),
+            install_path,
+            title: "Guacamelee! 2".to_string(),
+            executable: "Game64.exe".to_string(),
+            launch_parameters: String::new(),
+        };
+        let ids = HashMap::from([("guacamelee-app".to_string(), 2_682_989_042)]);
+
+        let found = find_game_prefix(&game, &[library], &[], &ids);
+
+        assert_eq!(found, Some(prefix));
     }
 
     #[test]

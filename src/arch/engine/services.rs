@@ -1,6 +1,6 @@
 use crate::arch::arch_linux_variant::ArchLinuxVariant;
 use crate::arch::config::{DesktopEnvironment, DisplayManager};
-use crate::common::package::{PackageDefinition, PackageManager};
+use crate::common::package::PackageDefinition;
 
 /// A daemon and its separately packaged Artix init integration.
 #[derive(Debug, Clone, Copy)]
@@ -13,21 +13,21 @@ fn required_system_services(linux_variant: ArchLinuxVariant) -> [SystemService; 
     [
         SystemService {
             service_name: "NetworkManager",
-            daemon_package: PackageDefinition::new("networkmanager", PackageManager::Pacman),
+            daemon_package: PackageDefinition::pacman("networkmanager"),
         },
         SystemService {
             service_name: "sshd",
-            daemon_package: PackageDefinition::new("openssh", PackageManager::Pacman),
+            daemon_package: PackageDefinition::pacman("openssh"),
         },
         if linux_variant.is_systemd() {
             SystemService {
                 service_name: "systemd-timesyncd",
-                daemon_package: PackageDefinition::new("systemd", PackageManager::Pacman),
+                daemon_package: PackageDefinition::pacman("systemd"),
             }
         } else {
             SystemService {
                 service_name: "chrony",
-                daemon_package: PackageDefinition::new("chrony", PackageManager::Pacman),
+                daemon_package: PackageDefinition::pacman("chrony"),
             }
         },
     ]
@@ -38,11 +38,11 @@ fn display_manager_service(dm: crate::arch::config::DisplayManager) -> Option<Sy
     match dm {
         DisplayManager::Gdm => Some(SystemService {
             service_name: "gdm",
-            daemon_package: PackageDefinition::new("gdm", PackageManager::Pacman),
+            daemon_package: PackageDefinition::pacman("gdm"),
         }),
         DisplayManager::Lightdm => Some(SystemService {
             service_name: "lightdm",
-            daemon_package: PackageDefinition::new("lightdm", PackageManager::Pacman),
+            daemon_package: PackageDefinition::pacman("lightdm"),
         }),
         DisplayManager::None => None,
     }
@@ -52,18 +52,15 @@ fn vm_guest_service(linux_variant: ArchLinuxVariant, vm: Option<&str>) -> Option
     match vm {
         Some("kvm" | "qemu" | "bochs") => Some(SystemService {
             service_name: "qemu-guest-agent",
-            daemon_package: PackageDefinition::new("qemu-guest-agent", PackageManager::Pacman),
+            daemon_package: PackageDefinition::pacman("qemu-guest-agent"),
         }),
         Some("vmware") if linux_variant.is_systemd() => Some(SystemService {
             service_name: "vmtoolsd",
-            daemon_package: PackageDefinition::new("open-vm-tools", PackageManager::Pacman),
+            daemon_package: PackageDefinition::pacman("open-vm-tools"),
         }),
         Some("oracle") if linux_variant.is_systemd() => Some(SystemService {
             service_name: "vboxservice",
-            daemon_package: PackageDefinition::new(
-                "virtualbox-guest-utils",
-                PackageManager::Pacman,
-            ),
+            daemon_package: PackageDefinition::pacman("virtualbox-guest-utils"),
         }),
         _ => None,
     }
@@ -96,7 +93,9 @@ impl ServiceConfiguration {
             .iter()
             .chain(&optional)
             .chain(display_manager.iter())
-            .filter_map(|service| variant.init_service_package(service.daemon_package.package_name))
+            .filter_map(|service| {
+                variant.init_service_package(service.daemon_package.package_name())
+            })
             .collect();
         Self {
             required,

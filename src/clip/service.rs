@@ -188,7 +188,7 @@ pub fn disable() -> Result<()> {
 
 fn ensure_installed(dependency: &'static crate::common::package::Dependency) -> Result<bool> {
     Ok(matches!(
-        dependency.ensure()?,
+        dependency.ensure()?.result,
         InstallResult::Installed | InstallResult::AlreadyInstalled
     ))
 }

@@ -178,6 +178,28 @@ pub fn is_steam_installed() -> bool {
     collect_steam_library_roots().is_ok_and(|roots| !roots.is_empty())
 }
 
+/// Whether an app ID belongs to an installed native Steam app or a current
+/// non-Steam shortcut. Compatdata directories can outlive the shortcut that
+/// created them, so their numeric directory name is not enough to build a
+/// `steam://rungameid/...` command.
+pub(crate) fn is_known_steam_app_id(app_id: u32) -> bool {
+    let Ok(libraries) = collect_steam_library_roots() else {
+        return false;
+    };
+    let manifest = format!("appmanifest_{app_id}.acf");
+    if libraries
+        .iter()
+        .any(|library| library.join("steamapps").join(&manifest).is_file())
+    {
+        return true;
+    }
+    list_steam_shortcuts().is_ok_and(|shortcuts| {
+        shortcuts
+            .iter()
+            .any(|shortcut| shortcut.effective_app_id() == app_id)
+    })
+}
+
 pub(crate) fn installed_steam_titles() -> Result<Vec<(u32, String)>> {
     let mut titles: Vec<_> = collect_native_steam_names(&collect_steam_library_roots()?)
         .into_iter()
@@ -487,7 +509,7 @@ fn collect_shortcut_names() -> Result<HashMap<u32, String>> {
     let shortcuts = list_steam_shortcuts()?;
     let mut names = HashMap::new();
     for shortcut in shortcuts {
-        let app_id = shortcut.compute_app_id();
+        let app_id = shortcut.effective_app_id();
         names.entry(app_id).or_insert(shortcut.app_name);
     }
     Ok(names)

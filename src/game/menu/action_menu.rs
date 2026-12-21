@@ -319,6 +319,10 @@ fn action_steam_item(game_name: &str) -> GameActionItem {
         .blank()
         .text("The shortcut launches the game through ins and syncs saves when backups are set up.")
         .blank()
+        .subtext(&format!(
+            "Shortcuts are grouped in the Steam collection '{}'.",
+            steam::INS_STEAM_COLLECTION_NAME
+        ))
         .subtext("Note: Restart Steam after adding to see the shortcut.")
         .build();
 

@@ -10,7 +10,7 @@ use anyhow::{Context, Result, anyhow};
 
 use crate::common::package::{InstallResult, ensure_all};
 use crate::game::launch_command::{
-    LaunchCommand, LaunchCommandKind, ProtonSelection, WineLaunchCommand, WineRunner,
+    LaunchCommandKind, LaunchCommandSpec, ProtonSelection, WineLaunchCommand, WineRunner,
 };
 use crate::menu_utils::{
     ConfirmResult, FilePickerBuilder, FilePickerScope, FzfWrapper, PathInputBuilder,
@@ -32,7 +32,7 @@ impl UmuBuilder {
     /// Build a Wine/umu-run launch command interactively
     pub fn build_command(
         context: Option<&LaunchCommandBuilderContext>,
-    ) -> Result<Option<LaunchCommand>> {
+    ) -> Result<Option<LaunchCommandSpec>> {
         let prefix_hint = context
             .and_then(|ctx| {
                 ctx.presets
@@ -51,7 +51,7 @@ impl UmuBuilder {
         };
 
         if matches!(runner, WineRunner::UmuRun) {
-            match ensure_all(super::deps::dependencies_for_wine_runner(runner))? {
+            match ensure_all(super::deps::dependencies_for_wine_runner(runner))?.result {
                 InstallResult::Installed | InstallResult::AlreadyInstalled => {}
                 InstallResult::Declined => return Ok(None),
                 InstallResult::NotAvailable { hint, .. } => {
@@ -496,14 +496,18 @@ impl UmuBuilder {
         wine_prefix: Option<PathBuf>,
         proton_path: ProtonSelection,
         executable: &Path,
-    ) -> LaunchCommand {
-        LaunchCommand {
+    ) -> LaunchCommandSpec {
+        LaunchCommandSpec {
             wrappers: Default::default(),
             kind: LaunchCommandKind::Wine(WineLaunchCommand {
                 runner,
                 prefix: wine_prefix,
                 proton: proton_path,
                 executable: executable.to_path_buf(),
+                working_dir: executable
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                    .map(Path::to_path_buf),
             }),
         }
     }
@@ -635,6 +639,30 @@ mod tests {
         assert!(suggestions.contains(&shallow));
         assert!(!suggestions.contains(&deep));
         assert!(!suggestions.contains(&hidden));
+    }
+
+    #[test]
+    fn wine_builder_serializes_working_directory_into_command() {
+        let temp = tempfile::tempdir().unwrap();
+        let game_dir = temp.path().join("My Game");
+        let exe = game_dir.join("Game64.exe");
+        std::fs::create_dir_all(&game_dir).unwrap();
+        std::fs::write(&exe, b"").unwrap();
+
+        let spec = UmuBuilder::build_launch_command(
+            WineRunner::UmuRun,
+            Some(PathBuf::from("/prefix")),
+            ProtonSelection::UmuProtonLatest,
+            &exe,
+        );
+        let raw = spec.to_string();
+        assert!(raw.starts_with("cd -- "), "{raw}");
+        let parsed = crate::game::launch_command::LaunchCommand::from_shell(raw).parsed();
+        let crate::game::launch_command::LaunchCommandKind::Wine(wine) = parsed.kind else {
+            panic!("builder output should parse as Wine");
+        };
+        assert_eq!(wine.working_dir.as_deref(), Some(game_dir.as_path()));
+        assert_eq!(wine.executable, exe);
     }
 
     #[test]

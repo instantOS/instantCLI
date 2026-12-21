@@ -44,7 +44,7 @@ impl Setting for AutomountDisks {
         const UDISKIE_SERVICE_NAME: &str = "udiskie";
 
         // Ensure udiskie is installed
-        match UDISKIE.ensure()? {
+        match UDISKIE.ensure()?.result {
             InstallResult::Installed | InstallResult::AlreadyInstalled => {}
             _ => {
                 ctx.set_bool(Self::KEY, false);

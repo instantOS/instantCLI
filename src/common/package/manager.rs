@@ -1,11 +1,13 @@
 //! Package manager enum and related functionality.
 
+use std::path::PathBuf;
+
 use crate::common::distro::OperatingSystem;
 
 /// Represents how a package is installed - SINGLE SOURCE OF TRUTH for package managers.
 ///
 /// Covers the host's native distro manager as well as the cross-platform ones
-/// (Flatpak, AUR, Cargo).
+/// (Flatpak, Mise, AUR, Cargo).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PackageManager {
     // =========================================================================
@@ -26,10 +28,12 @@ pub enum PackageManager {
 
     // =========================================================================
     // Cross-platform / secondary package managers (tried as fallback)
-    // Priority order: Flatpak (prebuilt) → AUR (compiles) → Cargo (compiles)
+    // Priority order: Flatpak/Snap (prebuilt) → Mise (prebuilt) → AUR (compiles) → Cargo (compiles)
     // =========================================================================
     /// Flatpak - prebuilt, sandboxed, low resource usage
     Flatpak,
+    /// Mise - per-user tool manager for prebuilt CLI tools
+    Mise,
     /// AUR (Arch User Repository) - compiles from source
     Aur,
     /// Cargo - Rust packages, compiles from source, most resource intensive
@@ -61,18 +65,21 @@ impl PackageManager {
     /// Priority is based on resource usage: prebuilt packages preferred over compiled ones.
     /// - 0: Native package managers (highest priority)
     /// - 1: Flatpak/Snap (prebuilt)
-    /// - 2: AUR (compiles)
-    /// - 3: Cargo (compiles, most resource intensive)
+    /// - 2: Mise (prebuilt CLI tools)
+    /// - 3: AUR (compiles)
+    /// - 4: Cargo (compiles, most resource intensive)
     pub fn priority(&self) -> u8 {
         match self {
             // Native package managers - highest priority (prebuilt packages)
             Self::Pacman | Self::Apt | Self::Dnf | Self::Zypper | Self::Apk | Self::Pkg => 0,
             // Flatpak/Snap - prebuilt, sandboxed, low resource usage
             Self::Flatpak | Self::Snap => 1,
+            // Mise - prebuilt CLI tools, installed per user
+            Self::Mise => 2,
             // AUR - compiles from source, moderate resource usage
-            Self::Aur => 2,
+            Self::Aur => 3,
             // Cargo - compiles from source, highest resource usage
-            Self::Cargo => 3,
+            Self::Cargo => 4,
         }
     }
 
@@ -88,6 +95,7 @@ impl PackageManager {
 
             // Cross-platform managers - check binary availability
             Self::Flatpak => which::which("flatpak").is_ok(),
+            Self::Mise => mise_binary().is_some(),
             Self::Aur => {
                 OperatingSystem::detect().in_family(&OperatingSystem::Arch)
                     && detect_aur_helper().is_some()
@@ -114,6 +122,7 @@ impl PackageManager {
             Self::Apk => ("doas", &["apk", "--wait", "60", "--no-cache", "add"]),
             Self::Pkg => ("pkg", &["install", "-y"]),
             Self::Flatpak => ("flatpak", &["install", "-y", "flathub"]),
+            Self::Mise => ("mise", &["use", "-g"]),
             Self::Aur => {
                 // Will be handled specially to use detected AUR helper
                 ("yay", &["-S", "--noconfirm"])
@@ -132,6 +141,7 @@ impl PackageManager {
             Self::Apk => "APK",
             Self::Pkg => "Pkg",
             Self::Flatpak => "Flatpak",
+            Self::Mise => "Mise",
             Self::Aur => "AUR",
             Self::Cargo => "Cargo",
             Self::Snap => "Snap",
@@ -151,6 +161,7 @@ impl PackageManager {
             Self::Apk => "apk",
             Self::Pkg => "pkg",
             Self::Flatpak => "flatpak",
+            Self::Mise => "mise",
             Self::Aur => "aur",
             Self::Cargo => "cargo",
             Self::Snap => "snap",
@@ -170,6 +181,7 @@ impl PackageManager {
             Self::Apk => ("doas", &["apk", "--wait", "60", "del"]),
             Self::Pkg => ("pkg", &["uninstall", "-y"]),
             Self::Flatpak => ("flatpak", &["uninstall", "-y"]),
+            Self::Mise => ("mise", &["unuse", "-g"]),
             Self::Aur => ("yay", &["-R", "--noconfirm"]),
             Self::Cargo => ("cargo", &["uninstall"]),
             Self::Snap => ("sudo", &["snap", "remove"]),
@@ -198,12 +210,26 @@ impl std::str::FromStr for PackageManager {
             "apk" => Ok(PackageManager::Apk),
             "pkg" => Ok(PackageManager::Pkg),
             "flatpak" => Ok(PackageManager::Flatpak),
+            "mise" => Ok(PackageManager::Mise),
             "aur" => Ok(PackageManager::Aur),
             "cargo" => Ok(PackageManager::Cargo),
             "snap" => Ok(PackageManager::Snap),
             _ => Err(format!("Unknown package manager: {}", s)),
         }
     }
+}
+
+/// Locate the mise executable.
+///
+/// Steam launches INS with a minimal `PATH` that often omits `~/.local/bin`,
+/// so fall back to the standard per-user install location when `mise` is not
+/// on `PATH`.
+pub(crate) fn mise_binary() -> Option<PathBuf> {
+    if let Ok(path) = which::which("mise") {
+        return Some(path);
+    }
+    let candidate = dirs::home_dir()?.join(".local/bin/mise");
+    candidate.is_file().then_some(candidate)
 }
 
 /// The first available AUR helper on this system.
@@ -245,6 +271,7 @@ mod tests {
         assert!(PackageManager::Zypper.is_native());
 
         assert!(!PackageManager::Flatpak.is_native());
+        assert!(!PackageManager::Mise.is_native());
         assert!(!PackageManager::Aur.is_native());
         assert!(!PackageManager::Cargo.is_native());
         assert!(!PackageManager::Snap.is_native());
@@ -254,6 +281,7 @@ mod tests {
     fn test_is_universal() {
         assert!(!PackageManager::Pacman.is_universal());
         assert!(PackageManager::Flatpak.is_universal());
+        assert!(PackageManager::Mise.is_universal());
         assert!(PackageManager::Cargo.is_universal());
         assert!(PackageManager::Snap.is_universal());
     }
@@ -268,11 +296,14 @@ mod tests {
         assert_eq!(PackageManager::Flatpak.priority(), 1);
         assert_eq!(PackageManager::Snap.priority(), 1);
 
-        // AUR (2)
-        assert_eq!(PackageManager::Aur.priority(), 2);
+        // Mise (2)
+        assert_eq!(PackageManager::Mise.priority(), 2);
 
-        // Cargo last (3)
-        assert_eq!(PackageManager::Cargo.priority(), 3);
+        // AUR (3)
+        assert_eq!(PackageManager::Aur.priority(), 3);
+
+        // Cargo last (4)
+        assert_eq!(PackageManager::Cargo.priority(), 4);
     }
 
     #[test]
@@ -280,6 +311,7 @@ mod tests {
         assert_eq!(PackageManager::Pacman.display_name(), "Pacman");
         assert_eq!(PackageManager::Apt.display_name(), "APT");
         assert_eq!(PackageManager::Flatpak.display_name(), "Flatpak");
+        assert_eq!(PackageManager::Mise.display_name(), "Mise");
         assert_eq!(PackageManager::Snap.display_name(), "Snap");
     }
 
@@ -292,6 +324,17 @@ mod tests {
         let (cmd, args) = PackageManager::Snap.uninstall_command();
         assert_eq!(cmd, "sudo");
         assert_eq!(args, &["snap", "remove"]);
+    }
+
+    #[test]
+    fn test_mise_commands() {
+        let (cmd, args) = PackageManager::Mise.install_command();
+        assert_eq!(cmd, "mise");
+        assert_eq!(args, &["use", "-g"]);
+
+        let (cmd, args) = PackageManager::Mise.uninstall_command();
+        assert_eq!(cmd, "mise");
+        assert_eq!(args, &["unuse", "-g"]);
     }
 
     #[test]
@@ -322,6 +365,10 @@ mod tests {
         assert_eq!(
             PackageManager::from_str("flatpak").unwrap(),
             PackageManager::Flatpak
+        );
+        assert_eq!(
+            PackageManager::from_str("mise").unwrap(),
+            PackageManager::Mise
         );
         assert_eq!(
             PackageManager::from_str("aur").unwrap(),
@@ -363,6 +410,7 @@ mod tests {
             PackageManager::Apk,
             PackageManager::Pkg,
             PackageManager::Flatpak,
+            PackageManager::Mise,
             PackageManager::Aur,
             PackageManager::Cargo,
             PackageManager::Snap,
@@ -383,6 +431,7 @@ mod tests {
         assert_eq!(PackageManager::Zypper.as_str(), "zypper");
         assert_eq!(PackageManager::Pkg.as_str(), "pkg");
         assert_eq!(PackageManager::Flatpak.as_str(), "flatpak");
+        assert_eq!(PackageManager::Mise.as_str(), "mise");
         assert_eq!(PackageManager::Aur.as_str(), "aur");
         assert_eq!(PackageManager::Cargo.as_str(), "cargo");
         assert_eq!(PackageManager::Snap.as_str(), "snap");

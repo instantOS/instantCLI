@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 
+use crate::common::deps::UMU_LAUNCHER;
 use crate::common::package::{InstallResult, ensure_all};
 use crate::game::config::{Game, GameInstallation, InstallationsConfig, InstantGameConfig};
 use crate::game::launch_command::LaunchCommand;
@@ -40,7 +41,7 @@ fn launch_with_ui(game_name: Option<String>, ui: &GameUi) -> Result<()> {
         return Ok(());
     }
 
-    let mut selected = if let Some(requested) = game_name {
+    let selected = if let Some(requested) = game_name {
         match launchables.iter().find(|game| game.name == requested) {
             Some(game) => game.clone(),
             None => {
@@ -76,14 +77,6 @@ fn launch_with_ui(game_name: Option<String>, ui: &GameUi) -> Result<()> {
         "Save ownership changed; retry launching the game"
     );
     game_config.validate_ownership(&installations)?;
-    // PCSX2 batch mode exits when the VM shuts down, retaining the owner lock
-    // for its entire lifetime. Save ownership comes from the declared binding.
-    if let crate::game::launch_command::LaunchCommandKind::Emulator(emulator) =
-        &mut selected.effective_command.kind
-        && emulator.platform == crate::game::launch_command::EmulatorPlatform::Pcsx2
-    {
-        emulator.options.batch_mode = true;
-    }
     if installations.owner_saves(&owner_id).is_err() {
         anyhow::ensure!(
             matches!(owner_id, crate::game::ownership::OwnerId::Game(_))
@@ -201,6 +194,22 @@ impl FzfSelectable for LaunchableGame {
     }
 }
 
+pub(crate) fn effective_launch_command(
+    games: &[Game],
+    installations: &[GameInstallation],
+    game_name: &str,
+) -> Option<LaunchCommand> {
+    let installation_command = installations
+        .iter()
+        .find(|installation| installation.game_name.0 == game_name)
+        .and_then(|installation| installation.launch_command.clone());
+    let game_command = games
+        .iter()
+        .find(|game| game.name.0 == game_name)
+        .and_then(|game| game.launch_command.clone());
+    installation_command.or(game_command)
+}
+
 fn collect_launchable_games(
     games: &[Game],
     installations: &[GameInstallation],
@@ -286,7 +295,11 @@ fn ensure_game_synced(report: &SyncReport, game_name: &str, phase: &str) -> Resu
 fn run_launch_command(game: &LaunchableGame) -> Result<()> {
     println!("Running launch command for {}", game.name);
 
-    match ensure_all(dependencies_for_launch_command(&game.effective_command))? {
+    let outcome = ensure_all(dependencies_for_launch_command(&game.effective_command))?;
+    let resolved_umu = outcome
+        .command(&UMU_LAUNCHER)
+        .map(|command| command.program().to_path_buf());
+    match outcome.result {
         InstallResult::Installed | InstallResult::AlreadyInstalled => {}
         InstallResult::Declined => return Err(anyhow!("umu-launcher installation cancelled")),
         InstallResult::NotAvailable { hint, .. } => {
@@ -301,16 +314,30 @@ fn run_launch_command(game: &LaunchableGame) -> Result<()> {
     // launch so the game menu can rank this game first.
     crate::game::frecency::record_launch(&game.name);
 
-    let status = Command::new("sh")
-        .arg("-c")
-        .arg(game.effective_command.to_string())
-        .status()
-        .with_context(|| {
-            format!(
-                "Failed to execute launch command '{}'.",
-                game.effective_command
-            )
-        })?;
+    let mut command = Command::new("sh");
+    command.arg("-c").arg(game.effective_command.as_str());
+    if let Some(program) = resolved_umu
+        && let Some(directory) = program.parent()
+    {
+        // Steam launches INS with a minimal PATH. The launch command stores
+        // `umu-run` by name, so expose the directory of the command resolved
+        // during ensure (for example a mise-managed install) to the shell.
+        let mut paths = vec![directory.to_path_buf()];
+        if let Some(existing) = std::env::var_os("PATH") {
+            paths.extend(std::env::split_paths(&existing));
+        }
+        command.env(
+            "PATH",
+            std::env::join_paths(paths).context("Failed to build launch PATH")?,
+        );
+    }
+
+    let status = command.status().with_context(|| {
+        format!(
+            "Failed to execute launch command '{}'.",
+            game.effective_command
+        )
+    })?;
 
     if !status.success() {
         eprintln!(
@@ -342,6 +369,110 @@ mod tests {
     /// test's temp dir.
     fn isolated_cache(temp: &tempfile::TempDir) -> crate::dot::test_util::EnvGuard {
         crate::dot::test_util::EnvGuard::set("XDG_CACHE_HOME", temp.path())
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn launch_executes_raw_shell_command_without_dropping_env_or_arguments() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir()?;
+        let _cache = isolated_cache(&temp);
+        let game_dir = temp.path().join("Game");
+        let bin_dir = temp.path().join("bin");
+        let cwd_record = temp.path().join("cwd");
+        let env_record = temp.path().join("env");
+        let args_record = temp.path().join("args");
+        std::fs::create_dir_all(&game_dir)?;
+        std::fs::create_dir_all(&bin_dir)?;
+        let executable = game_dir.join("Game64.exe");
+        std::fs::write(&executable, b"")?;
+
+        let wine = bin_dir.join("wine");
+        std::fs::write(
+            &wine,
+            format!(
+                "#!/bin/sh\npwd -P > {}\nprintf '%s\\n' \"${{DXVK_HUD:-}}\" > {}\nprintf '%s\\n' \"$@\" > {}\n",
+                crate::common::shell::shell_quote(&cwd_record.to_string_lossy()),
+                crate::common::shell::shell_quote(&env_record.to_string_lossy()),
+                crate::common::shell::shell_quote(&args_record.to_string_lossy()),
+            ),
+        )?;
+        std::fs::set_permissions(&wine, std::fs::Permissions::from_mode(0o755))?;
+
+        let mut paths = vec![bin_dir];
+        if let Some(existing) = std::env::var_os("PATH") {
+            paths.extend(std::env::split_paths(&existing));
+        }
+        let _path = crate::dot::test_util::EnvGuard::set("PATH", std::env::join_paths(paths)?);
+
+        let command = format!(
+            "cd -- {} && DXVK_HUD=1 wine {} --custom-flag",
+            crate::common::shell::shell_quote(&game_dir.to_string_lossy()),
+            crate::common::shell::shell_quote(&executable.to_string_lossy())
+        );
+        let selected =
+            collect_launchable_games(&[game("Wine Game", Some(&command))], &[]).remove(0);
+        run_launch_command(&selected)?;
+
+        let recorded_cwd = std::fs::read_to_string(&cwd_record)?;
+        assert_eq!(
+            std::fs::canonicalize(recorded_cwd.trim())?,
+            std::fs::canonicalize(&game_dir)?
+        );
+        assert_eq!(std::fs::read_to_string(&env_record)?.trim(), "1");
+        assert_eq!(
+            std::fs::read_to_string(&args_record)?,
+            format!("{}\n--custom-flag\n", executable.display())
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn recognized_wine_command_keeps_custom_env_when_executed() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir()?;
+        let _cache = isolated_cache(&temp);
+        let game_dir = temp.path().join("Game");
+        let bin_dir = temp.path().join("bin");
+        let env_record = temp.path().join("env");
+        std::fs::create_dir_all(&game_dir)?;
+        std::fs::create_dir_all(&bin_dir)?;
+        let executable = game_dir.join("Game64.exe");
+        std::fs::write(&executable, b"")?;
+
+        let wine = bin_dir.join("wine");
+        std::fs::write(
+            &wine,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"${{DXVK_HUD:-}}\" > {}\n",
+                crate::common::shell::shell_quote(&env_record.to_string_lossy()),
+            ),
+        )?;
+        std::fs::set_permissions(&wine, std::fs::Permissions::from_mode(0o755))?;
+
+        let mut paths = vec![bin_dir];
+        if let Some(existing) = std::env::var_os("PATH") {
+            paths.extend(std::env::split_paths(&existing));
+        }
+        let _path = crate::dot::test_util::EnvGuard::set("PATH", std::env::join_paths(paths)?);
+
+        let command = format!(
+            "DXVK_HUD=1 WINEPREFIX=/tmp/prefix wine {}",
+            crate::common::shell::shell_quote(&executable.to_string_lossy())
+        );
+        let selected =
+            collect_launchable_games(&[game("Wine Game", Some(&command))], &[]).remove(0);
+        assert!(matches!(
+            selected.effective_command.parsed().kind,
+            crate::game::launch_command::LaunchCommandKind::Wine(_)
+        ));
+        run_launch_command(&selected)?;
+
+        assert_eq!(std::fs::read_to_string(&env_record)?.trim(), "1");
+        Ok(())
     }
 
     #[test]
@@ -395,7 +526,7 @@ mod tests {
 
     fn game(name: &str, launch_command: Option<&str>) -> Game {
         let mut g = Game::new(name);
-        g.launch_command = launch_command.map(LaunchCommand::from_shell_or_manual);
+        g.launch_command = launch_command.map(LaunchCommand::from_shell);
         g
     }
 
@@ -405,7 +536,7 @@ mod tests {
             TildePath::new(PathBuf::from("/tmp/instantcli-tests")),
             crate::game::config::PathContentKind::Directory,
         );
-        inst.launch_command = launch_command.map(LaunchCommand::from_shell_or_manual);
+        inst.launch_command = launch_command.map(LaunchCommand::from_shell);
         inst
     }
 
@@ -420,16 +551,16 @@ mod tests {
         let launchable = &launchables[0];
         assert_eq!(
             launchable.effective_command,
-            LaunchCommand::from_shell_or_manual("install_cmd")
+            LaunchCommand::from_shell("install_cmd")
         );
         assert_eq!(launchable.source, LaunchCommandSource::Installation);
         assert_eq!(
             launchable.installation_command,
-            Some(LaunchCommand::from_shell_or_manual("install_cmd"))
+            Some(LaunchCommand::from_shell("install_cmd"))
         );
         assert_eq!(
             launchable.game_command,
-            Some(LaunchCommand::from_shell_or_manual("game_cmd"))
+            Some(LaunchCommand::from_shell("game_cmd"))
         );
     }
 
@@ -444,13 +575,13 @@ mod tests {
         let launchable = &launchables[0];
         assert_eq!(
             launchable.effective_command,
-            LaunchCommand::from_shell_or_manual("game_cmd")
+            LaunchCommand::from_shell("game_cmd")
         );
         assert_eq!(launchable.source, LaunchCommandSource::GameConfig);
         assert_eq!(launchable.installation_command, None);
         assert_eq!(
             launchable.game_command,
-            Some(LaunchCommand::from_shell_or_manual("game_cmd"))
+            Some(LaunchCommand::from_shell("game_cmd"))
         );
     }
 

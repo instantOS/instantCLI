@@ -2,8 +2,10 @@ mod action_menu;
 mod actions;
 mod edit_menu;
 mod editors;
+pub(crate) mod shortcuts;
 pub mod sort;
 mod state;
+mod steam_guard;
 
 use anyhow::{Context, Result, anyhow};
 
@@ -14,8 +16,8 @@ use crate::game::config::{
 use crate::game::games::AddGameOptions;
 use crate::game::games::selection::{GameMenuEntry, select_game_menu_entry};
 use crate::game::launch_command::LaunchCommand;
+use crate::game::operations::steam;
 use crate::game::operations::sync::sync_game_saves;
-use crate::game::operations::{desktop, steam};
 use crate::game::setup;
 use crate::menu_utils::{FzfWrapper, Header, HeaderBuilder, MenuCursor};
 use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored};
@@ -26,7 +28,7 @@ use actions::{ActionResult, handle_action};
 use sort::GameSort;
 use state::{EditState, GameState};
 
-fn game_menu_message(message: &str) -> Result<()> {
+pub(super) fn game_menu_message(message: &str) -> Result<()> {
     FzfWrapper::builder()
         .gamepad_navigation(true)
         .message(message)
@@ -34,6 +36,20 @@ fn game_menu_message(message: &str) -> Result<()> {
 }
 
 pub fn game_menu(provided_game_name: Option<String>) -> Result<()> {
+    game_menu_inner(provided_game_name)
+}
+
+/// Entry point used by the CLI so shortcuts launched from Steam can report that.
+pub fn game_menu_with_options(provided_game_name: Option<String>, from_steam: bool) -> Result<()> {
+    if from_steam {
+        steam::mark_launched_from_steam();
+    }
+    game_menu_inner(provided_game_name)
+}
+
+fn game_menu_inner(provided_game_name: Option<String>) -> Result<()> {
+    // Reconcile existing shortcuts into the ins Steam collection after upgrades.
+    steam::reconcile_ins_collection();
     // Check if game manager is initialized
     let config = InstantGameConfig::load().context("Failed to load game configuration")?;
     if !config.is_initialized() {
@@ -73,48 +89,8 @@ pub fn game_menu(provided_game_name: Option<String>) -> Result<()> {
                 // Return to menu after user dismisses the message
                 continue;
             }
-            GameMenuEntry::AddMenuToSteam => {
-                match steam::add_game_menu_to_steam() {
-                    Ok((true, steam_running)) => {
-                        let base_msg = "Added 'ins game menu' to Steam.";
-                        let msg = if steam_running {
-                            format!(
-                                "{}\n\n{}",
-                                base_msg,
-                                steam::format_steam_running_warning("added")
-                            )
-                        } else {
-                            format!("{}\n\nRestart Steam to see it in your library.", base_msg)
-                        };
-                        game_menu_message(&msg)?;
-                    }
-                    Ok((false, _)) => {
-                        game_menu_message("'ins game menu' is already in your Steam library.")?;
-                    }
-                    Err(e) => {
-                        game_menu_message(&format!("Failed to add to Steam: {}", e))?;
-                    }
-                }
-                continue;
-            }
-            GameMenuEntry::AddMenuToDesktop => {
-                match desktop::add_menu_to_desktop() {
-                    Ok((true, Some(path))) => {
-                        game_menu_message(&format!(
-                            "Added 'ins game menu' to Desktop.\n\nLocation: {}",
-                            path.display()
-                        ))?;
-                    }
-                    Ok((true, None)) => {
-                        game_menu_message("Added 'ins game menu' to Desktop.")?;
-                    }
-                    Ok((false, _)) => {
-                        game_menu_message("'ins game menu' is already on your Desktop.")?;
-                    }
-                    Err(e) => {
-                        game_menu_message(&format!("Failed to add to Desktop: {}", e))?;
-                    }
-                }
+            GameMenuEntry::ManageShortcuts => {
+                shortcuts::run_shortcuts_menu()?;
                 continue;
             }
             GameMenuEntry::Game(game_name, _) => {
@@ -225,7 +201,7 @@ fn prepare_prefilled_state(
     game.launch_command = options
         .launch_command
         .filter(|value| !value.trim().is_empty())
-        .map(LaunchCommand::from_shell_or_manual);
+        .map(LaunchCommand::from_shell);
     let installation_index = if let Some(id) = group {
         anyhow::ensure!(
             game_config.save_groups.iter().any(|group| group.id == id),

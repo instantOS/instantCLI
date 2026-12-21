@@ -11,7 +11,7 @@ use crate::ui::prelude::*;
 
 pub async fn handle_update_command(debug: bool) -> Result<()> {
     // 1. Ensure topgrade is installed
-    match ensure_all(&[&TOPGRADE])? {
+    match ensure_all(&[&TOPGRADE])?.result {
         InstallResult::Installed | InstallResult::AlreadyInstalled => {}
         InstallResult::Declined => {
             emit(

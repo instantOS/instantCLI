@@ -393,8 +393,7 @@ pub fn add_member(
     );
     let mut game = super::config::Game::new(name);
     game.description = description;
-    game.launch_command =
-        launch_command.map(super::launch_command::LaunchCommand::from_shell_or_manual);
+    game.launch_command = launch_command.map(super::launch_command::LaunchCommand::from_shell);
     game.save_group = Some(group.into());
     config.games.push(game);
     config.validate_ownership(&InstallationsConfig::load()?)?;

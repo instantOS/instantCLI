@@ -146,7 +146,9 @@ impl GameBackup {
                         .find(|game| &game.name.0 == name)
                         .and_then(|game| game.launch_command.as_ref())
                 });
-            if let Some(LaunchCommandKind::Steam(steam)) = command.map(|command| &command.kind)
+            let parsed = command.map(crate::game::launch_command::LaunchCommand::parsed);
+            if let Some(LaunchCommandKind::Steam(steam)) =
+                parsed.as_ref().map(|command| &command.kind)
                 && super::tags::is_steam_store_app(steam.app_id)
             {
                 tags.push(format!(

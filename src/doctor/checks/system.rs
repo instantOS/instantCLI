@@ -296,7 +296,7 @@ impl DoctorCheck for PendingUpdatesCheck {
 
         // Ensure pacman-contrib is installed (provides checkupdates)
         if !PACMAN_CONTRIB.is_installed() {
-            match ensure_all(&[&PACMAN_CONTRIB])? {
+            match ensure_all(&[&PACMAN_CONTRIB])?.result {
                 InstallResult::Installed | InstallResult::AlreadyInstalled => {}
                 _ => return Err(anyhow::anyhow!("pacman-contrib installation cancelled")),
             }

@@ -136,6 +136,7 @@ fn run_password_prompt(
     header: Option<&str>,
     unlimited_length: bool,
 ) -> Result<DialogOutcome<String>> {
+    crate::common::package::expose_dependency_commands(&[&crate::common::deps::GUM])?;
     let mut cmd = Command::new("gum");
     cmd.arg("input").arg("--password");
     if unlimited_length {

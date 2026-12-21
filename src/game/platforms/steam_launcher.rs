@@ -1,6 +1,6 @@
 use anyhow::{Result, anyhow};
 
-use crate::game::launch_command::{LaunchCommand, LaunchCommandKind, SteamLaunchCommand};
+use crate::game::launch_command::{LaunchCommandKind, LaunchCommandSpec, SteamLaunchCommand};
 use crate::menu_utils::{TextEditPrompt, prompt_text_edit};
 
 use super::prompts::confirm_command;
@@ -8,13 +8,13 @@ use super::prompts::confirm_command;
 pub struct SteamBuilder;
 
 impl SteamBuilder {
-    pub fn build_command(app_id_hint: Option<u32>) -> Result<Option<LaunchCommand>> {
+    pub fn build_command(app_id_hint: Option<u32>) -> Result<Option<LaunchCommandSpec>> {
         let app_id = match Self::select_app_id(app_id_hint)? {
             Some(app_id) => app_id,
             None => return Ok(None),
         };
 
-        let command = LaunchCommand {
+        let command = LaunchCommandSpec {
             wrappers: Default::default(),
             kind: LaunchCommandKind::Steam(SteamLaunchCommand { app_id }),
         };

@@ -232,6 +232,10 @@ pub(crate) fn preview_sync_state(
     owner: &crate::game::ownership::SaveOwner,
     config: &InstantGameConfig,
 ) -> Result<SyncPreview> {
+    crate::common::package::expose_dependency_commands(&[
+        &crate::common::deps::RESTIC,
+        &crate::common::deps::RCLONE,
+    ])?;
     let mut view = crate::game::restic::cache::SnapshotView::default();
     let action = decision::determine_action(owner, config, false, &mut view)?;
     // determine_action refreshes the snapshot cache, so this does not invoke

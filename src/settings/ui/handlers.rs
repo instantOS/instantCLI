@@ -4,7 +4,7 @@
 
 use anyhow::Result;
 
-use crate::common::package::{Dependency, InstallResult, ensure_all};
+use crate::common::package::{InstallResult, ensure_all};
 use crate::settings::context::SettingsContext;
 use crate::settings::setting::Setting;
 
@@ -23,29 +23,23 @@ enum RequirementsResult {
 /// Check requirements for a setting, prompting installation if needed
 fn ensure_requirements(setting: &'static dyn Setting) -> Result<RequirementsResult> {
     let metadata = setting.metadata();
-
-    // Check which dependencies are missing
-    let mut required_deps: Vec<&'static Dependency> = Vec::new();
-
-    for dep in metadata.requirements {
-        if !dep.is_installed() {
-            required_deps.push(dep);
-        }
+    if metadata.requirements.is_empty() {
+        return Ok(RequirementsResult::Satisfied);
     }
 
-    // Batch install any missing dependencies
-    if !required_deps.is_empty() {
-        match ensure_all(&required_deps)? {
-            InstallResult::Installed | InstallResult::AlreadyInstalled => {}
-            InstallResult::Declined => {
-                return Ok(RequirementsResult::Declined);
-            }
-            InstallResult::NotAvailable { name, hint } => {
-                return Ok(RequirementsResult::NotAvailable { name, hint });
-            }
-            InstallResult::Failed { reason } => {
-                return Ok(RequirementsResult::Failed { reason });
-            }
+    // ensure_all probes each dependency once, installs only what is missing,
+    // and exposes Mise-resolved command directories to PATH even when
+    // everything is already installed.
+    match ensure_all(&metadata.requirements)?.result {
+        InstallResult::Installed | InstallResult::AlreadyInstalled => {}
+        InstallResult::Declined => {
+            return Ok(RequirementsResult::Declined);
+        }
+        InstallResult::NotAvailable { name, hint } => {
+            return Ok(RequirementsResult::NotAvailable { name, hint });
+        }
+        InstallResult::Failed { reason } => {
+            return Ok(RequirementsResult::Failed { reason });
         }
     }
 

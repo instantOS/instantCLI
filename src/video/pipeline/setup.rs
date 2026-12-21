@@ -128,7 +128,7 @@ fn setup_external_tools() -> Result<()> {
         None,
     );
 
-    match crate::common::package::ensure_all(&missing) {
+    match crate::common::package::ensure_all(&missing).map(|outcome| outcome.result) {
         Ok(crate::common::package::InstallResult::AlreadyInstalled)
         | Ok(crate::common::package::InstallResult::Installed) => {
             emit(

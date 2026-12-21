@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 
 use crate::game::launch_command::{
     EmulatorLaunchCommand, EmulatorLauncher, EmulatorOptions, EmulatorPlatform, LaunchCommand,
-    LaunchCommandKind,
+    LaunchCommandKind, LaunchCommandSpec,
 };
 use crate::menu_utils::{ConfirmResult, DialogOutcome, FzfPreview, FzfSelectable, FzfWrapper};
 use crate::ui::catppuccin::{colors, format_icon_colored};
@@ -145,7 +145,7 @@ fn select_launcher(
 pub(super) fn build_command(
     platform: EmulatorPlatform,
     context: Option<&LaunchCommandBuilderContext>,
-) -> Result<Option<LaunchCommand>> {
+) -> Result<Option<LaunchCommandSpec>> {
     build_with_rom_suggestions(platform, context, None)
 }
 
@@ -191,7 +191,8 @@ pub(super) fn build_switch_launch_from_save(
     let suggestions = if matching.is_empty() { other } else { matching };
     let command = build_with_rom_suggestions(platform, Some(&context), Some(suggestions))?
         .map(super::apply_launch_wrappers)
-        .transpose()?;
+        .transpose()?
+        .map(LaunchCommandSpec::into_launch_command);
     Ok(Some(match command {
         Some(command) => DialogOutcome::Submitted(command),
         None => DialogOutcome::Cancelled,
@@ -218,7 +219,8 @@ pub(super) fn build_pcsx2_launch_from_save(
     let roms = super::discovery::pcsx2::game_files(installation);
     let command = build_with_launcher(platform, launcher, None, Some(roms))?
         .map(super::apply_launch_wrappers)
-        .transpose()?;
+        .transpose()?
+        .map(LaunchCommandSpec::into_launch_command);
     Ok(Some(match command {
         Some(command) => DialogOutcome::Submitted(command),
         None => DialogOutcome::Cancelled,
@@ -229,7 +231,7 @@ fn build_with_rom_suggestions(
     platform: EmulatorPlatform,
     context: Option<&LaunchCommandBuilderContext>,
     suggested_roms: Option<Vec<PathBuf>>,
-) -> Result<Option<LaunchCommand>> {
+) -> Result<Option<LaunchCommandSpec>> {
     let Some(launcher) = select_launcher(platform, context, &[])? else {
         return Ok(None);
     };
@@ -241,7 +243,7 @@ fn build_with_launcher(
     launcher: EmulatorLauncher,
     context: Option<&LaunchCommandBuilderContext>,
     suggested_roms: Option<Vec<PathBuf>>,
-) -> Result<Option<LaunchCommand>> {
+) -> Result<Option<LaunchCommandSpec>> {
     let mut prompt = FileSelectionPrompt::game_file(
         format!("Select {} game file", platform.system_name()),
         format!(
@@ -300,8 +302,8 @@ pub(crate) fn launch_command(
     launcher: EmulatorLauncher,
     game: &Path,
     options: EmulatorOptions,
-) -> LaunchCommand {
-    LaunchCommand {
+) -> LaunchCommandSpec {
+    LaunchCommandSpec {
         wrappers: Default::default(),
         kind: LaunchCommandKind::Emulator(EmulatorLaunchCommand {
             platform,

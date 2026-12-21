@@ -446,9 +446,7 @@ fn edit_game_launch_command(state: &mut EditState) -> Result<bool> {
                     .ghost("Leave empty to cancel"),
                 None,
                 "Launch command",
-                |value| {
-                    state.game_mut().launch_command = value.map(LaunchCommand::from_shell_or_manual)
-                },
+                |value| state.game_mut().launch_command = value.map(LaunchCommand::from_shell),
             )
             .suffix("in games.toml")
             .run()
@@ -543,8 +541,7 @@ fn edit_installation_launch_command(state: &mut EditState) -> Result<bool> {
                 "Launch command override",
                 |value| {
                     if let Some(installation) = state.installation_mut() {
-                        installation.launch_command =
-                            value.map(LaunchCommand::from_shell_or_manual);
+                        installation.launch_command = value.map(LaunchCommand::from_shell);
                     }
                 },
             )
@@ -714,7 +711,7 @@ mod tests {
 
     fn edit_state(game_cmd: Option<&str>, inst_cmd: Option<&str>) -> EditState {
         let mut game = Game::new("Test Game");
-        game.launch_command = game_cmd.map(LaunchCommand::from_shell_or_manual);
+        game.launch_command = game_cmd.map(LaunchCommand::from_shell);
 
         let game_config = InstantGameConfig {
             games: vec![game],
@@ -727,7 +724,7 @@ mod tests {
                 TildePath::new(PathBuf::from("/tmp/saves")),
                 PathContentKind::Directory,
             );
-            installation.launch_command = inst_cmd.map(LaunchCommand::from_shell_or_manual);
+            installation.launch_command = inst_cmd.map(LaunchCommand::from_shell);
             InstallationsConfig {
                 installations: vec![installation],
                 ..Default::default()

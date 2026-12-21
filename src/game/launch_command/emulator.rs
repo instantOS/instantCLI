@@ -105,6 +105,7 @@ mod tests {
     use super::*;
     use crate::game::launch_command::{
         EmulatorLaunchCommand, EmulatorLauncher, EmulatorOptions, LaunchCommand, LaunchCommandKind,
+        LaunchCommandSpec,
     };
 
     #[test]
@@ -125,7 +126,7 @@ mod tests {
                         if batch_mode && !platform.supports_batch_mode() {
                             continue;
                         }
-                        let command = LaunchCommand {
+                        let command = LaunchCommandSpec {
                             wrappers: Default::default(),
                             kind: LaunchCommandKind::Emulator(EmulatorLaunchCommand {
                                 platform,
@@ -139,7 +140,9 @@ mod tests {
                             }),
                         };
                         let shell = command.to_shell_command();
-                        assert_eq!(shell.parse::<LaunchCommand>().unwrap(), command, "{shell}");
+                        let round_trip = LaunchCommand::from_shell(shell.clone());
+                        assert_eq!(round_trip.parsed(), command, "{shell}");
+                        assert_eq!(round_trip.to_shell_command(), shell);
                     }
                 }
             }
@@ -148,8 +151,10 @@ mod tests {
 
     #[test]
     fn pcsx2_custom_configuration_arguments_roundtrip() {
-        let command: LaunchCommand = "pcsx2-qt -datapath '/custom data' -gamecfg '/settings/game.ini' -batch -- '/games/Title.iso'".parse().unwrap();
-        let LaunchCommandKind::Emulator(emulator) = &command.kind else {
+        let raw = "pcsx2-qt -datapath '/custom data' -gamecfg '/settings/game.ini' -batch -- '/games/Title.iso'";
+        let command = LaunchCommand::from_shell(raw);
+        let parsed = command.parsed();
+        let LaunchCommandKind::Emulator(emulator) = &parsed.kind else {
             panic!("PCSX2 flags were not parsed")
         };
         assert_eq!(
@@ -161,9 +166,11 @@ mod tests {
             Some(std::path::Path::new("/settings/game.ini"))
         );
         assert_eq!(
-            command.to_shell_command().parse::<LaunchCommand>().unwrap(),
-            command
+            parsed.to_shell_command(),
+            "pcsx2-qt -datapath '/custom data' -gamecfg /settings/game.ini -batch -- /games/Title.iso"
         );
+        // Advisory parsing never rewrites the stored raw command.
+        assert_eq!(command.as_str(), raw);
     }
 
     #[test]

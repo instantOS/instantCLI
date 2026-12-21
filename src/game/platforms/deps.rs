@@ -8,7 +8,8 @@ static NO_DEPENDENCIES: &[&Dependency] = &[];
 pub(crate) fn dependencies_for_launch_command(
     command: &LaunchCommand,
 ) -> &'static [&'static Dependency] {
-    match &command.kind {
+    let parsed = command.parsed();
+    match &parsed.kind {
         LaunchCommandKind::Wine(wine) => dependencies_for_wine_runner(wine.runner),
         _ => NO_DEPENDENCIES,
     }
@@ -26,19 +27,23 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::game::launch_command::{LaunchWrappers, ProtonSelection, WineLaunchCommand};
+    use crate::game::launch_command::{
+        LaunchCommandSpec, LaunchWrappers, ProtonSelection, WineLaunchCommand,
+    };
 
     #[test]
     fn umu_run_launch_commands_require_umu_launcher() {
-        let command = LaunchCommand {
+        let command = LaunchCommandSpec {
             wrappers: LaunchWrappers::default(),
             kind: LaunchCommandKind::Wine(WineLaunchCommand {
                 runner: WineRunner::UmuRun,
                 prefix: Some(PathBuf::from("/games/prefix")),
                 proton: ProtonSelection::UmuProtonLatest,
                 executable: PathBuf::from("/games/Test.exe"),
+                working_dir: None,
             }),
-        };
+        }
+        .into_launch_command();
 
         assert_eq!(
             dependencies_for_launch_command(&command)
@@ -51,15 +56,17 @@ mod tests {
 
     #[test]
     fn plain_wine_launch_commands_do_not_require_umu_launcher() {
-        let command = LaunchCommand {
+        let command = LaunchCommandSpec {
             wrappers: LaunchWrappers::default(),
             kind: LaunchCommandKind::Wine(WineLaunchCommand {
                 runner: WineRunner::Wine,
                 prefix: Some(PathBuf::from("/games/prefix")),
                 proton: ProtonSelection::UmuProtonLatest,
                 executable: PathBuf::from("/games/Test.exe"),
+                working_dir: None,
             }),
-        };
+        }
+        .into_launch_command();
 
         assert!(dependencies_for_launch_command(&command).is_empty());
     }

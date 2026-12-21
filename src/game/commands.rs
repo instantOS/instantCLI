@@ -1,7 +1,7 @@
 use anyhow::Result;
 
-use crate::common::deps::RESTIC;
-use crate::common::package::{InstallResult, ensure_all};
+use crate::common::deps::{RCLONE, RESTIC};
+use crate::common::package::{InstallResult, ensure_all, expose_dependency_commands};
 
 use super::cli::{DependencyCommands, GameCommands, GameDiscoverySourceArg};
 use super::deps::{
@@ -28,7 +28,7 @@ use super::cli::DebugCommands;
 
 /// Ensure restic is available, prompting for installation if needed
 fn ensure_restic_available() -> Result<()> {
-    match ensure_all(&[&RESTIC])? {
+    match ensure_all(&[&RESTIC])?.result {
         InstallResult::Installed | InstallResult::AlreadyInstalled => {
             super::utils::validation::check_restic_availability()
         }
@@ -43,6 +43,9 @@ fn ensure_restic_available() -> Result<()> {
 }
 
 pub fn handle_game_command(command: GameCommands, debug: bool) -> Result<()> {
+    // Game menus and previews can invoke backup tools without going through
+    // ensure_all; expose Mise-managed binaries before any bare-name command.
+    expose_dependency_commands(&[&RESTIC, &RCLONE])?;
     match command {
         GameCommands::Group { command } => super::save_groups::handle(command),
         GameCommands::Reconcile {
@@ -112,9 +115,19 @@ pub fn handle_game_command(command: GameCommands, debug: bool) -> Result<()> {
         GameCommands::Exec { command } => exec_game_command(command),
         GameCommands::List => display::list_games(),
         GameCommands::Info { game_name } => handle_info(game_name),
-        GameCommands::Menu { game_name, gui } => {
+        GameCommands::Menu {
+            game_name,
+            gui,
+            from_steam,
+        } => {
             if gui {
-                let extra: Vec<String> = game_name.iter().map(|n| n.to_string()).collect();
+                let mut extra = Vec::new();
+                if from_steam {
+                    extra.push("--from-steam".to_string());
+                }
+                if let Some(name) = game_name {
+                    extra.push(name);
+                }
                 return crate::common::terminal::launch_menu_in_terminal(
                     "game",
                     "Game Menu",
@@ -122,7 +135,7 @@ pub fn handle_game_command(command: GameCommands, debug: bool) -> Result<()> {
                     debug,
                 );
             }
-            menu::game_menu(game_name)
+            menu::game_menu_with_options(game_name, from_steam)
         }
         GameCommands::Remove { game_name, force } => remove_game(game_name, force),
         GameCommands::Backup { game_name } => {
