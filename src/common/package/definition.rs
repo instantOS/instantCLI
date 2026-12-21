@@ -96,7 +96,10 @@ impl MiseTool {
 
     /// A shell command that installs and activates this tool globally.
     pub fn install_hint(&self) -> String {
-        format!("mise use -g {}", self.spec())
+        format!(
+            "mise use -g {}",
+            crate::common::shell::shell_quote(&self.spec())
+        )
     }
 }
 
@@ -383,7 +386,7 @@ mod tests {
         );
         assert_eq!(
             pkg.install_hint(),
-            "mise use -g github:Open-Wine-Components/umu-launcher[asset_pattern=umu-launcher-*-zipapp.tar,bin_path=umu]@1.4.4"
+            "mise use -g 'github:Open-Wine-Components/umu-launcher[asset_pattern=umu-launcher-*-zipapp.tar,bin_path=umu]@1.4.4'"
         );
     }
 
