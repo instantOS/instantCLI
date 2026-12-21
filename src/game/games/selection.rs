@@ -1,6 +1,7 @@
 use crate::common::shell::shell_quote;
 use crate::game::config::{Game, InstallationsConfig, InstantGameConfig, PathContentKind};
 use crate::game::frecency::LaunchHistory;
+use crate::game::launch_command::{LaunchCommand, preview as launch_preview};
 use crate::game::menu::sort::{GameSort, sort_games};
 use crate::game::utils::save_files::{
     format_file_size, format_system_time_for_display, get_save_directory_info,
@@ -166,6 +167,9 @@ impl FzfSelectable for Game {
 
                 if let Some(command) = launch_command {
                     preview.push_str(&format!(" Launch: {}\n", command));
+                    for detail in launch_preview::details(command) {
+                        preview.push_str(&format!("   {}: {}\n", detail.label, detail.value));
+                    }
                 }
 
                 if preview.is_empty() {
@@ -182,7 +186,7 @@ impl Game {
     fn generate_preview_text(
         &self,
         description: &Option<String>,
-        launch_command: &Option<crate::game::launch_command::LaunchCommand>,
+        launch_command: &Option<LaunchCommand>,
         installation: Option<&crate::game::config::GameInstallation>,
     ) -> String {
         use crate::ui::catppuccin::colors;
@@ -199,7 +203,7 @@ impl Game {
 
         // Launch command
         if let Some(command) = launch_command {
-            builder = builder.field("Launch", &command.to_string());
+            builder = launch_preview::append_preview(builder, command);
         }
 
         if let Some(group) = &self.save_group {

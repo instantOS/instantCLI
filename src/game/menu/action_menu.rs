@@ -1,4 +1,5 @@
 use crate::common::shell::{current_exe_command, shell_quote};
+use crate::game::launch_command::{LaunchCommand, preview as launch_preview};
 use crate::game::operations::{desktop, steam};
 use crate::menu::protocol::FzfPreview;
 use crate::menu_utils::FzfSelectable;
@@ -132,7 +133,8 @@ fn action_launch_item(game_name: &str, state: &GameState) -> GameActionItem {
         });
 
     if let Some(cmd) = &state.launch_command {
-        builder = builder.blank().field("Command", cmd);
+        let command = LaunchCommand::from_shell(cmd.clone());
+        builder = launch_preview::append_preview(builder.blank(), &command);
     } else {
         builder = builder
             .blank()
@@ -171,6 +173,13 @@ fn action_edit_item(game_name: &str, state: &GameState) -> GameActionItem {
             "Launch Command",
             state.launch_command.as_deref().unwrap_or("<not set>"),
         );
+
+    if let Some(command) = state.launch_command.as_deref() {
+        let command = LaunchCommand::from_shell(command);
+        for detail in launch_preview::details(&command) {
+            builder = builder.bullet(&format!("{}: {}", detail.label, detail.value));
+        }
+    }
 
     if let Some(path) = &state.save_path {
         builder = builder

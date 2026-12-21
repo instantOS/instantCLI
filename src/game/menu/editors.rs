@@ -2,7 +2,7 @@ use super::game_menu_message;
 use anyhow::{Result, anyhow};
 
 use crate::common::display_server::DisplayServer;
-use crate::game::launch_command::LaunchCommand;
+use crate::game::launch_command::{LaunchCommand, preview as launch_preview};
 use crate::game::platforms::LaunchCommandBuilderContext;
 use crate::game::utils::path::{path_selection_to_tilde, prompt_for_save_path};
 use crate::menu::protocol::FzfPreview;
@@ -83,17 +83,23 @@ fn select_launch_command_input_method(
     }];
 
     if current.is_some() {
+        let mut remove_preview = PreviewBuilder::new()
+            .header(NerdFont::Trash, "Remove Command")
+            .text("Clear the current launch command.")
+            .blank()
+            .field("Current", current_display);
+        if let Some(current) = current {
+            let command = LaunchCommand::from_shell(current);
+            for detail in launch_preview::details(&command) {
+                remove_preview = remove_preview.field_indented(detail.label, &detail.value);
+            }
+        }
         items.push(InputMethodItem {
             display: format!(
                 "{} Remove command",
                 format_icon_colored(NerdFont::Trash, colors::RED)
             ),
-            preview: PreviewBuilder::new()
-                .header(NerdFont::Trash, "Remove Command")
-                .text("Clear the current launch command.")
-                .blank()
-                .field("Current", current_display)
-                .build(),
+            preview: remove_preview.build(),
             method: LaunchCommandInputMethod::Remove,
         });
     }
@@ -101,23 +107,28 @@ fn select_launch_command_input_method(
     if let Some(ref info) = other
         && current.is_none()
     {
+        let mut copy_preview = PreviewBuilder::new()
+            .header(
+                NerdFont::Clipboard,
+                &format!("Copy from {}", info.source_label),
+            )
+            .text(&format!(
+                "Use the {} command as a starting point.",
+                info.source_label,
+            ))
+            .blank()
+            .field("Command", info.command);
+        let command = LaunchCommand::from_shell(info.command);
+        for detail in launch_preview::details(&command) {
+            copy_preview = copy_preview.field_indented(detail.label, &detail.value);
+        }
         items.push(InputMethodItem {
             display: format!(
                 "{} Copy from {}",
                 format_icon_colored(NerdFont::Clipboard, colors::GREEN),
                 info.source_label,
             ),
-            preview: PreviewBuilder::new()
-                .header(
-                    NerdFont::Clipboard,
-                    &format!("Copy from {}", info.source_label),
-                )
-                .text(&format!(
-                    "Use the {} command as a starting point.",
-                    info.source_label,
-                ))
-                .blank()
-                .field("Command", info.command)
+            preview: copy_preview
                 .blank()
                 .text("The command will be copied into the editor")
                 .text("so you can use it as-is or adjust it.")
@@ -242,12 +253,25 @@ impl FzfSelectable for LaunchCommandOption {
     }
 }
 
+/// Format a raw command for plain-text previews, with structured details
+/// appended when the command is recognized.
+fn command_preview_value(command: &str) -> String {
+    let details = launch_preview::plain_details(&LaunchCommand::from_shell(command));
+    if details.is_empty() {
+        command.to_string()
+    } else {
+        format!("{command}\n  {}", details.join("\n  "))
+    }
+}
+
 /// Build the launch command submenu entries, in display order
 fn build_launch_command_menu(
     game_cmd: Option<&str>,
     has_installation: bool,
     inst_cmd: Option<&str>,
 ) -> Vec<LaunchCommandOption> {
+    let game_display = game_cmd.map(command_preview_value);
+    let inst_display = inst_cmd.map(command_preview_value);
     let mut options = vec![LaunchCommandOption {
         display: format!(
             "{} Edit shared command (games.toml)",
@@ -255,7 +279,7 @@ fn build_launch_command_menu(
         ),
         preview: format!(
             "Edit the launch command in games.toml\n\nCurrent value: {}\n\nThis command is shared across all devices.",
-            game_cmd.unwrap_or("<not set>")
+            game_display.as_deref().unwrap_or("<not set>")
         ),
         target: LaunchCommandTarget::GameConfig,
     }];
@@ -267,7 +291,8 @@ fn build_launch_command_menu(
                 format_icon_colored(NerdFont::Clipboard, colors::GREEN)
             ),
             preview: format!(
-                "Copy the shared launch command to the clipboard.\n\nCommand: {cmd}\n\nThe menu stays open afterwards."
+                "Copy the shared launch command to the clipboard.\n\nCommand: {}\n\nThe menu stays open afterwards.",
+                game_display.as_deref().unwrap_or(cmd)
             ),
             target: LaunchCommandTarget::CopySharedToClipboard,
         });
@@ -281,7 +306,7 @@ fn build_launch_command_menu(
             ),
             preview: format!(
                 "Edit the launch command override in installations.toml\n\nCurrent value: {}\n\nThis command is device-specific and overrides the shared command.",
-                inst_cmd.unwrap_or("<not set>")
+                inst_display.as_deref().unwrap_or("<not set>")
             ),
             target: LaunchCommandTarget::Installation,
         });
@@ -293,7 +318,8 @@ fn build_launch_command_menu(
                     format_icon_colored(NerdFont::Clipboard, colors::GREEN)
                 ),
                 preview: format!(
-                    "Copy the device-specific launch command override to the clipboard.\n\nCommand: {cmd}\n\nThe menu stays open afterwards."
+                    "Copy the device-specific launch command override to the clipboard.\n\nCommand: {}\n\nThe menu stays open afterwards.",
+                    inst_display.as_deref().unwrap_or(cmd)
                 ),
                 target: LaunchCommandTarget::CopyOverrideToClipboard,
             });

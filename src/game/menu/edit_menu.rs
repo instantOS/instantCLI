@@ -1,6 +1,7 @@
 use super::game_menu_message;
 use anyhow::Result;
 
+use crate::game::launch_command::{LaunchCommand, preview as launch_preview};
 use crate::menu_utils::{ConfirmResult, FzfSelectable, FzfWrapper, Header, MenuCursor};
 use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
@@ -245,10 +246,17 @@ fn build_menu_items(state: &EditState) -> Vec<MenuItem> {
         ("<not set>", "not configured")
     };
 
-    let launch_preview = PreviewBuilder::new()
+    let mut launch_preview_builder = PreviewBuilder::new()
         .header(NerdFont::Rocket, "Launch Command")
         .field("Effective command", effective_cmd)
-        .field("Source", cmd_source)
+        .field("Source", cmd_source);
+    if effective_cmd != "<not set>" {
+        let command = LaunchCommand::from_shell(effective_cmd);
+        for detail in launch_preview::details(&command) {
+            launch_preview_builder = launch_preview_builder.field(detail.label, &detail.value);
+        }
+    }
+    let launch_preview = launch_preview_builder
         .blank()
         .separator()
         .blank()

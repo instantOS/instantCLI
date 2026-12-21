@@ -1,4 +1,5 @@
 use crate::game::config::{InstallationsConfig, InstantGameConfig, PathContentKind};
+use crate::game::launch_command::{LaunchCommand, preview as launch_preview};
 use crate::game::utils::save_files::{
     format_file_size, format_system_time_for_display, get_save_directory_info,
 };
@@ -206,7 +207,12 @@ impl GameDetails {
 
         text.push_str(&format!("{}\n", "Configuration:".bold()));
         if let Some(command) = &self.launch_command {
-            text.push_str(&format!("   Launch Command: {}\n\n", command.blue()));
+            let launch = LaunchCommand::from_shell(command.clone());
+            text.push_str(&format!("   Launch Command: {}\n", command.blue()));
+            for detail in launch_preview::details(&launch) {
+                text.push_str(&format!("      {}: {}\n", detail.label, detail.value));
+            }
+            text.push('\n');
         } else {
             text.push('\n');
         }

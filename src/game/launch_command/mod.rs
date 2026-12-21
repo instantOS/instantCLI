@@ -1,6 +1,7 @@
 mod detect;
 mod emulator;
 mod parse;
+pub(crate) mod preview;
 mod render;
 mod tests;
 
