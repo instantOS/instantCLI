@@ -94,16 +94,24 @@ pub fn list_steam_shortcuts() -> Result<Vec<SteamShortcut>> {
         shortcuts.extend(read_shortcuts_vdf(&vdf_path).unwrap_or_default());
     }
 
+    deduplicate_shortcuts(&mut shortcuts);
+    Ok(shortcuts)
+}
+
+fn deduplicate_shortcuts(shortcuts: &mut Vec<SteamShortcut>) {
     shortcuts.sort_by(|a, b| {
         a.app_name
             .cmp(&b.app_name)
             .then_with(|| a.exe.cmp(&b.exe))
             .then_with(|| a.start_dir.cmp(&b.start_dir))
+            .then_with(|| a.effective_app_id().cmp(&b.effective_app_id()))
     });
-    shortcuts
-        .dedup_by(|a, b| a.app_name == b.app_name && a.exe == b.exe && a.start_dir == b.start_dir);
-
-    Ok(shortcuts)
+    shortcuts.dedup_by(|a, b| {
+        a.app_name == b.app_name
+            && a.exe == b.exe
+            && a.start_dir == b.start_dir
+            && a.effective_app_id() == b.effective_app_id()
+    });
 }
 
 fn find_steam_userdata_dirs() -> Result<Vec<PathBuf>> {
@@ -685,6 +693,17 @@ mod tests {
         assert_eq!(parsed[0].app_id, Some(3_109_391_012));
         assert_eq!(parsed[0].effective_app_id(), 3_109_391_012);
         assert_ne!(parsed[0].effective_app_id(), shortcut.compute_app_id());
+    }
+
+    #[test]
+    fn distinct_account_shortcuts_survive_deduplication() {
+        let mut a = SteamShortcut::new("Game", "game.exe", "/games", "");
+        a.app_id = Some(42);
+        let mut b = a.clone();
+        b.app_id = Some(43);
+        let mut shortcuts = vec![a.clone(), b, a];
+        deduplicate_shortcuts(&mut shortcuts);
+        assert_eq!(shortcuts.len(), 2);
     }
 
     #[test]
