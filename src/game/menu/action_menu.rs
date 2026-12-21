@@ -7,12 +7,14 @@ use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
 use crate::ui::preview::PreviewBuilder;
 
+use super::launcher_tools::LauncherTool;
 use super::state::GameState;
 
 /// Game action selection
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum GameAction {
     Launch,
+    Tool(LauncherTool),
     Edit,
     OpenSaveDirectory,
     Setup,
@@ -28,6 +30,7 @@ pub(super) enum GameAction {
 impl std::fmt::Display for GameAction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            GameAction::Tool(tool) => f.write_str(tool.key()),
             GameAction::Launch => write!(f, "launch"),
             GameAction::Edit => write!(f, "edit"),
             GameAction::OpenSaveDirectory => write!(f, "open-save-directory"),
@@ -79,6 +82,25 @@ pub(super) fn build_action_menu(game_name: &str, state: &GameState) -> Vec<GameA
 
     actions.push(action_launch_item(game_name, state));
     actions.push(action_edit_item(game_name, state));
+
+    if let Some(raw) = &state.launch_command {
+        let kind = LaunchCommand::from_shell(raw).parsed().kind;
+        for tool in LauncherTool::for_launch(kind) {
+            let title = tool.title();
+            actions.push(GameActionItem {
+                display: format!(
+                    "{} {title}",
+                    format_icon_colored(NerdFont::Wrench, colors::LAVENDER)
+                ),
+                keywords: vec![tool.key(), "settings"],
+                preview: PreviewBuilder::new()
+                    .header(NerdFont::Wrench, &title)
+                    .text(&tool.description())
+                    .build(),
+                action: GameAction::Tool(tool),
+            });
+        }
+    }
 
     if !state.needs_setup {
         if let Some(path) = &state.save_path {
@@ -436,6 +458,27 @@ mod tests {
             launch_command: None,
             description: None,
             save_path: None,
+        }
+    }
+
+    #[test]
+    fn launcher_tools_are_independent_of_save_setup() {
+        for needs_setup in [true, false] {
+            let mut game = state(needs_setup);
+            for (raw, expected) in [
+                ("./play", None),
+                ("steam steam://rungameid/42", Some("steam-properties")),
+                ("WINEPREFIX=/prefix umu-run game.exe", Some("winecfg")),
+                ("mgba-qt example.gba", Some("open-emulator")),
+            ] {
+                game.launch_command = Some(raw.into());
+                let menu = build_action_menu("Test Game", &game);
+                let keys = menu.iter().filter_map(|item| match &item.action {
+                    GameAction::Tool(tool) => Some(tool.key()),
+                    _ => None,
+                });
+                assert!(keys.eq(expected), "{raw}");
+            }
         }
     }
 

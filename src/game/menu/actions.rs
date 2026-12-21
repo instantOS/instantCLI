@@ -81,6 +81,12 @@ pub(super) fn handle_action(
 ) -> Result<ActionResult> {
     match action {
         GameAction::Launch => handle_launch_action(game_name, state),
+        GameAction::Tool(tool) => {
+            if let Err(error) = tool.run() {
+                game_menu_message(&format!("{} failed.\n\n{error:#}", tool.title()))?;
+            }
+            Ok(ActionResult::Stay)
+        }
         GameAction::Edit => {
             run_edit_menu_for_game(game_name, &state.game_config, &state.installations)?;
             Ok(if exit_after {

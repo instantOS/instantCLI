@@ -2,6 +2,7 @@ mod action_menu;
 mod actions;
 mod edit_menu;
 mod editors;
+mod launcher_tools;
 pub(crate) mod shortcuts;
 pub mod sort;
 mod state;
