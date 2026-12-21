@@ -38,12 +38,26 @@ pub struct DiscoveredGameRecord {
     pub unique_key: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub possible_save_title: Option<String>,
     pub save_path: Option<String>,
     pub game_path: Option<String>,
     pub launch_hint: Option<crate::game::platforms::discovery::DiscoveryLaunchHint>,
     pub prefix_path: Option<String>,
     pub existing: bool,
     pub tracked_name: Option<String>,
+}
+
+impl DiscoveredGameRecord {
+    /// Keep the persisted title independent of the picker disambiguation.
+    pub(crate) fn selection_label(&self) -> String {
+        match (&self.possible_save_title, &self.prefix_path) {
+            (Some(title), Some(prefix)) => {
+                format!("{} · Possible save: {title} · {prefix}", self.name)
+            }
+            _ => self.name.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -137,6 +151,7 @@ pub(crate) fn stream_setup_games(
             platform_short: "Steam".into(),
             unique_key: format!("steam:{app_id}"),
             title_id: None,
+            possible_save_title: None,
             save_path: None,
             game_path: None,
             launch_hint: Some(hint),
@@ -159,7 +174,7 @@ fn write_discovered_menu_row(out: &mut impl Write, game: &DiscoveredGameWithPrev
                 game.record
                     .tracked_name
                     .as_deref()
-                    .unwrap_or(game.record.name.as_str()),
+                    .unwrap_or(&game.record.selection_label()),
                 &game.record.platform_short,
                 game.record.existing,
             ),
@@ -360,6 +375,9 @@ where
         Vec::new()
     };
 
+    // A newly created compatdata prefix can make a previously unique match
+    // ambiguous even while the old save still exists.
+    cache_entries.retain(|entry| entry.record.platform_short != "Epic");
     if use_cache {
         for cached in cache_entries.clone() {
             let runtime_game = cached_into_runtime_game(cached, tracking.as_ref());
@@ -605,6 +623,7 @@ fn into_record_with_preview(
             platform: game.platform_name().to_string(),
             platform_short: game.platform_short().to_string(),
             unique_key: game.unique_key(),
+            possible_save_title: game.possible_save_title().map(ToOwned::to_owned),
             title_id: game.title_id().map(ToOwned::to_owned),
             save_path: game
                 .save_path()
@@ -686,9 +705,10 @@ fn read_cache_file(path: &Path) -> Result<Option<DiscoveryCacheFile>> {
 
 fn save_discovery_cache(entries: Vec<CachedDiscoveredGame>) -> Result<()> {
     // Scan ROM-only sources and re-read Azahar's ROM headers on every run.
-    let entries = entries
-        .into_iter()
-        .filter(|entry| entry.record.save_path.is_some() && entry.record.platform_short != "3DS");
+    let entries = entries.into_iter().filter(|entry| {
+        entry.record.save_path.is_some()
+            && !matches!(entry.record.platform_short.as_str(), "3DS" | "Epic")
+    });
     // A cached record may be re-emitted by a live scan under the same key.
     // Keep the last (freshest) copy while preserving the file order.
     let mut seen_keys = HashSet::new();
@@ -1059,6 +1079,7 @@ mod tests {
             platform_short: "Wine".to_string(),
             unique_key: "wine:test".to_string(),
             title_id: None,
+            possible_save_title: None,
             save_path: Some("/definitely/missing".to_string()),
             game_path: None,
             launch_hint: None,
@@ -1078,6 +1099,7 @@ mod tests {
             platform_short: "Epic".to_string(),
             unique_key: "epic:test".to_string(),
             title_id: None,
+            possible_save_title: None,
             save_path: Some("/tmp/save".to_string()),
             game_path: None,
             launch_hint: None,
@@ -1106,6 +1128,7 @@ mod tests {
             platform_short: "Wine".to_string(),
             unique_key: "wine:test".to_string(),
             title_id: None,
+            possible_save_title: None,
             save_path: Some("/tmp/save".to_string()),
             game_path: None,
             launch_hint: None,
@@ -1134,6 +1157,7 @@ mod tests {
             platform_short: "Wine".to_string(),
             unique_key: "wine:test".to_string(),
             title_id: None,
+            possible_save_title: None,
             save_path: Some("/tmp/save".to_string()),
             game_path: None,
             launch_hint: None,
@@ -1167,6 +1191,7 @@ mod tests {
             platform_short: "Wine".to_string(),
             unique_key: "wine:test".to_string(),
             title_id: None,
+            possible_save_title: None,
             save_path: Some("/tmp/save".to_string()),
             game_path: Some(install.to_string_lossy().to_string()),
             launch_hint: None,

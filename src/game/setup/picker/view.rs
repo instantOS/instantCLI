@@ -10,8 +10,8 @@ use crate::game::setup::catalog::{
 };
 use crate::game::setup::restic::{SnapshotOverview, format_snapshot_timestamp};
 use crate::menu_utils::{
-    ChoiceFrame, DialogOutcome, FzfSelectable, FzfWrapper, GamepadButton, HeaderBuilder,
-    MenuCursor, MenuKey, MenuKeybind, MenuSort, sort_keybind,
+    ChoiceFrame, ConfirmResult, DialogOutcome, FzfSelectable, FzfWrapper, GamepadButton,
+    HeaderBuilder, MenuCursor, MenuKey, MenuKeybind, MenuSort, sort_keybind,
 };
 use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
@@ -503,7 +503,7 @@ impl LocalPicker<'_> {
                     label: format!(
                         "{} {} ({})",
                         format_icon_colored(icon, color),
-                        record.name,
+                        record.selection_label(),
                         record.platform_short
                     ),
                     preview: preview
@@ -620,6 +620,25 @@ impl LocalPicker<'_> {
     }
 }
 
+pub(super) fn confirm_save_match(record: &DiscoveredGameRecord) -> Result<bool> {
+    let Some(title) = &record.possible_save_title else {
+        return Ok(true);
+    };
+    Ok(FzfWrapper::builder()
+        .gamepad_navigation(true)
+        .confirm(format!(
+            "Use this save for {}?\n\nDetected as {title}\nPrefix: {}\nSave: {}",
+            record.name,
+            record.prefix_path.as_deref().unwrap_or_default(),
+            record.save_path.as_deref().unwrap_or_default()
+        ))
+        .yes_text("Use this save")
+        .no_text("Back")
+        .default_no()
+        .confirm_dialog()?
+        == ConfirmResult::Yes)
+}
+
 pub(super) fn choose_local(
     name: &str,
     history: &SnapshotOverview,
@@ -644,6 +663,7 @@ pub(super) fn choose_local(
         }
         if let [(record, Some(Evidence::Linked | Evidence::Steam))] =
             picker.matches(&found, false).as_slice()
+            && record.possible_save_title.is_none()
         {
             return Ok(LocalChoice::Use(Box::new((*record).clone())));
         }
@@ -651,6 +671,7 @@ pub(super) fn choose_local(
     let mut browse_all = false;
     loop {
         match picker.select(browse_all)? {
+            LocalChoice::Use(ref record) if !confirm_save_match(record)? => continue,
             LocalChoice::Browse => browse_all = true,
             LocalChoice::Back if browse_all => browse_all = false,
             choice => return Ok(choice),

@@ -27,6 +27,10 @@ use crate::menu::protocol::FzfPreview;
 pub trait DiscoveredGame: std::fmt::Debug {
     fn display_name(&self) -> &str;
     fn save_path(&self) -> Option<&PathBuf>;
+    /// Manifest title when setup needs the user to confirm the save association.
+    fn possible_save_title(&self) -> Option<&str> {
+        None
+    }
     fn game_path(&self) -> Option<&PathBuf>;
     fn title_id(&self) -> Option<&str> {
         None

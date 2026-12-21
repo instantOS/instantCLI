@@ -508,7 +508,7 @@ fn local_row(
 
     GameRow {
         id: format!("local:{:?}", game.unique_key),
-        name: game.name.clone(),
+        name: game.selection_label(),
         source: GameSource::Local,
         badge: NerdFont::Gamepad,
         badge_color: colors::MAUVE,

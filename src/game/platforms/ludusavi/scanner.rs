@@ -946,6 +946,33 @@ where
     Ok(())
 }
 
+/// Filter the manifest once for the whole batch of fallback prefixes.
+pub(crate) fn collect_matching_prefix_saves(
+    prefixes: &[PathBuf],
+    matches: impl Fn(&str) -> bool,
+) -> Result<Vec<(PathBuf, Vec<DiscoveredWineSave>)>> {
+    let entries: Vec<_> = load_windows_manifest()?
+        .iter()
+        .filter(|entry| matches(&entry.game_name))
+        .cloned()
+        .collect();
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    crate::common::parallel::map_ordered(prefixes, |prefix| {
+        let mut saves = Vec::new();
+        scan_manifest(&entries, WinePrefixScanOptions::new(prefix), |group| {
+            if let Some(save) = choose_primary_save(group) {
+                saves.push(save);
+            }
+            Ok(())
+        })?;
+        Ok((prefix.clone(), saves))
+    })
+    .into_iter()
+    .collect()
+}
+
 /// Collect the primary save per game from a wine prefix into a Vec.
 pub fn collect_primary_wine_prefix_saves(prefix: &Path) -> Vec<DiscoveredWineSave> {
     collect_primary_wine_prefix_saves_with(WinePrefixScanOptions::new(prefix))

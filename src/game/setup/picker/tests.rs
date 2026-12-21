@@ -29,6 +29,7 @@ fn witcher() -> DiscoveredGameRecord {
         platform_short: "Steam".into(),
         unique_key: "steam:292030".into(),
         title_id: None,
+        possible_save_title: None,
         launch_hint: Some(DiscoveryLaunchHint::Steam { app_id: 292030 }),
         save_path: None,
         game_path: None,

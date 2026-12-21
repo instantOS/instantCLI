@@ -10,20 +10,17 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
-use walkdir::WalkDir;
 
 use super::DiscoveredGame;
 use super::steam::collect_steam_library_roots;
 use crate::common::TildePath;
 use crate::game::operations::steam::{SteamShortcut, list_steam_shortcuts};
 use crate::game::platforms::ludusavi::{
-    DiscoveredWineSave, WinePrefixScanOptions, choose_primary_save,
-    collect_primary_wine_prefix_saves, collect_primary_wine_prefix_saves_with,
+    DiscoveredWineSave, collect_matching_prefix_saves, collect_primary_wine_prefix_saves,
 };
 use crate::menu::protocol::FzfPreview;
 use crate::ui::nerd_font::NerdFont;
@@ -39,6 +36,7 @@ pub struct EpicDiscoveredGame {
     pub executable: Option<String>,
     pub launch_parameters: Option<String>,
     pub save_path: PathBuf,
+    possible_save_title: Option<String>,
     pub is_existing: bool,
     pub tracked_name: Option<String>,
 }
@@ -61,6 +59,7 @@ impl EpicDiscoveredGame {
             executable,
             launch_parameters,
             save_path,
+            possible_save_title: None,
             is_existing: false,
             tracked_name: None,
         }
@@ -83,6 +82,10 @@ impl DiscoveredGame for EpicDiscoveredGame {
 
     fn save_path(&self) -> Option<&PathBuf> {
         Some(&self.save_path)
+    }
+
+    fn possible_save_title(&self) -> Option<&str> {
+        self.possible_save_title.as_deref()
     }
 
     fn game_path(&self) -> Option<&PathBuf> {
@@ -285,23 +288,25 @@ fn load_junk_store_prefix_ids_from(path: &Path) -> HashMap<String, u32> {
     ids
 }
 
-fn compatdata_prefix(libraries: &[PathBuf], app_id: u32) -> Option<PathBuf> {
-    for library in libraries {
-        let prefix = library
-            .join("steamapps")
-            .join("compatdata")
-            .join(app_id.to_string())
-            .join("pfx");
-        if prefix.join("drive_c").is_dir() {
-            return Some(prefix);
-        }
-    }
-    None
+fn prefixes_for_app(libraries: &[PathBuf], app_id: u32) -> Vec<PathBuf> {
+    libraries
+        .iter()
+        .map(|library| {
+            library
+                .join("steamapps/compatdata")
+                .join(app_id.to_string())
+                .join("pfx")
+        })
+        .filter(|prefix| prefix.join("drive_c").is_dir())
+        .collect()
 }
 
 fn shortcut_matches_game(shortcut: &SteamShortcut, game: &LegendaryInstalled) -> bool {
     let launch = &shortcut.launch_options;
-    if launch.contains(&game.app_name)
+    if !game.app_name.is_empty()
+        && launch
+            .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '='))
+            .any(|part| part == game.app_name)
         && (launch.contains("epic-launcher")
             || launch.contains("Junk-Store")
             || launch.contains("legendary"))
@@ -314,118 +319,61 @@ fn shortcut_matches_game(shortcut: &SteamShortcut, game: &LegendaryInstalled) ->
     !shortcut_exe.is_empty() && Path::new(shortcut_exe) == expected_exe
 }
 
-fn shortcut_prefix(
-    game: &LegendaryInstalled,
-    libraries: &[PathBuf],
-    shortcuts: &[SteamShortcut],
-) -> Option<PathBuf> {
-    for shortcut in shortcuts {
-        if !shortcut_matches_game(shortcut, game) {
-            continue;
-        }
-        let explicit = shortcut.effective_app_id();
-        let computed = shortcut.compute_app_id();
-        for app_id in [explicit, computed] {
-            if let Some(prefix) = compatdata_prefix(libraries, app_id) {
-                return Some(prefix);
-            }
-        }
-    }
-    None
-}
-
-fn latest_modified(path: &Path) -> SystemTime {
-    let mut latest = std::fs::metadata(path)
-        .ok()
-        .and_then(|metadata| metadata.modified().ok())
-        .unwrap_or(UNIX_EPOCH);
-    if path.is_dir() {
-        for entry in WalkDir::new(path)
-            .into_iter()
-            .filter_map(|entry| entry.ok())
-        {
-            if let Some(modified) = entry
-                .metadata()
-                .ok()
-                .and_then(|metadata| metadata.modified().ok())
-            {
-                latest = latest.max(modified);
-            }
-        }
-    }
-    latest
-}
-
-/// Last-resort mapping for launchers that keep prefixes in Steam compatdata
-/// but do not record the shortcut app ID in a place we can read.
-fn prefix_by_save_match(libraries: &[PathBuf], game: &LegendaryInstalled) -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    for library in libraries {
-        let compatdata = library.join("steamapps").join("compatdata");
-        for entry in std::fs::read_dir(&compatdata)
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let prefix = entry.path().join("pfx");
-            if !prefix.join("drive_c").is_dir() {
-                continue;
-            }
-            let matches_title = |name: &str| names_match(name, &game.title);
-            let options = WinePrefixScanOptions::new(&prefix).with_name_filter(&matches_title);
-            if let Some(save) = choose_primary_save(collect_primary_wine_prefix_saves_with(options))
-            {
-                candidates.push((latest_modified(Path::new(&save.save_path)), prefix));
-            }
-        }
-    }
-    candidates.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
-    candidates.into_iter().next().map(|(_, prefix)| prefix)
-}
-
-fn find_game_prefix(
+fn game_prefixes(
     game: &LegendaryInstalled,
     libraries: &[PathBuf],
     shortcuts: &[SteamShortcut],
     junk_store_prefix_ids: &HashMap<String, u32>,
-) -> Option<PathBuf> {
+) -> Vec<PathBuf> {
     if let Some(prefix) = find_wine_prefix(&game.install_path) {
-        return Some(prefix);
+        return vec![prefix];
     }
-    if let Some(app_id) = junk_store_prefix_ids.get(&game.app_name)
-        && let Some(prefix) = compatdata_prefix(libraries, *app_id)
-    {
-        return Some(prefix);
+    if let Some(app_id) = junk_store_prefix_ids.get(&game.app_name) {
+        let prefixes = prefixes_for_app(libraries, *app_id);
+        if !prefixes.is_empty() {
+            return prefixes;
+        }
     }
-    if let Some(prefix) = shortcut_prefix(game, libraries, shortcuts) {
-        return Some(prefix);
-    }
-    prefix_by_save_match(libraries, game)
+    let mut prefixes: Vec<_> = shortcuts
+        .iter()
+        .filter(|shortcut| shortcut_matches_game(shortcut, game))
+        .flat_map(|shortcut| prefixes_for_app(libraries, shortcut.effective_app_id()))
+        .collect();
+    prefixes.sort();
+    prefixes.dedup();
+    prefixes
 }
 
-/// Check if a Ludusavi game name matches an Epic game title.
-/// Uses case-insensitive matching with normalization so compact launcher
-/// titles like `RollerCoasterTycoon3` still match manifest names.
-fn names_match(ludusavi_name: &str, epic_title: &str) -> bool {
-    let ludusavi_lower = ludusavi_name.to_lowercase();
-    let epic_lower = epic_title.to_lowercase();
+fn normalized(title: &str) -> String {
+    title
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect::<String>()
+        .to_lowercase()
+}
 
-    // Direct substring match either way
-    if ludusavi_lower.contains(&epic_lower) || epic_lower.contains(&ludusavi_lower) {
-        return true;
+fn names_match(left: &str, right: &str) -> bool {
+    let (a, b) = (normalized(left), normalized(right));
+    !a.is_empty() && !b.is_empty() && (a.contains(&b) || b.contains(&a))
+}
+
+fn compatdata_prefixes(libraries: &[PathBuf]) -> Vec<PathBuf> {
+    let mut prefixes = Vec::new();
+    for library in libraries {
+        let path = library.join("steamapps/compatdata");
+        let Ok(entries) = std::fs::read_dir(path) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let prefix = entry.path().join("pfx");
+            if prefix.join("drive_c").is_dir() {
+                prefixes.push(prefix);
+            }
+        }
     }
-
-    let normalize = |s: &str| {
-        s.chars()
-            .filter(|c| c.is_alphanumeric())
-            .collect::<String>()
-            .to_lowercase()
-    };
-
-    let ludusavi_norm = normalize(ludusavi_name);
-    let epic_norm = normalize(epic_title);
-
-    ludusavi_norm.contains(&epic_norm) || epic_norm.contains(&ludusavi_norm)
+    prefixes.sort();
+    prefixes.dedup();
+    prefixes
 }
 
 pub fn stream_discover_epic_games<F>(mut on_game: F) -> Result<()>
@@ -454,58 +402,91 @@ where
     let shortcuts = list_steam_shortcuts().unwrap_or_default();
     let junk_store_prefix_ids = load_junk_store_prefix_ids();
 
-    let mut prefix_to_games: HashMap<PathBuf, Vec<&LegendaryInstalled>> = HashMap::new();
+    let mut mapped = HashSet::new();
+    let mut games = Vec::new();
+    let mut unresolved = Vec::new();
     for game in &valid_games {
-        if let Some(prefix) = find_game_prefix(game, &libraries, &shortcuts, &junk_store_prefix_ids)
-        {
-            prefix_to_games.entry(prefix).or_default().push(game);
+        let prefixes = game_prefixes(game, &libraries, &shortcuts, &junk_store_prefix_ids);
+        if prefixes.is_empty() {
+            unresolved.push(game);
+        } else {
+            mapped.extend(prefixes.iter().cloned());
         }
+        games.push((game, prefixes));
     }
 
-    // Prefixes are independent; scan them in parallel and keep a stable order.
-    let mut prefixes: Vec<PathBuf> = prefix_to_games.keys().cloned().collect();
+    // Shared, directly mapped prefixes may also contain unrelated Epic saves.
+    let mut prefixes: Vec<_> = mapped.iter().cloned().collect();
     prefixes.sort();
-    let scanned = crate::common::parallel::map_ordered(&prefixes, |prefix| {
+    let mut scans = crate::common::parallel::map_ordered(&prefixes, |prefix| {
         (prefix.clone(), collect_primary_wine_prefix_saves(prefix))
     });
-    let prefix_saves: HashMap<PathBuf, Vec<DiscoveredWineSave>> = scanned.into_iter().collect();
 
-    stream_discover_epic_games_into(prefix_to_games, prefix_saves, &mut on_game)
+    if !unresolved.is_empty() {
+        let mut fallback = compatdata_prefixes(&libraries);
+        fallback.retain(|prefix| !mapped.contains(prefix));
+        if !fallback.is_empty() {
+            match collect_matching_prefix_saves(&fallback, |name| {
+                unresolved.iter().any(|game| names_match(name, &game.title))
+            }) {
+                Ok(found) => scans.extend(found),
+                Err(error) => {
+                    log::warn!(target: "epic", "Could not scan fallback prefixes: {error:#}")
+                }
+            }
+        }
+    }
+    emit_candidates(&games, &scans, &mut on_game)
 }
 
-fn stream_discover_epic_games_into<F>(
-    prefix_to_games: HashMap<PathBuf, Vec<&LegendaryInstalled>>,
-    prefix_saves: HashMap<PathBuf, Vec<DiscoveredWineSave>>,
-    mut on_game: F,
-) -> Result<()>
-where
-    F: FnMut(EpicDiscoveredGame) -> Result<()>,
-{
-    for (prefix, games) in prefix_to_games {
-        let Some(saves) = prefix_saves.get(&prefix) else {
+/// Prefer exact titles. Keep every plausible prefix for the interactive picker.
+fn emit_candidates(
+    games: &[(&LegendaryInstalled, Vec<PathBuf>)],
+    scans: &[(PathBuf, Vec<DiscoveredWineSave>)],
+    mut on_game: impl FnMut(EpicDiscoveredGame) -> Result<()>,
+) -> Result<()> {
+    let mut matched = HashSet::new();
+    for (game, prefixes) in games {
+        let title = normalized(&game.title);
+        let mut candidates = Vec::new();
+        for (prefix, saves) in scans {
+            if !prefixes.is_empty() && !prefixes.contains(prefix) {
+                continue;
+            }
+            for save in saves {
+                if names_match(&save.game_name, &game.title) {
+                    candidates.push((prefix, save, normalized(&save.game_name) == title));
+                }
+            }
+        }
+        if candidates.iter().any(|(_, _, exact)| *exact) {
+            candidates.retain(|(_, _, exact)| *exact);
+        }
+        let ambiguous = candidates.len() > 1;
+        for (prefix, save, exact) in candidates {
+            matched.insert(&save.save_path);
+            let mut record = EpicDiscoveredGame::new(
+                game.title.clone(),
+                prefix.clone(),
+                Some(game.app_name.clone()),
+                Some(game.install_path.clone()),
+                Some(game.executable.clone()),
+                Some(game.launch_parameters.clone()),
+                PathBuf::from(&save.save_path),
+            );
+            if ambiguous || !exact {
+                record.possible_save_title = Some(save.game_name.clone());
+            }
+            on_game(record)?;
+        }
+    }
+    // Only directly mapped prefixes can establish Epic ownership of other saves.
+    for (prefix, saves) in scans {
+        if !games.iter().any(|(_, prefixes)| prefixes.contains(prefix)) {
             continue;
-        };
-
-        let mut matched_app_names = HashSet::new();
-
+        }
         for save in saves {
-            let matched_game = games.iter().find(|game| {
-                !matched_app_names.contains(&game.app_name)
-                    && names_match(&save.game_name, &game.title)
-            });
-
-            if let Some(game) = matched_game {
-                matched_app_names.insert(game.app_name.clone());
-                on_game(EpicDiscoveredGame::new(
-                    game.title.clone(),
-                    prefix.clone(),
-                    Some(game.app_name.clone()),
-                    Some(game.install_path.clone()),
-                    Some(game.executable.clone()),
-                    Some(game.launch_parameters.clone()),
-                    PathBuf::from(&save.save_path),
-                ))?;
-            } else {
+            if !matched.contains(&save.save_path) {
                 on_game(EpicDiscoveredGame::new(
                     save.game_name.clone(),
                     prefix.clone(),
@@ -518,7 +499,6 @@ where
             }
         }
     }
-
     Ok(())
 }
 
@@ -670,9 +650,61 @@ mod tests {
         };
         let ids = HashMap::from([("guacamelee-app".to_string(), 2_682_989_042)]);
 
-        let found = find_game_prefix(&game, &[library], &[], &ids);
+        let other = temp.path().join("OtherLibrary");
+        let second_prefix = other.join("steamapps/compatdata/2682989042/pfx");
+        std::fs::create_dir_all(second_prefix.join("drive_c")).unwrap();
+        let found = game_prefixes(&game, &[library, other], &[], &ids);
+        assert_eq!(found, vec![prefix, second_prefix]);
+    }
 
-        assert_eq!(found, Some(prefix));
+    #[test]
+    fn fallback_preserves_ambiguity_and_requires_confirmation_for_fuzzy_titles() -> Result<()> {
+        let game = LegendaryInstalled {
+            app_name: "hades".into(),
+            title: "Hades".into(),
+            install_path: "/games/Hades".into(),
+            executable: "Hades.exe".into(),
+            launch_parameters: String::new(),
+        };
+        let scan = |prefix: &str, title: &str| {
+            (
+                PathBuf::from(prefix),
+                vec![DiscoveredWineSave::new(
+                    title.into(),
+                    format!("{prefix}/save"),
+                    vec!["save".into()],
+                    false,
+                )],
+            )
+        };
+        let scans = [
+            scan("/sequel", "Hades II"),
+            scan("/one", "Hades"),
+            scan("/two", "HADES"),
+        ];
+        let discover = |count| -> Result<Vec<EpicDiscoveredGame>> {
+            let mut rows = vec![];
+            emit_candidates(&[(&game, vec![])], &scans[..count], |row| {
+                rows.push(row);
+                Ok(())
+            })?;
+            Ok(rows)
+        };
+        let fuzzy = discover(1)?;
+        assert_eq!(fuzzy[0].possible_save_title(), Some("Hades II"));
+        let exact = discover(2)?;
+        assert_eq!(exact.len(), 1);
+        assert_eq!(exact[0].prefix_path, Path::new("/one"));
+        assert_eq!(exact[0].possible_save_title(), None);
+        let ambiguous = discover(3)?;
+        assert_eq!(ambiguous.len(), 2);
+        assert!(
+            ambiguous
+                .iter()
+                .all(|row| row.possible_save_title().is_some())
+        );
+        assert_ne!(ambiguous[0].unique_key(), ambiguous[1].unique_key());
+        Ok(())
     }
 
     #[test]
@@ -687,11 +719,9 @@ mod tests {
             launch_parameters: String::new(),
         };
 
-        let mut prefix_to_games = HashMap::new();
-        prefix_to_games.insert(prefix.clone(), vec![&game]);
+        let games = [(&game, vec![prefix.clone()])];
 
-        let mut prefix_saves = HashMap::new();
-        prefix_saves.insert(
+        let scans = [(
             prefix.clone(),
             vec![
                 DiscoveredWineSave::new(
@@ -707,10 +737,10 @@ mod tests {
                     false,
                 ),
             ],
-        );
+        )];
 
         let mut discovered = Vec::new();
-        stream_discover_epic_games_into(prefix_to_games, prefix_saves, |game| {
+        emit_candidates(&games, &scans, |game| {
             discovered.push(game);
             Ok(())
         })

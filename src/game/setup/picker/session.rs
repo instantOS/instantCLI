@@ -204,6 +204,9 @@ impl Session {
             .into_iter()
             .find(|game| game.unique_key == key)
             .context("The discovered game is no longer available")?;
+        if !super::view::confirm_save_match(&game)? {
+            return Ok(Flow::Continue);
+        }
         let histories = match check_before_adding(&self.repo)? {
             CheckBackups::Ready(histories) => histories,
             CheckBackups::LaunchOnly(error) => {
