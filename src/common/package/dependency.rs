@@ -113,7 +113,12 @@ impl Dependency {
         let mut universal_packages: Vec<_> = self
             .packages
             .iter()
-            .filter(|p| p.manager().is_universal() && p.is_available() && p.applies_to(current_os))
+            .filter(|p| {
+                p.manager().is_universal()
+                    && (!current_os.is_immutable() || p.manager().supports_immutable_system())
+                    && p.is_available()
+                    && p.applies_to(current_os)
+            })
             .collect();
 
         universal_packages.sort_by_key(|p| p.manager().priority());
@@ -139,7 +144,7 @@ impl Dependency {
                     return false;
                 }
                 if is_immutable {
-                    p.manager().is_universal() && p.manager().is_available()
+                    p.manager().supports_immutable_system() && p.manager().is_available()
                 } else {
                     true
                 }

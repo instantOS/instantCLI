@@ -60,6 +60,11 @@ impl PackageManager {
         !self.is_native()
     }
 
+    /// AUR helpers still install through pacman and require a writable system.
+    pub fn supports_immutable_system(self) -> bool {
+        matches!(self, Self::Flatpak | Self::Mise | Self::Cargo | Self::Snap)
+    }
+
     /// Returns the priority for installation (lower = preferred).
     ///
     /// Priority is based on resource usage: prebuilt packages preferred over compiled ones.
@@ -275,6 +280,14 @@ mod tests {
         assert!(!PackageManager::Aur.is_native());
         assert!(!PackageManager::Cargo.is_native());
         assert!(!PackageManager::Snap.is_native());
+    }
+
+    #[test]
+    fn immutable_backends_exclude_system_installers() {
+        assert!(!PackageManager::Aur.supports_immutable_system());
+        assert!(!PackageManager::Pacman.supports_immutable_system());
+        assert!(PackageManager::Flatpak.supports_immutable_system());
+        assert!(PackageManager::Mise.supports_immutable_system());
     }
 
     #[test]
