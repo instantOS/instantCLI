@@ -204,4 +204,26 @@ mod tests {
             vec!["game", "menu"]
         );
     }
+
+    #[test]
+    fn menu_launcher_builds_valid_konsole_arguments() {
+        let extra = vec!["--from-steam".to_string()];
+        let launcher = menu_terminal_launcher("game", "Game Menu", &extra, false);
+        let command = launcher.command_for("konsole");
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().to_string())
+            .collect();
+
+        assert!(!args.iter().any(|arg| arg == "--class"), "{args:?}");
+        assert_eq!(
+            &args[..5],
+            ["--separate", "--nofork", "-p", "tabtitle=Game Menu", "-e"]
+        );
+        assert!(args[args.len() - 3..].iter().map(String::as_str).eq([
+            "game",
+            "menu",
+            "--from-steam"
+        ]));
+    }
 }
