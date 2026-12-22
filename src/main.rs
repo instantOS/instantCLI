@@ -291,6 +291,7 @@ fn initialize_cli(cli: &Cli) {
         crate::ui::set_debug_mode(true);
     }
     diagnostics::init(cli.debug);
+    crate::common::package::hydrate_process_path();
 }
 
 fn run_async<F, T>(f: F) -> Result<T>

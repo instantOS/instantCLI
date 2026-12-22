@@ -16,6 +16,7 @@
 mod batch;
 mod definition;
 mod dependency;
+mod environment;
 mod install;
 mod macros;
 mod manager;
@@ -31,6 +32,7 @@ pub use dependency::{
     Dependency, EnsureOutcome, InstallResult, ensure_all, ensure_all_auto,
     expose_dependency_commands,
 };
+pub use environment::hydrate_process_path;
 pub use install::{install_package_names, uninstall_packages};
 pub(crate) use manager::mise_binary;
 pub use manager::{PackageManager, detect_aur_helper};
