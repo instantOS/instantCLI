@@ -172,6 +172,35 @@ pub static TOPGRADE: Dependency = Dependency {
 };
 
 // =============================================================================
+// Game Menu
+// =============================================================================
+
+/// Terminal emulator used by the game menu for Kitty Graphics Protocol previews.
+///
+/// On immutable systems such as SteamOS the native package is skipped and MISE
+/// installs the official Kitty release archive into the user's home directory.
+/// The archive ships both `kitty` and `kitten` in its `bin/` directory.
+pub static KITTY: Dependency = Dependency {
+    name: "kitty",
+    packages: &[
+        PackageDefinition::pacman("kitty"),
+        PackageDefinition::apt("kitty"),
+        PackageDefinition::mise(MiseTool::new(
+            "kitty",
+            MiseBackend::Github {
+                repo: "kovidgoyal/kitty",
+                asset_pattern: Some("kitty-*-x86_64.txz"),
+            },
+            "0.51.1",
+        )),
+    ],
+    probes: &[
+        DependencyProbe::WhichSucceeds("kitty"),
+        DependencyProbe::MiseTool { binary: "kitty" },
+    ],
+};
+
+// =============================================================================
 // Game Save Management
 // =============================================================================
 
@@ -321,6 +350,28 @@ mod tests {
                 Some(DependencyProbe::MiseTool { binary: probe_binary }) if *probe_binary == binary
             ));
         }
+    }
+
+    #[test]
+    fn kitty_includes_pinned_mise_github_release_and_probes() {
+        let mise = KITTY
+            .packages
+            .iter()
+            .find(|package| package.manager() == PackageManager::Mise)
+            .expect("Kitty should have a Mise package");
+        assert_eq!(mise.package_name(), "kitty");
+        assert_eq!(
+            mise.install_arg(),
+            "github:kovidgoyal/kitty[asset_pattern=kitty-*-x86_64.txz]@0.51.1"
+        );
+        assert!(matches!(
+            KITTY.probes[0],
+            DependencyProbe::WhichSucceeds("kitty")
+        ));
+        assert!(matches!(
+            KITTY.probes[1],
+            DependencyProbe::MiseTool { binary: "kitty" }
+        ));
     }
 
     #[test]
