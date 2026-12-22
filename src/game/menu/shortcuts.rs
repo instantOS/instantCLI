@@ -1,7 +1,9 @@
 use anyhow::Result;
 
 use crate::common::deps::KITTY;
-use crate::common::package::ensure_all;
+use crate::common::package::{
+    OptionalDependencyOutcome, OptionalDependencyQuestion, ensure_optional,
+};
 use crate::game::operations::steam::GameShortcutSyncResult;
 use crate::game::operations::{GAME_MENU_SHORTCUT_NAME, desktop, steam};
 use crate::menu::protocol::FzfPreview;
@@ -64,20 +66,46 @@ impl FzfSelectable for ShortcutMenuEntry {
     }
 }
 
+/// Optional question tied to menu shortcut creation. The preference key is
+/// scoped to this question and Kitty, not to Kitty globally.
+static KITTY_MENU_PREVIEWS: OptionalDependencyQuestion = OptionalDependencyQuestion {
+    id: "game_menu_shortcuts",
+    dependency: &KITTY,
+    title: "Kitty image previews",
+    reason: "Kitty renders game menu image previews with the Kitty Graphics Protocol. Other terminals fall back to text or symbol previews.",
+};
+
 /// Ensure the preferred terminal for menu image previews is available before
-/// creating a menu shortcut. Declining or failing to install Kitty should not
+/// creating a menu shortcut. Skipping or failing to install Kitty should not
 /// prevent the shortcut from being added; the menu falls back to another
 /// terminal.
-fn ensure_kitty_for_menu() -> Result<bool> {
-    Ok(ensure_all(&[&KITTY])?.is_available())
+fn ensure_kitty_for_menu() -> Result<OptionalDependencyOutcome> {
+    ensure_optional(&KITTY_MENU_PREVIEWS)
 }
 
-fn append_terminal_fallback_note(message: &mut String, kitty_ready: bool) {
-    if !kitty_ready {
-        message.push_str(
-            "\n\nKitty was not installed. The game menu will use another terminal and image previews may be unavailable.",
-        );
-    }
+fn append_terminal_fallback_note(
+    message: &mut String,
+    outcome: Option<&OptionalDependencyOutcome>,
+) {
+    let detail = match outcome {
+        Some(
+            OptionalDependencyOutcome::Installed | OptionalDependencyOutcome::AlreadyInstalled,
+        )
+        | None => return,
+        Some(
+            OptionalDependencyOutcome::SkippedNotNow
+            | OptionalDependencyOutcome::SkippedByPreference,
+        ) => "Kitty was not installed.".to_string(),
+        Some(OptionalDependencyOutcome::NotAvailable { hint }) => {
+            format!("Kitty is not available on this system. {hint}")
+        }
+        Some(OptionalDependencyOutcome::Failed { reason }) => {
+            format!("Kitty could not be installed: {reason}")
+        }
+    };
+    message.push_str(&format!(
+        "\n\n{detail}\n\nThe game menu will use another terminal and image previews may be unavailable."
+    ));
 }
 
 fn menu_shortcut_status(added: bool, added_label: &str, missing_label: &str) -> String {
@@ -286,10 +314,10 @@ fn handle_menu_steam_action() -> Result<()> {
             steam::file_write_access(),
             steam::FileWriteAccess::Blocked(_)
         );
-        let kitty_ready = if can_mutate {
-            ensure_kitty_for_menu()?
+        let kitty_outcome = if can_mutate {
+            Some(ensure_kitty_for_menu()?)
         } else {
-            false
+            None
         };
         let Some(MutationOutcome::Applied { value, restarted }) = run_steam_mutation(
             "Adding the game menu shortcut updates Steam.",
@@ -310,7 +338,7 @@ fn handle_menu_steam_action() -> Result<()> {
                     GAME_MENU_SHORTCUT_NAME
                 )
             };
-            append_terminal_fallback_note(&mut msg, kitty_ready);
+            append_terminal_fallback_note(&mut msg, kitty_outcome.as_ref());
             game_menu_message(&msg)?;
         } else {
             game_menu_message(&format!(
@@ -349,7 +377,7 @@ fn handle_menu_desktop_action() -> Result<()> {
             }
         }
     } else {
-        let kitty_ready = ensure_kitty_for_menu()?;
+        let kitty_outcome = ensure_kitty_for_menu()?;
         match desktop::add_menu_to_desktop() {
             Ok((true, Some(path))) => {
                 let mut msg = format!(
@@ -357,12 +385,12 @@ fn handle_menu_desktop_action() -> Result<()> {
                     GAME_MENU_SHORTCUT_NAME,
                     path.display()
                 );
-                append_terminal_fallback_note(&mut msg, kitty_ready);
+                append_terminal_fallback_note(&mut msg, Some(&kitty_outcome));
                 game_menu_message(&msg)?;
             }
             Ok((true, None)) => {
                 let mut msg = format!("Added '{}' to Desktop.", GAME_MENU_SHORTCUT_NAME);
-                append_terminal_fallback_note(&mut msg, kitty_ready);
+                append_terminal_fallback_note(&mut msg, Some(&kitty_outcome));
                 game_menu_message(&msg)?;
             }
             Ok((false, _)) => {
@@ -708,12 +736,37 @@ mod tests {
     #[test]
     fn fallback_note_is_only_added_when_kitty_is_unavailable() {
         let mut ready = "Added".to_string();
-        append_terminal_fallback_note(&mut ready, true);
+        append_terminal_fallback_note(
+            &mut ready,
+            Some(&OptionalDependencyOutcome::AlreadyInstalled),
+        );
         assert_eq!(ready, "Added");
 
-        let mut fallback = "Added".to_string();
-        append_terminal_fallback_note(&mut fallback, false);
-        assert!(fallback.contains("Kitty was not installed"));
+        let mut skipped = "Added".to_string();
+        append_terminal_fallback_note(
+            &mut skipped,
+            Some(&OptionalDependencyOutcome::SkippedNotNow),
+        );
+        assert!(skipped.contains("Kitty was not installed"));
+
+        let mut unavailable = "Added".to_string();
+        append_terminal_fallback_note(
+            &mut unavailable,
+            Some(&OptionalDependencyOutcome::NotAvailable {
+                hint: "Try `mise use -g kitty`".to_string(),
+            }),
+        );
+        assert!(unavailable.contains("Kitty is not available on this system"));
+        assert!(unavailable.contains("Try `mise use -g kitty`"));
+
+        let mut failed = "Added".to_string();
+        append_terminal_fallback_note(
+            &mut failed,
+            Some(&OptionalDependencyOutcome::Failed {
+                reason: "network error".to_string(),
+            }),
+        );
+        assert!(failed.contains("Kitty could not be installed: network error"));
     }
 
     #[test]
