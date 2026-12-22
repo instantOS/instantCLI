@@ -158,6 +158,30 @@ impl SyncReport {
 ///
 /// The progress callback receives each stage before its terminal spinner starts.
 /// Callers that do not need progress updates can pass `&mut |_| {}`.
+/// Create the first backup for a newly added game when its save path already
+/// contains data. Does nothing for games without save setup, empty/missing
+/// saves, or an existing baseline.
+pub(crate) fn initial_backup_for_new_game(game_name: &str) -> Result<()> {
+    let game_config = InstantGameConfig::load().context("Failed to load game configuration")?;
+    if !game_config.is_initialized() {
+        return Ok(());
+    }
+    let installations =
+        InstallationsConfig::load().context("Failed to load installations configuration")?;
+    let owner_id = game_config.owner_id(game_name);
+    let Ok(owner) = game_config.resolve_owner(&installations, &owner_id) else {
+        return Ok(());
+    };
+    if owner.baseline.is_some()
+        || !crate::game::save_runtime::has_save_data(owner.save_path.as_path())?
+    {
+        return Ok(());
+    }
+
+    let report = sync_game_saves(Some(game_name.to_string()), false, &mut |_| {})?;
+    report.ensure_success()
+}
+
 pub fn sync_game_saves(
     game_name: Option<String>,
     force: bool,

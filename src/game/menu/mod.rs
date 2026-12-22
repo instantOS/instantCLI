@@ -179,7 +179,8 @@ pub(crate) fn open_prefilled_editor(
     let mut state = prepare_prefilled_state(options, group, game_config, installations)?;
     state.reserved_backup_names = reserved_names;
     let name = state.game().name.0.clone();
-    edit_menu::run_edit_menu(&name, &mut state)
+    edit_menu::run_edit_menu(&name, &mut state)?;
+    crate::game::operations::sync::initial_backup_for_new_game(&name)
 }
 
 fn prepare_prefilled_state(

@@ -82,7 +82,9 @@ impl GameManager {
         context: &mut GameCreationContext,
         details: ResolvedGameDetails,
     ) -> Result<()> {
-        let mut game = Game::new(details.name.clone());
+        let game_name = details.name.clone();
+        let has_save_setup = details.saves.is_some();
+        let mut game = Game::new(game_name.clone());
         if let Some(description) = &details.description {
             game.description = Some(description.clone());
         }
@@ -96,7 +98,7 @@ impl GameManager {
             .map(|saves| saves.save_path.display_string());
         if let Some(saves) = details.saves {
             let installation = GameInstallation::with_kind(
-                details.name.clone(),
+                game_name.clone(),
                 saves.save_path,
                 saves.save_path_type,
             );
@@ -108,7 +110,7 @@ impl GameManager {
         println!(
             "{} Game '{}' added successfully!",
             NerdFont::Check,
-            details.name
+            game_name
         );
         if let Some(path) = save_path_display {
             println!("Game configuration saved with save path: {path}");
@@ -116,9 +118,12 @@ impl GameManager {
             crate::ui::emit(
                 crate::ui::Level::Info,
                 "game.add.backups_not_configured",
-                &super::prompts::save_setup_message(&details.name),
-                Some(serde_json::json!({"game": details.name, "backups_configured": false})),
+                &super::prompts::save_setup_message(&game_name),
+                Some(serde_json::json!({"game": game_name, "backups_configured": false})),
             );
+        }
+        if has_save_setup {
+            crate::game::operations::sync::initial_backup_for_new_game(&game_name)?;
         }
 
         Ok(())

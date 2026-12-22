@@ -28,6 +28,14 @@ main() {
 		--save-path "${save_path}" \
 		--create-save-path
 
+	# Adding a game with existing save data creates its first backup.
+	local snapshots_after_add
+	snapshots_after_add="$(RESTIC_PASSWORD=testpass restic -r "${restic_repo}" snapshots --json | jq 'length')"
+	if [[ "${snapshots_after_add}" != "1" ]]; then
+		echo "Expected the first backup to be created when adding the game, got ${snapshots_after_add} snapshot(s)" >&2
+		exit 1
+	fi
+
 	# Verify list uses JSON and contains the game
 	list_json="$(ins --output json game list)"
 	echo "${list_json}" | jq -e '.code == "game.list" and (.data.count | tonumber) >= 1' >/dev/null
