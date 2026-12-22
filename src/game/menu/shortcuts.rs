@@ -1,5 +1,7 @@
 use anyhow::Result;
 
+use crate::common::deps::KITTY;
+use crate::common::package::ensure_all;
 use crate::game::operations::steam::GameShortcutSyncResult;
 use crate::game::operations::{GAME_MENU_SHORTCUT_NAME, desktop, steam};
 use crate::menu::protocol::FzfPreview;
@@ -59,6 +61,22 @@ impl FzfSelectable for ShortcutMenuEntry {
                 .text("Return to the game menu.")
                 .build(),
         }
+    }
+}
+
+/// Ensure the preferred terminal for menu image previews is available before
+/// creating a menu shortcut. Declining or failing to install Kitty should not
+/// prevent the shortcut from being added; the menu falls back to another
+/// terminal.
+fn ensure_kitty_for_menu() -> Result<bool> {
+    Ok(ensure_all(&[&KITTY])?.is_available())
+}
+
+fn append_terminal_fallback_note(message: &mut String, kitty_ready: bool) {
+    if !kitty_ready {
+        message.push_str(
+            "\n\nKitty was not installed. The game menu will use another terminal and image previews may be unavailable.",
+        );
     }
 }
 
@@ -263,12 +281,25 @@ fn handle_menu_steam_action() -> Result<()> {
                 ))?;
             }
         }
-    } else if let Some(MutationOutcome::Applied { value, restarted }) = run_steam_mutation(
-        "Adding the game menu shortcut updates Steam.",
-        steam::add_game_menu_to_steam,
-    )? {
+    } else {
+        let can_mutate = !matches!(
+            steam::file_write_access(),
+            steam::FileWriteAccess::Blocked(_)
+        );
+        let kitty_ready = if can_mutate {
+            ensure_kitty_for_menu()?
+        } else {
+            false
+        };
+        let Some(MutationOutcome::Applied { value, restarted }) = run_steam_mutation(
+            "Adding the game menu shortcut updates Steam.",
+            steam::add_game_menu_to_steam,
+        )?
+        else {
+            return Ok(());
+        };
         if value {
-            let msg = if restarted {
+            let mut msg = if restarted {
                 format!(
                     "Added '{}' to Steam.\n\nSteam was restarted with the updated library.",
                     GAME_MENU_SHORTCUT_NAME
@@ -279,6 +310,7 @@ fn handle_menu_steam_action() -> Result<()> {
                     GAME_MENU_SHORTCUT_NAME
                 )
             };
+            append_terminal_fallback_note(&mut msg, kitty_ready);
             game_menu_message(&msg)?;
         } else {
             game_menu_message(&format!(
@@ -317,16 +349,21 @@ fn handle_menu_desktop_action() -> Result<()> {
             }
         }
     } else {
+        let kitty_ready = ensure_kitty_for_menu()?;
         match desktop::add_menu_to_desktop() {
             Ok((true, Some(path))) => {
-                game_menu_message(&format!(
+                let mut msg = format!(
                     "Added '{}' to Desktop.\n\nLocation: {}",
                     GAME_MENU_SHORTCUT_NAME,
                     path.display()
-                ))?;
+                );
+                append_terminal_fallback_note(&mut msg, kitty_ready);
+                game_menu_message(&msg)?;
             }
             Ok((true, None)) => {
-                game_menu_message(&format!("Added '{}' to Desktop.", GAME_MENU_SHORTCUT_NAME))?;
+                let mut msg = format!("Added '{}' to Desktop.", GAME_MENU_SHORTCUT_NAME);
+                append_terminal_fallback_note(&mut msg, kitty_ready);
+                game_menu_message(&msg)?;
             }
             Ok((false, _)) => {
                 game_menu_message(&format!(
@@ -624,6 +661,59 @@ mod tests {
         let mut paths = vec![bin];
         paths.extend(std::env::split_paths(&old_path));
         EnvGuard::set("PATH", std::env::join_paths(paths).unwrap())
+    }
+
+    fn fake_pgrep_and_kitty(temp: &tempfile::TempDir) -> EnvGuard {
+        let bin = temp.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for (name, script) in [
+            ("pgrep", "#!/bin/sh\nexit 1\n"),
+            ("kitty", "#!/bin/sh\nexit 0\n"),
+        ] {
+            let path = bin.join(name);
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let old_path = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![bin];
+        paths.extend(std::env::split_paths(&old_path));
+        EnvGuard::set("PATH", std::env::join_paths(paths).unwrap())
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn adding_menu_shortcuts_ensures_kitty_and_creates_shortcuts() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path().join("home");
+        let desktop_dir = home.join("Desktop");
+        let data_home = temp.path().join("data");
+        std::fs::create_dir_all(&desktop_dir)?;
+        std::fs::create_dir_all(&data_home)?;
+        std::fs::create_dir_all(home.join(".local/share/Steam/userdata/123456"))?;
+
+        let _home = EnvGuard::set("HOME", &home);
+        let _desktop = EnvGuard::set("XDG_DESKTOP_DIR", &desktop_dir);
+        let _data = EnvGuard::set("XDG_DATA_HOME", &data_home);
+        let _path = fake_pgrep_and_kitty(&temp);
+
+        let _mock = MockQueue::new().message_ack().message_ack().guard();
+        handle_menu_steam_action()?;
+        handle_menu_desktop_action()?;
+        assert_eq!(scripted_responses_remaining(), 0);
+        assert!(steam::is_game_in_steam(GAME_MENU_SHORTCUT_NAME)?);
+        assert!(desktop::is_game_on_desktop(GAME_MENU_SHORTCUT_NAME)?);
+        Ok(())
+    }
+
+    #[test]
+    fn fallback_note_is_only_added_when_kitty_is_unavailable() {
+        let mut ready = "Added".to_string();
+        append_terminal_fallback_note(&mut ready, true);
+        assert_eq!(ready, "Added");
+
+        let mut fallback = "Added".to_string();
+        append_terminal_fallback_note(&mut fallback, false);
+        assert!(fallback.contains("Kitty was not installed"));
     }
 
     #[test]
