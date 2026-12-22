@@ -37,6 +37,10 @@ static FALLBACK_PREVIEW_COLUMNS: AtomicUsize = AtomicUsize::new(0);
 pub(crate) fn base_fzf_command() -> Command {
     let mut cmd = Command::new("fzf");
     cmd.env_remove("FZF_DEFAULT_OPTS");
+    // Steam shortcuts inject the game overlay into every child process. Its
+    // loader warnings pollute preview panes, and the overlay is not useful for
+    // fzf or its shell preview children.
+    cmd.env_remove("LD_PRELOAD");
     // fzf otherwise executes previews and bindings with `$SHELL -c`, which
     // breaks our POSIX shell snippets when the user's shell is fish.
     cmd.arg("--with-shell").arg("bash -c");
@@ -644,7 +648,7 @@ mod tests {
     }
 
     #[test]
-    fn base_fzf_command_pins_bash_for_child_commands() {
+    fn base_fzf_command_pins_bash_and_clears_steam_preload() {
         let cmd = base_fzf_command();
         let args = cmd
             .get_args()
@@ -654,6 +658,11 @@ mod tests {
             args.windows(2)
                 .any(|pair| pair[0] == "--with-shell" && pair[1] == "bash -c"),
             "fzf must not execute POSIX snippets with the user's shell: {args:?}"
+        );
+        assert!(
+            cmd.get_envs()
+                .any(|(key, value)| key == "LD_PRELOAD" && value.is_none()),
+            "fzf and its preview shells must not inherit Steam's overlay preload"
         );
     }
 
