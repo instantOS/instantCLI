@@ -50,12 +50,18 @@ fn menu_terminal_launcher(
     title: &str,
     extra_args: &[String],
     debug: bool,
+    fullscreen: bool,
 ) -> Launcher {
     let (binary, args) = menu_terminal_target(module, extra_args, debug);
-    Launcher::new(binary.as_os_str())
+    let launcher = Launcher::new(binary.as_os_str())
         .app_id(format!("ins-{module}"))
         .title(title)
-        .args(&args)
+        .args(&args);
+    if fullscreen {
+        launcher.fullscreen()
+    } else {
+        launcher
+    }
 }
 
 /// Launch a menu subcommand (`ins <module> menu`) in a detached GUI terminal.
@@ -70,7 +76,7 @@ pub fn launch_menu_in_terminal(
     extra_args: &[String],
     debug: bool,
 ) -> Result<()> {
-    menu_terminal_launcher(module, title, extra_args, debug)
+    menu_terminal_launcher(module, title, extra_args, debug, false)
         .spawn_detached()
         .map(|_| ())
         .map_err(Into::into)
@@ -88,8 +94,9 @@ pub fn launch_menu_in_terminal_exec(
     title: &str,
     extra_args: &[String],
     debug: bool,
+    fullscreen: bool,
 ) -> Result<()> {
-    let error = menu_terminal_launcher(module, title, extra_args, debug).exec();
+    let error = menu_terminal_launcher(module, title, extra_args, debug, fullscreen).exec();
     Err(anyhow::anyhow!("Failed to launch terminal: {error}"))
 }
 
@@ -208,7 +215,7 @@ mod tests {
     #[test]
     fn menu_launcher_builds_valid_konsole_arguments() {
         let extra = vec!["--from-steam".to_string()];
-        let launcher = menu_terminal_launcher("game", "Game Menu", &extra, false);
+        let launcher = menu_terminal_launcher("game", "Game Menu", &extra, false, false);
         let command = launcher.command_for("konsole");
         let args: Vec<String> = command
             .get_args()
@@ -225,5 +232,28 @@ mod tests {
             "menu",
             "--from-steam"
         ]));
+    }
+
+    #[test]
+    fn menu_launcher_requests_konsole_fullscreen_in_game_mode() {
+        let extra = vec!["--from-steam".to_string()];
+        let launcher = menu_terminal_launcher("game", "Game Menu", &extra, false, true);
+        let command = launcher.command_for("konsole");
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().to_string())
+            .collect();
+
+        assert_eq!(
+            &args[..6],
+            [
+                "--separate",
+                "--nofork",
+                "--fullscreen",
+                "-p",
+                "tabtitle=Game Menu",
+                "-e",
+            ]
+        );
     }
 }

@@ -12,8 +12,8 @@ use collections::{INS_SHORTCUT_TAG, sync_ins_collection_best_effort};
 pub use collections::{INS_STEAM_COLLECTION_NAME, reconcile_ins_collection};
 use runtime::is_steam_running;
 pub use runtime::{
-    DesktopSteamRestart, FileWriteAccess, FileWriteBlocker, file_write_access, launched_from_steam,
-    mark_launched_from_steam,
+    DesktopSteamRestart, FileWriteAccess, FileWriteBlocker, file_write_access, is_game_mode,
+    launched_from_steam, mark_launched_from_steam,
 };
 pub use sync::{
     GameShortcutSyncResult, apply_game_shortcut_sync, inspect_game_shortcut_sync,

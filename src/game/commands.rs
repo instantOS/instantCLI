@@ -138,6 +138,7 @@ pub fn handle_game_command(command: GameCommands, debug: bool) -> Result<()> {
                         "Game Menu",
                         &extra,
                         debug,
+                        super::operations::steam::is_game_mode(),
                     );
                 }
                 return crate::common::terminal::launch_menu_in_terminal(
