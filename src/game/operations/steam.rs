@@ -15,7 +15,10 @@ pub use runtime::{
     DesktopSteamRestart, FileWriteAccess, FileWriteBlocker, file_write_access, launched_from_steam,
     mark_launched_from_steam,
 };
-pub use sync::{GameShortcutSyncResult, apply_game_shortcut_sync, plan_game_shortcut_sync};
+pub use sync::{
+    GameShortcutSyncResult, apply_game_shortcut_sync, inspect_game_shortcut_sync,
+    plan_game_shortcut_sync,
+};
 #[cfg(test)]
 pub(crate) use sync::{SkippedGame, SkippedReason, StaleReason, StaleShortcut};
 

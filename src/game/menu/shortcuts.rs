@@ -588,6 +588,15 @@ fn show_sync_result(result: &GameShortcutSyncResult, restarted: bool) -> Result<
 }
 
 fn handle_sync_game_shortcuts() -> Result<()> {
+    // Planning is read-only. When Steam is running in Desktop Mode, avoid
+    // asking to restart it unless the sync would actually change something.
+    if steam::file_write_access() == steam::FileWriteAccess::NeedsRestart {
+        let plan = steam::inspect_game_shortcut_sync()?;
+        if !plan.needs_steam_mutation() {
+            let result = plan.summarize(false);
+            return show_sync_result(&result, false);
+        }
+    }
     let Some(MutationOutcome::Applied { value, restarted }) = run_steam_mutation(
         "Syncing game shortcuts updates Steam's shortcut list and the ins collection.",
         sync_game_shortcuts_operation,
@@ -730,6 +739,47 @@ mod tests {
         assert_eq!(scripted_responses_remaining(), 0);
         assert!(steam::is_game_in_steam("Halo")?);
         assert!(!steam::is_game_in_steam("Old Game")?);
+        Ok(())
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn sync_game_shortcuts_skips_steam_restart_when_up_to_date() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path().join("home");
+        std::fs::create_dir_all(home.join(".local/share/Steam/userdata/123456/config"))?;
+        let _home = EnvGuard::set("HOME", &home);
+        let config_home = temp.path().join("config");
+        std::fs::create_dir_all(&config_home)?;
+        let _config = EnvGuard::set("XDG_CONFIG_HOME", &config_home);
+        let _desktop = EnvGuard::set("XDG_CURRENT_DESKTOP", "KDE");
+        let _session = EnvGuard::set("XDG_SESSION_DESKTOP", "KDE");
+
+        let marker = temp.path().join("steam-running");
+        let bin = temp.path().join("bin");
+        std::fs::create_dir_all(&bin)?;
+        let pgrep = bin.join("pgrep");
+        std::fs::write(
+            &pgrep,
+            format!(
+                "#!/bin/sh\nif [ -f {} ]; then exit 0; else exit 1; fi\n",
+                crate::common::shell::shell_quote(&marker.to_string_lossy())
+            ),
+        )?;
+        std::fs::set_permissions(&pgrep, std::fs::Permissions::from_mode(0o755))?;
+        let old_path = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![bin];
+        paths.extend(std::env::split_paths(&old_path));
+        let _path = EnvGuard::set("PATH", std::env::join_paths(paths)?);
+
+        game_sync_fixture(&temp)?;
+        // Write the up-to-date shortcut while Steam is reported as closed.
+        assert!(steam::add_game_to_steam("Halo", "")?);
+        std::fs::write(&marker, "")?;
+
+        let _mock = MockQueue::new().message_ack().guard();
+        handle_sync_game_shortcuts()?;
+        assert_eq!(scripted_responses_remaining(), 0);
         Ok(())
     }
 

@@ -113,6 +113,36 @@ impl GameShortcutSyncPlan {
             .flat_map(|profile| profile.stale.iter())
             .collect()
     }
+
+    /// Whether applying this plan would change Steam's shortcut files.
+    pub fn needs_steam_mutation(&self) -> bool {
+        self.profiles.iter().any(|profile| {
+            !profile.additions.is_empty()
+                || !profile.refreshed_games.is_empty()
+                || !profile.stale.is_empty()
+        })
+    }
+
+    /// Describe the result of applying this plan without writing anything.
+    pub fn summarize(&self, remove_stale: bool) -> GameShortcutSyncResult {
+        let mut result = GameShortcutSyncResult {
+            skipped: self.skipped.clone(),
+            ..Default::default()
+        };
+        for profile in &self.profiles {
+            result.added.extend(profile.added_games.iter().cloned());
+            result
+                .refreshed
+                .extend(profile.refreshed_games.iter().cloned());
+            result.collisions.extend(profile.collisions.iter().cloned());
+            if remove_stale {
+                result.removed.extend(profile.stale.iter().cloned());
+            } else {
+                result.kept.extend(profile.stale.iter().cloned());
+            }
+        }
+        result
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -305,27 +335,19 @@ pub fn plan_game_shortcut_sync() -> Result<GameShortcutSyncPlan> {
     plan_game_shortcut_sync_unchecked()
 }
 
+/// Read configured games and Steam's shortcut files without requiring Steam to
+/// be closed. Use this to decide whether a sync would need to restart Steam.
+pub fn inspect_game_shortcut_sync() -> Result<GameShortcutSyncPlan> {
+    plan_game_shortcut_sync_unchecked()
+}
+
 fn apply_game_shortcut_sync_unchecked(
     plan: &GameShortcutSyncPlan,
     remove_stale: bool,
 ) -> Result<GameShortcutSyncResult> {
-    let mut result = GameShortcutSyncResult {
-        skipped: plan.skipped.clone(),
-        ..Default::default()
-    };
+    let mut result = plan.summarize(remove_stale);
 
     for profile in &plan.profiles {
-        result.added.extend(profile.added_games.iter().cloned());
-        result
-            .refreshed
-            .extend(profile.refreshed_games.iter().cloned());
-        result.collisions.extend(profile.collisions.iter().cloned());
-        if remove_stale {
-            result.removed.extend(profile.stale.iter().cloned());
-        } else {
-            result.kept.extend(profile.stale.iter().cloned());
-        }
-
         if !profile.has_membership_changes(remove_stale) {
             continue;
         }
