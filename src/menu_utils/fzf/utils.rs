@@ -15,10 +15,10 @@ const DEFAULT_PREVIEW_COLUMNS: usize = 80;
 
 // Keep these in sync with the shared fzf theme in `theme.rs` and the
 // responsive layout below. The estimate mirrors fzf's window geometry:
-// horizontal margin (2% on each side), `--padding=1,2` (2 cells per side),
-// `--preview-border=left` (border glyph + fzf's border width of 1), and the
-// default scrollbar column that fzf reserves when the preview has no right
-// border.
+// horizontal margin (2% on each side for regular layouts), `--padding=1,2`
+// (4 cells total horizontally) for regular layouts, `--preview-border=left`
+// (border glyph + fzf's border width of 1), and the default scrollbar column
+// that fzf reserves when the preview has no right border.
 const PREVIEW_MARGIN_HORIZONTAL_PERCENT: usize = 2;
 const PREVIEW_PADDING_HORIZONTAL: usize = 4;
 const PREVIEW_BORDER_COLUMNS: usize = 2;
@@ -27,6 +27,17 @@ const PREVIEW_RESERVED_COLUMNS: usize = PREVIEW_BORDER_COLUMNS + PREVIEW_SCROLLB
 const MIN_PREVIEW_WIDTH: usize = 1 + PREVIEW_BORDER_COLUMNS;
 const MIN_LIST_WIDTH: usize = 4;
 const PREVIEW_SIZE_HALF: f64 = 0.5;
+
+// Small terminals give up the decorative spacing to preserve usable content.
+// The fullscreen Steam Deck terminal is comfortably above these thresholds,
+// while an unmaximized 80x24 terminal is compact.
+const COMPACT_MAX_COLUMNS_EXCLUSIVE: u16 = 100;
+const COMPACT_MAX_ROWS_EXCLUSIVE: u16 = 30;
+const REGULAR_PADDING: &str = "1,2";
+const COMPACT_PADDING: &str = "0";
+const STACKED_MARGIN: &str = "2%,2%";
+const SIDE_MARGIN: &str = "10%,2%";
+const COMPACT_MARGIN: &str = "0";
 
 #[cfg(not(test))]
 static FALLBACK_PREVIEW_COLUMNS: AtomicUsize = AtomicUsize::new(0);
@@ -70,6 +81,10 @@ pub(crate) struct ResponsiveLayout {
     pub preview_window: &'static str,
     /// The margin argument value (e.g., "2%,2%")
     pub margin: &'static str,
+    /// The padding argument value (e.g., "1,2")
+    pub padding: &'static str,
+    /// Whether decorative outer spacing was removed for a small terminal.
+    pub compact: bool,
     /// Conservative width available to list-pane content after margins and
     /// an optional side preview.
     pub list_width: usize,
@@ -84,23 +99,36 @@ fn uses_stacked_preview(cols: u16, rows: u16) -> bool {
     cols < 60 || ratio < 2.0
 }
 
-fn preview_band_width(screen_columns: usize) -> usize {
+fn is_compact_terminal(cols: u16, rows: u16) -> bool {
+    cols < COMPACT_MAX_COLUMNS_EXCLUSIVE || rows < COMPACT_MAX_ROWS_EXCLUSIVE
+}
+
+fn preview_band_width(screen_columns: usize, compact: bool) -> usize {
+    if compact {
+        return screen_columns;
+    }
     // fzf truncates percentage dimensions to int before subtracting them.
     let margin = (screen_columns as f64 * 0.01 * PREVIEW_MARGIN_HORIZONTAL_PERCENT as f64) as usize;
     screen_columns.saturating_sub(margin.saturating_mul(2) + PREVIEW_PADDING_HORIZONTAL)
 }
 
-fn stacked_preview_columns(screen_columns: usize) -> usize {
-    preview_band_width(screen_columns)
-        .saturating_sub(PREVIEW_RESERVED_COLUMNS)
-        .max(1)
+fn layout_widths(screen_columns: usize, stacked: bool, compact: bool) -> (usize, usize) {
+    let band = preview_band_width(screen_columns, compact);
+    if stacked {
+        let preview_columns = band.saturating_sub(PREVIEW_RESERVED_COLUMNS).max(1);
+        (band, preview_columns)
+    } else {
+        let max_width = band.saturating_sub(MIN_LIST_WIDTH).max(MIN_PREVIEW_WIDTH);
+        let width =
+            ((band as f64 * PREVIEW_SIZE_HALF) as usize).clamp(MIN_PREVIEW_WIDTH, max_width);
+        let preview_columns = width.saturating_sub(PREVIEW_RESERVED_COLUMNS).max(1);
+        let list_width = band.saturating_sub(width);
+        (list_width, preview_columns)
+    }
 }
 
 fn side_preview_columns(screen_columns: usize) -> usize {
-    let band = preview_band_width(screen_columns);
-    let max_width = band.saturating_sub(MIN_LIST_WIDTH).max(MIN_PREVIEW_WIDTH);
-    let width = ((band as f64 * PREVIEW_SIZE_HALF) as usize).clamp(MIN_PREVIEW_WIDTH, max_width);
-    width.saturating_sub(PREVIEW_RESERVED_COLUMNS).max(1)
+    layout_widths(screen_columns, false, false).1
 }
 
 /// Estimate the preview pane width fzf will allocate for a menu rendered in
@@ -153,38 +181,61 @@ pub(crate) fn refresh_fallback_preview_columns(dimensions: Option<(u16, u16)>) {
 }
 
 /// Get the responsive layout settings based on terminal dimensions.
-/// Returns appropriate preview window and margin settings:
-/// - For narrow (<60 cols) or square-ish (aspect ratio <2:1) terminals:
-///   - Preview at bottom, reduced vertical margins (2%) to maximize space
-/// - For wide terminals with aspect ratio >=2:1:
-///   - Preview on right, larger vertical margins (10%) for visual balance
-/// - Falls back to bottom layout if terminal size cannot be detected
+/// Returns appropriate preview window, margin, and padding settings:
+/// - Small terminals (<100 cols or <30 rows): no outer margin or padding to
+///   preserve usable content space.
+/// - Narrow (<60 cols) or square-ish (aspect ratio <2:1) terminals:
+///   preview at bottom, reduced vertical margins (2%) to maximize space.
+/// - Wide terminals with aspect ratio >=2:1:
+///   preview on right, larger vertical margins (10%) for visual balance.
+/// - Falls back to bottom layout if terminal size cannot be detected.
 pub(crate) fn get_responsive_layout() -> ResponsiveLayout {
     responsive_layout_for_dimensions(get_terminal_dimensions())
 }
 
+fn apply_layout_spacing_for(cmd: &mut Command, responsive_layout: bool, layout: &ResponsiveLayout) {
+    if responsive_layout {
+        cmd.arg(layout.preview_window);
+    }
+    if responsive_layout || layout.compact {
+        cmd.arg("--margin").arg(layout.margin);
+        cmd.arg("--padding").arg(layout.padding);
+    }
+}
+
+/// Apply spacing overrides that depend on the current terminal dimensions.
+/// Responsive menus also get their preview placement override here.
+pub(crate) fn apply_layout_spacing(cmd: &mut Command, responsive_layout: bool) {
+    let layout = get_responsive_layout();
+    apply_layout_spacing_for(cmd, responsive_layout, &layout);
+}
+
 fn responsive_layout_for_dimensions(dimensions: Option<(u16, u16)>) -> ResponsiveLayout {
     if let Some((cols, rows)) = dimensions {
-        let cols_usize = usize::from(cols);
-        let (preview_window, margin, list_width, preview_columns) =
-            if uses_stacked_preview(cols, rows) {
-                (
-                    "--preview-window=down:50%:wrap-word",
-                    "2%,2%", // Minimal vertical margins for stacked layout
-                    cols_usize.saturating_sub(4),
-                    stacked_preview_columns(cols_usize),
-                )
-            } else {
-                (
-                    "--preview-window=right:50%:wrap-word",
-                    "10%,2%", // More vertical margin when side-by-side layout allows it
-                    usize::from(cols / 2).saturating_sub(4),
-                    side_preview_columns(cols_usize),
-                )
-            };
+        let compact = is_compact_terminal(cols, rows);
+        let stacked = uses_stacked_preview(cols, rows);
+        let (list_width, preview_columns) = layout_widths(usize::from(cols), stacked, compact);
+        let preview_window = if stacked {
+            "--preview-window=down:50%:wrap-word"
+        } else {
+            "--preview-window=right:50%:wrap-word"
+        };
+        let margin = if compact {
+            COMPACT_MARGIN
+        } else if stacked {
+            STACKED_MARGIN
+        } else {
+            SIDE_MARGIN
+        };
         ResponsiveLayout {
             preview_window,
             margin,
+            padding: if compact {
+                COMPACT_PADDING
+            } else {
+                REGULAR_PADDING
+            },
+            compact,
             list_width,
             preview_columns,
         }
@@ -192,7 +243,9 @@ fn responsive_layout_for_dimensions(dimensions: Option<(u16, u16)>) -> Responsiv
         // Fallback to down if terminal size can't be detected - safer for narrow terminals
         ResponsiveLayout {
             preview_window: "--preview-window=down:50%:wrap-word",
-            margin: "2%,2%",
+            margin: STACKED_MARGIN,
+            padding: REGULAR_PADDING,
+            compact: false,
             list_width: 76,
             preview_columns: DEFAULT_PREVIEW_COLUMNS,
         }
@@ -668,25 +721,109 @@ mod tests {
 
     #[test]
     fn responsive_layout_owns_preview_placement_and_list_width() {
-        let stacked = responsive_layout_for_dimensions(Some((80, 50)));
+        let stacked = responsive_layout_for_dimensions(Some((100, 60)));
         assert_eq!(
             stacked.preview_window,
             "--preview-window=down:50%:wrap-word"
         );
-        assert_eq!(stacked.list_width, 76);
-        assert_eq!(stacked.preview_columns, 71);
+        assert_eq!(stacked.margin, "2%,2%");
+        assert_eq!(stacked.padding, "1,2");
+        assert!(!stacked.compact);
+        assert_eq!(stacked.list_width, 92);
+        assert_eq!(stacked.preview_columns, 89);
 
         let side_by_side = responsive_layout_for_dimensions(Some((160, 40)));
         assert_eq!(
             side_by_side.preview_window,
             "--preview-window=right:50%:wrap-word"
         );
-        assert_eq!(side_by_side.list_width, 76);
+        assert_eq!(side_by_side.margin, "10%,2%");
+        assert_eq!(side_by_side.padding, "1,2");
+        assert!(!side_by_side.compact);
+        assert_eq!(side_by_side.list_width, 75);
         assert_eq!(side_by_side.preview_columns, 72);
 
         let fallback = responsive_layout_for_dimensions(None);
         assert_eq!(fallback.list_width, 76);
         assert_eq!(fallback.preview_columns, 80);
+        assert_eq!(fallback.padding, "1,2");
+        assert!(!fallback.compact);
+    }
+
+    #[test]
+    fn compact_terminals_drop_decorative_margins_and_padding() {
+        let small_wide = responsive_layout_for_dimensions(Some((80, 24)));
+        assert!(small_wide.compact);
+        assert_eq!(small_wide.margin, "0");
+        assert_eq!(small_wide.padding, "0");
+        assert_eq!(
+            small_wide.preview_window,
+            "--preview-window=right:50%:wrap-word"
+        );
+        assert_eq!(small_wide.list_width, 40);
+        assert_eq!(small_wide.preview_columns, 37);
+
+        let small_stacked = responsive_layout_for_dimensions(Some((50, 24)));
+        assert!(small_stacked.compact);
+        assert_eq!(small_stacked.margin, "0");
+        assert_eq!(small_stacked.padding, "0");
+        assert_eq!(
+            small_stacked.preview_window,
+            "--preview-window=down:50%:wrap-word"
+        );
+        assert_eq!(small_stacked.list_width, 50);
+        assert_eq!(small_stacked.preview_columns, 47);
+    }
+
+    #[test]
+    fn layout_spacing_overrides_margin_and_padding_last() {
+        let compact = responsive_layout_for_dimensions(Some((80, 24)));
+        let mut cmd = Command::new("fzf");
+        apply_layout_spacing_for(&mut cmd, true, &compact);
+        let args: Vec<_> = cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            [
+                "--preview-window=right:50%:wrap-word",
+                "--margin",
+                "0",
+                "--padding",
+                "0",
+            ]
+        );
+
+        let regular = responsive_layout_for_dimensions(Some((160, 40)));
+        let mut cmd = Command::new("fzf");
+        apply_layout_spacing_for(&mut cmd, true, &regular);
+        let args: Vec<_> = cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            [
+                "--preview-window=right:50%:wrap-word",
+                "--margin",
+                "10%,2%",
+                "--padding",
+                "1,2",
+            ]
+        );
+
+        let mut cmd = Command::new("fzf");
+        apply_layout_spacing_for(&mut cmd, false, &regular);
+        assert_eq!(cmd.get_args().count(), 0);
+
+        let mut cmd = Command::new("fzf");
+        apply_layout_spacing_for(&mut cmd, false, &compact);
+        let args: Vec<_> = cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(args, ["--margin", "0", "--padding", "0"]);
     }
 
     #[test]
@@ -694,11 +831,11 @@ mod tests {
         // Stacked preview: full content band minus left border and scrollbar.
         assert_eq!(
             responsive_layout_for_dimensions(Some((70, 40))).preview_columns,
-            61
+            67
         );
         assert_eq!(
             responsive_layout_for_dimensions(Some((50, 24))).preview_columns,
-            41
+            47
         );
 
         // Side-by-side preview: half the band minus the same chrome.

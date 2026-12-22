@@ -178,11 +178,7 @@ pub(super) fn configure_wrapper_tail(
     if let Some(position) = cursor_position {
         cmd.arg("--bind").arg(format!("load:pos({})", position + 1));
     }
-    if shared.responsive_layout {
-        let layout = super::utils::get_responsive_layout();
-        cmd.arg(layout.preview_window);
-        cmd.arg("--margin").arg(layout.margin);
-    }
+    super::utils::apply_layout_spacing(cmd, shared.responsive_layout);
 }
 
 /// Scope the estimated preview pane width while parent-rendered previews are

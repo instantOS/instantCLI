@@ -39,11 +39,10 @@ pub(super) fn apply_fzf_command_options(
         cmd.arg("--bind").arg(format!("load:pos({})", index + 1));
     }
 
-    if options.responsive_layout && shared.responsive_layout {
-        let layout = super::super::utils::get_responsive_layout();
-        cmd.arg(layout.preview_window);
-        cmd.arg("--margin").arg(layout.margin);
-    }
+    super::super::utils::apply_layout_spacing(
+        cmd,
+        options.responsive_layout && shared.responsive_layout,
+    );
 }
 
 pub(super) fn run_fzf_with_input(cmd: Command, input: &[u8], navigation: bool) -> Result<Output> {
