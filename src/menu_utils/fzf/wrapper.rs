@@ -210,7 +210,16 @@ pub(super) fn spawn_menu_child_with_stderr(
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(stderr);
-    tracked_spawn(cmd).context("Failed to start fzf; ensure fzf is installed and available in PATH")
+    match tracked_spawn(cmd) {
+        Ok(child) => Ok(child),
+        Err(error) => {
+            if let Some(io_error) = error.downcast_ref::<std::io::Error>() {
+                super::utils::handle_fzf_spawn_error(io_error);
+            }
+            Err::<TrackedChild, _>(error)
+                .context("Failed to start fzf; ensure fzf is installed and available in PATH")
+        }
+    }
 }
 
 /// A renderer may exit before it reads stdin. Collect its status and stderr

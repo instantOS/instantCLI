@@ -105,4 +105,35 @@ if ! grep -q 'ERROR: Your fzf version is too old' "${TEST_ROOT}/err2"; then
 	exit 1
 fi
 
+# Steam shortcuts can launch with PATH=/usr/bin:/bin, where fzf is absent.
+# Recovery must still find mise in ~/.local/bin and retry with its fzf.
+mkdir -p "${HOME}/.local/bin" "${TEST_ROOT}/minbin"
+cp "${TEST_ROOT}/oldbin/mise" "${HOME}/.local/bin/mise"
+chmod +x "${HOME}/.local/bin/mise"
+rm -f "${FZF_MARKER}"
+set +e
+env -u MISE_SHELL \
+	PATH="${TEST_ROOT}/minbin" \
+	MISE_NEW_FZF="${MISE_NEW_FZF}" \
+	FZF_MARKER="${FZF_MARKER}" \
+	"${INS_BIN}" --no-color game menu >"${TEST_ROOT}/out3" 2>"${TEST_ROOT}/err3"
+status=$?
+set -e
+if [[ ${status} -ne 0 ]]; then
+	echo "Expected minimal-PATH game menu to recover via mise, got status ${status}" >&2
+	cat "${TEST_ROOT}/err3" >&2
+	exit 1
+fi
+if ! grep -q '^used$' "${FZF_MARKER}"; then
+	echo "Minimal-PATH game menu did not use mise's fzf" >&2
+	cat "${TEST_ROOT}/err3" >&2
+	exit 1
+fi
+retries="$(grep -c 'Automatically retrying the command' "${TEST_ROOT}/err3" || true)"
+if [[ "${retries}" != "1" ]]; then
+	echo "Expected exactly one minimal-PATH retry, got ${retries}" >&2
+	cat "${TEST_ROOT}/err3" >&2
+	exit 1
+fi
+
 echo "fzf recovery uses the newer binary and retries at most once"
