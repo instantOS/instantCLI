@@ -44,16 +44,40 @@ pub fn is_appimage() -> bool {
         .is_some_and(|path| path.to_lowercase().ends_with(".appimage"))
 }
 
+/// Linux appends ` (deleted)` to `/proc/self/exe` when the executing inode
+/// has been unlinked or atomically replaced. The original path is still the
+/// persistent binary location, so strip the marker before storing it.
+#[cfg(unix)]
+fn strip_deleted_executable_suffix(path: PathBuf) -> PathBuf {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+    const DELETED_SUFFIX: &[u8] = b" (deleted)";
+    let bytes = path.as_os_str().as_bytes();
+    match bytes.strip_suffix(DELETED_SUFFIX) {
+        Some(stripped) => PathBuf::from(OsString::from_vec(stripped.to_vec())),
+        None => path,
+    }
+}
+
+#[cfg(not(unix))]
+fn strip_deleted_executable_suffix(path: PathBuf) -> PathBuf {
+    path
+}
+
 /// Resolve the persistent path to the current `ins` binary.
 ///
 /// When running from an AppImage, `std::env::current_exe()` may point into a
 /// temporary FUSE mount or extraction directory. `APPIMAGE` holds the real
-/// persistent AppImage path.
+/// persistent AppImage path. When the binary is replaced while this process is
+/// running (for example by a self-update), strip the Linux ` (deleted)` suffix.
 pub fn resolve_current_binary() -> PathBuf {
     if let Some(appimage_path) = env::var_os("APPIMAGE").filter(|value| !value.is_empty()) {
         return PathBuf::from(appimage_path);
     }
-    env::current_exe().unwrap_or_else(|_| PathBuf::from("ins"))
+    env::current_exe()
+        .map(strip_deleted_executable_suffix)
+        .unwrap_or_else(|_| PathBuf::from("ins"))
 }
 
 /// Get the current executable path as a shell-quoted command string.
@@ -74,5 +98,21 @@ mod tests {
         assert_eq!(shell_quote("foo'bar"), "'foo'\\''bar'");
         assert_eq!(shell_quote("path/to/file"), "path/to/file");
         assert_eq!(shell_quote("--flag=value"), "--flag=value");
+    }
+
+    #[test]
+    fn strips_deleted_executable_suffix() {
+        assert_eq!(
+            strip_deleted_executable_suffix(PathBuf::from("/home/deck/.local/bin/ins (deleted)")),
+            PathBuf::from("/home/deck/.local/bin/ins")
+        );
+        assert_eq!(
+            strip_deleted_executable_suffix(PathBuf::from("/opt/ins.AppImage (deleted)")),
+            PathBuf::from("/opt/ins.AppImage")
+        );
+        assert_eq!(
+            strip_deleted_executable_suffix(PathBuf::from("/home/deck/ins (copy)")),
+            PathBuf::from("/home/deck/ins (copy)")
+        );
     }
 }
