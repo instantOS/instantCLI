@@ -11,8 +11,8 @@ use super::collections::{
     INS_SHORTCUT_TAG, is_ins_managed_shortcut, sync_ins_collection_best_effort,
 };
 use super::{
-    SteamShortcut, build_game_shortcut, ensure_steam_closed, find_steam_userdata_dirs,
-    matches_game_shortcut_name, read_shortcuts_vdf, shortcuts_vdf_path,
+    SteamShortcut, build_game_shortcut, build_menu_shortcut, ensure_steam_closed,
+    find_steam_userdata_dirs, matches_game_shortcut_name, read_shortcuts_vdf, shortcuts_vdf_path,
     write_shortcuts_with_backup,
 };
 
@@ -218,6 +218,26 @@ pub(super) fn plan_game_shortcut_sync_for_userdata(
             }
         }
 
+        if let Some(current) = updated_shortcuts
+            .iter_mut()
+            .find(|shortcut| shortcut.app_name == GAME_MENU_SHORTCUT_NAME)
+        {
+            let desired = build_menu_shortcut();
+            let needs_refresh = current.exe != desired.exe
+                || current.start_dir != desired.start_dir
+                || current.launch_options != desired.launch_options
+                || !current.tags.iter().any(|tag| tag == INS_SHORTCUT_TAG);
+            if needs_refresh {
+                current.exe = desired.exe;
+                current.start_dir = desired.start_dir;
+                current.launch_options = desired.launch_options;
+                if !current.tags.iter().any(|tag| tag == INS_SHORTCUT_TAG) {
+                    current.tags.push(INS_SHORTCUT_TAG.to_string());
+                }
+                refreshed_games.push(GAME_MENU_SHORTCUT_NAME.to_string());
+            }
+        }
+
         let mut stale_indices = Vec::new();
         let mut stale = Vec::new();
         for (index, shortcut) in shortcuts.iter().enumerate() {
@@ -419,7 +439,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plan.added_count(), 1);
-        assert_eq!(plan.refreshed_count(), 1);
+        assert_eq!(plan.refreshed_count(), 2);
         assert_eq!(plan.collision_count(), 1);
         assert_eq!(plan.stale_count(), 2);
         assert_eq!(
@@ -446,7 +466,10 @@ mod tests {
         let result = apply_game_shortcut_sync_unchecked(&plan, true).unwrap();
         assert_eq!(result.profiles_updated, 1);
         assert_eq!(result.added, vec!["New Game"]);
-        assert_eq!(result.refreshed, vec!["Existing Game"]);
+        assert_eq!(
+            result.refreshed,
+            vec!["Existing Game", GAME_MENU_SHORTCUT_NAME]
+        );
         assert_eq!(
             result.removed,
             vec![
@@ -475,11 +498,12 @@ mod tests {
         assert_eq!(refreshed.launch_options, "game launch \"Existing Game\"");
         assert!(refreshed.tags.contains(&"custom".to_string()));
         assert!(written.iter().any(|s| s.app_name == "Unmanaged Game"));
-        assert!(
-            written
-                .iter()
-                .any(|s| s.app_name == GAME_MENU_SHORTCUT_NAME)
-        );
+        let refreshed_menu = written
+            .iter()
+            .find(|s| s.app_name == GAME_MENU_SHORTCUT_NAME)
+            .unwrap();
+        assert!(refreshed_menu.launch_options.contains("--from-steam"));
+        assert!(refreshed_menu.tags.contains(&"ins-game".to_string()));
         assert!(written.iter().any(|s| s.app_name == "Discord"));
         assert!(!written.iter().any(|s| s.app_name == stale_removed.app_name));
         assert!(
