@@ -1,9 +1,64 @@
 /// Common terminal launching, backed by the shared instantOS policy.
 use anyhow::{Context, Result};
 use instantos_terminal::Launcher;
+use std::path::PathBuf;
 use std::process::Command;
 
-/// Launch a menu subcommand (`ins <module> menu`) in a GUI terminal window.
+use crate::common::distro::OperatingSystem;
+use crate::common::shell::{is_appimage, resolve_current_binary};
+
+fn menu_terminal_args(
+    module: &str,
+    extra_args: &[String],
+    debug: bool,
+    appimage_extract_and_run: bool,
+) -> Vec<String> {
+    let mut args: Vec<String> = Vec::new();
+
+    // The AppImage runtime consumes this before the CLI parser sees it. In
+    // SteamOS Game Mode FUSE is unavailable, so a nested launch from the
+    // terminal needs to extract and run as well.
+    if appimage_extract_and_run {
+        args.push("--appimage-extract-and-run".to_string());
+    }
+
+    if debug {
+        args.push("--debug".to_string());
+    }
+
+    args.push(module.to_string());
+    args.push("menu".to_string());
+    args.extend_from_slice(extra_args);
+    args
+}
+
+fn menu_terminal_target(
+    module: &str,
+    extra_args: &[String],
+    debug: bool,
+) -> (PathBuf, Vec<String>) {
+    let appimage_extract_and_run =
+        is_appimage() && OperatingSystem::detect() == OperatingSystem::SteamOS;
+    (
+        resolve_current_binary(),
+        menu_terminal_args(module, extra_args, debug, appimage_extract_and_run),
+    )
+}
+
+fn menu_terminal_launcher(
+    module: &str,
+    title: &str,
+    extra_args: &[String],
+    debug: bool,
+) -> Launcher {
+    let (binary, args) = menu_terminal_target(module, extra_args, debug);
+    Launcher::new(binary.as_os_str())
+        .app_id(format!("ins-{module}"))
+        .title(title)
+        .args(&args)
+}
+
+/// Launch a menu subcommand (`ins <module> menu`) in a detached GUI terminal.
 ///
 /// This is the shared implementation behind `--gui` on menu commands.
 /// `module` is the top-level subcommand name (e.g. "game", "dot", "video").
@@ -15,24 +70,27 @@ pub fn launch_menu_in_terminal(
     extra_args: &[String],
     debug: bool,
 ) -> Result<()> {
-    let mut args: Vec<String> = vec![];
-
-    if debug {
-        args.push("--debug".to_string());
-    }
-
-    args.push(module.to_string());
-    args.push("menu".to_string());
-    args.extend_from_slice(extra_args);
-
-    let current_exe = std::env::current_exe()?;
-    Launcher::new(current_exe.as_os_str())
-        .app_id(format!("ins-{module}"))
-        .title(title)
-        .args(&args)
+    menu_terminal_launcher(module, title, extra_args, debug)
         .spawn_detached()
         .map(|_| ())
         .map_err(Into::into)
+}
+
+/// Replace this process with the GUI terminal running a menu subcommand.
+///
+/// Launchers such as Steam treat the lifetime of the top-level process as the
+/// application session. Returning immediately after detaching a terminal makes
+/// Steam consider the shortcut closed and tear down the new window. Replacing
+/// the process keeps the shortcut alive until the terminal closes, matching a
+/// normal game session.
+pub fn launch_menu_in_terminal_exec(
+    module: &str,
+    title: &str,
+    extra_args: &[String],
+    debug: bool,
+) -> Result<()> {
+    let error = menu_terminal_launcher(module, title, extra_args, debug).exec();
+    Err(anyhow::anyhow!("Failed to launch terminal: {error}"))
 }
 
 /// Run a TUI program (like cfdisk) from within an async context
@@ -121,5 +179,29 @@ pub async fn run_tui_program(program: &str, args: &[&str]) -> Result<bool> {
             // User pressed Ctrl+C
             Ok(false)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_terminal_args_put_appimage_and_debug_before_command() {
+        let extra = vec!["--from-steam".to_string()];
+        assert_eq!(
+            menu_terminal_args("game", &extra, true, true),
+            vec![
+                "--appimage-extract-and-run",
+                "--debug",
+                "game",
+                "menu",
+                "--from-steam",
+            ]
+        );
+        assert_eq!(
+            menu_terminal_args("game", &[], false, false),
+            vec!["game", "menu"]
+        );
     }
 }

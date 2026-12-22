@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, anyhow};
 
 use crate::common::distro::OperatingSystem;
+use crate::common::shell::is_appimage;
 use crate::game::operations::GAME_MENU_SHORTCUT_NAME;
 
 /// Desktop entry structure
@@ -135,26 +136,9 @@ pub fn get_game_desktop_path(name: &str) -> Result<Option<PathBuf>> {
     get_desktop_file_path(name, false)
 }
 
-/// Detect if running as an AppImage binary
-fn is_appimage() -> bool {
-    // Check APPIMAGE environment variable (set by AppImage runtime)
-    if std::env::var("APPIMAGE").is_ok() {
-        return true;
-    }
-    // Fallback: check if current exe path ends with .AppImage
-    if let Ok(current_exe) = std::env::current_exe()
-        && let Some(path_str) = current_exe.to_str()
-    {
-        return path_str.to_lowercase().ends_with(".appimage");
-    }
-    false
-}
-
 /// Build exec command for desktop entries
 /// On SteamOS in gaming mode, AppImages need --appimage-extract-and-run
 fn build_exec_command(game_name: &str) -> String {
-    use crate::common::distro::OperatingSystem;
-
     let ins_bin = crate::common::shell::resolve_current_binary()
         .to_string_lossy()
         .to_string();

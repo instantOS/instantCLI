@@ -121,12 +121,24 @@ pub fn handle_game_command(command: GameCommands, debug: bool) -> Result<()> {
             from_steam,
         } => {
             if gui {
+                // Steam shortcuts report their launch through the environment as
+                // well as --from-steam. Detect both so older shortcuts and
+                // Steam-launched processes keep their session alive correctly.
+                let from_steam = from_steam || super::operations::steam::launched_from_steam();
                 let mut extra = Vec::new();
                 if from_steam {
                     extra.push("--from-steam".to_string());
                 }
                 if let Some(name) = game_name {
                     extra.push(name);
+                }
+                if from_steam {
+                    return crate::common::terminal::launch_menu_in_terminal_exec(
+                        "game",
+                        "Game Menu",
+                        &extra,
+                        debug,
+                    );
                 }
                 return crate::common::terminal::launch_menu_in_terminal(
                     "game",

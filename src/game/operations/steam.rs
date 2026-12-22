@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 
+use crate::common::shell::is_appimage;
 use crate::game::operations::GAME_MENU_SHORTCUT_NAME;
 
 mod collections;
@@ -11,7 +12,7 @@ use collections::{INS_SHORTCUT_TAG, sync_ins_collection_best_effort};
 pub use collections::{INS_STEAM_COLLECTION_NAME, reconcile_ins_collection};
 use runtime::is_steam_running;
 pub use runtime::{
-    DesktopSteamRestart, FileWriteAccess, FileWriteBlocker, file_write_access,
+    DesktopSteamRestart, FileWriteAccess, FileWriteBlocker, file_write_access, launched_from_steam,
     mark_launched_from_steam,
 };
 pub use sync::{GameShortcutSyncResult, apply_game_shortcut_sync, plan_game_shortcut_sync};
@@ -408,21 +409,6 @@ fn crc32(bytes: &[u8]) -> u32 {
         }
     }
     !crc
-}
-
-/// Detect if running as an AppImage binary
-fn is_appimage() -> bool {
-    // Check APPIMAGE environment variable (set by AppImage runtime)
-    if std::env::var("APPIMAGE").is_ok() {
-        return true;
-    }
-    // Fallback: check if current exe path ends with .AppImage
-    if let Ok(current_exe) = std::env::current_exe()
-        && let Some(path_str) = current_exe.to_str()
-    {
-        return path_str.to_lowercase().ends_with(".appimage");
-    }
-    false
 }
 
 /// Build launch options for Steam shortcuts

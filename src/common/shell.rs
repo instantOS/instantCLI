@@ -33,19 +33,31 @@ pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
-/// Get the current executable path as a shell-quoted command string.
-/// Falls back to "ins" if the path cannot be determined.
+/// Detect whether the current process is running from an AppImage.
+pub fn is_appimage() -> bool {
+    if env::var_os("APPIMAGE").is_some() {
+        return true;
+    }
+    env::current_exe()
+        .ok()
+        .and_then(|path| path.to_str().map(str::to_string))
+        .is_some_and(|path| path.to_lowercase().ends_with(".appimage"))
+}
+
 /// Resolve the persistent path to the current `ins` binary.
 ///
 /// When running from an AppImage, `std::env::current_exe()` may point into a
-/// temporary FUSE mount. `APPIMAGE` holds the real persistent AppImage path.
+/// temporary FUSE mount or extraction directory. `APPIMAGE` holds the real
+/// persistent AppImage path.
 pub fn resolve_current_binary() -> PathBuf {
-    if let Ok(appimage_path) = env::var("APPIMAGE") {
+    if let Some(appimage_path) = env::var_os("APPIMAGE").filter(|value| !value.is_empty()) {
         return PathBuf::from(appimage_path);
     }
     env::current_exe().unwrap_or_else(|_| PathBuf::from("ins"))
 }
 
+/// Get the current executable path as a shell-quoted command string.
+/// Falls back to "ins" if the path cannot be determined.
 pub fn current_exe_command() -> String {
     shell_quote(&resolve_current_binary().to_string_lossy())
 }
