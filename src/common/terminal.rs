@@ -82,13 +82,14 @@ pub fn launch_menu_in_terminal(
         .map_err(Into::into)
 }
 
-/// Replace this process with the GUI terminal running a menu subcommand.
+/// Keep this process alive as the GUI terminal for a menu subcommand.
 ///
 /// Launchers such as Steam treat the lifetime of the top-level process as the
 /// application session. Returning immediately after detaching a terminal makes
-/// Steam consider the shortcut closed and tear down the new window. Replacing
-/// the process keeps the shortcut alive until the terminal closes, matching a
-/// normal game session.
+/// Steam consider the shortcut closed and tear down the new window. A
+/// supervised launch keeps the shortcut alive until the terminal closes and
+/// reaps detached terminal helpers (such as Konsole's container pause process)
+/// so Steam sees a clean session exit instead of a lingering process tree.
 pub fn launch_menu_in_terminal_exec(
     module: &str,
     title: &str,
@@ -96,7 +97,8 @@ pub fn launch_menu_in_terminal_exec(
     debug: bool,
     fullscreen: bool,
 ) -> Result<()> {
-    let error = menu_terminal_launcher(module, title, extra_args, debug, fullscreen).exec();
+    let error =
+        menu_terminal_launcher(module, title, extra_args, debug, fullscreen).exec_supervised();
     Err(anyhow::anyhow!("Failed to launch terminal: {error}"))
 }
 

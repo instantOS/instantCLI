@@ -2187,7 +2187,7 @@ dependencies = [
 [[package]]
 name = "instantos-ipc"
 version = "0.1.0"
-source = "git+https://github.com/instantOS/instantOS-libs#bcc42463797d48be175962a332e26ca9f219420a"
+source = "git+https://github.com/instantOS/instantOS-libs#eaf3604d60eb73f603ea4b4899b5a1a7781982a7"
 dependencies = [
  "bincode",
  "serde",
@@ -2196,7 +2196,7 @@ dependencies = [
 [[package]]
 name = "instantos-terminal"
 version = "0.1.0"
-source = "git+https://github.com/instantOS/instantOS-libs#bcc42463797d48be175962a332e26ca9f219420a"
+source = "git+https://github.com/instantOS/instantOS-libs#eaf3604d60eb73f603ea4b4899b5a1a7781982a7"
 
 [[package]]
 name = "intl-memoizer"

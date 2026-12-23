@@ -5,7 +5,20 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/helpers.sh"
 prepare_ins_binary
 setup_test_env
-trap cleanup_test_env EXIT
+export STEAM_TERMINAL_RECORD="${TEST_ROOT}/steam-terminal"
+export STEAM_ORPHAN_RECORD="${TEST_ROOT}/steam-orphan"
+export STEAM_RELEASE_FILE="${TEST_ROOT}/steam-release"
+cleanup_terminal_test() {
+	if [[ -f "${STEAM_ORPHAN_RECORD}" ]]; then
+		local orphan_pid
+		orphan_pid="$(cat "${STEAM_ORPHAN_RECORD}")"
+		if [[ -n "${orphan_pid}" ]]; then
+			kill "${orphan_pid}" 2>/dev/null || true
+		fi
+	fi
+	cleanup_test_env
+}
+trap cleanup_terminal_test EXIT
 
 mkdir -p "${TEST_ROOT}/bin" "${HOME}/.config/instantos/default"
 export TERMINAL_RECORD="${TEST_ROOT}/terminal-argv"
@@ -51,18 +64,22 @@ status=0
 "${INS_BIN}" terminal --terminal "${TEST_ROOT}/absent" 2>/dev/null || status=$?
 [[ "${status}" = 127 ]]
 
-# A Steam-launched game menu replaces the wrapper with the terminal, so Steam
-# keeps the shortcut session alive until the terminal exits. Older shortcuts
-# omit --from-steam, so SteamGameId in the inherited environment must also
-# keep the session attached. The nested command must use APPIMAGE, not the
-# temporary current_exe mount.
-export STEAM_TERMINAL_RECORD="${TEST_ROOT}/steam-terminal"
+# A Steam-launched game menu keeps the launcher process alive until the
+# terminal exits and cleans up helpers detached from the terminal. Older
+# shortcuts omit --from-steam, so SteamGameId in the inherited environment
+# must also keep the session attached. The nested command must use APPIMAGE,
+# not the temporary current_exe mount.
 cat >"${TEST_ROOT}/bin/fake-terminal" <<'TERMINAL_SCRIPT'
 #!/bin/sh
 {
 	printf '%s\n' "$$"
 	printf '%s\n' "$@"
 } > "${STEAM_TERMINAL_RECORD}"
+/bin/sleep 30 </dev/null >/dev/null 2>&1 &
+echo "$!" > "${STEAM_ORPHAN_RECORD}"
+while [ ! -e "${STEAM_RELEASE_FILE}" ]; do
+	/bin/sleep 0.05
+done
 TERMINAL_SCRIPT
 chmod +x "${TEST_ROOT}/bin/fake-terminal"
 env TERMINAL="${TEST_ROOT}/bin/fake-terminal" \
@@ -70,12 +87,29 @@ env TERMINAL="${TEST_ROOT}/bin/fake-terminal" \
 	SteamGameId=123 \
 	"${INS_BIN}" game menu --gui &
 steam_pid=$!
+for _ in $(seq 1 200); do
+	if [[ -s "${STEAM_TERMINAL_RECORD}" && -s "${STEAM_ORPHAN_RECORD}" ]]; then
+		break
+	fi
+	/bin/sleep 0.02
+done
+[[ -s "${STEAM_TERMINAL_RECORD}" ]]
+[[ -s "${STEAM_ORPHAN_RECORD}" ]]
+kill -0 "${steam_pid}"
+touch "${STEAM_RELEASE_FILE}"
 wait "${steam_pid}"
 steam_args="$(tail -n +2 "${STEAM_TERMINAL_RECORD}")"
-[[ "$(head -n 1 "${STEAM_TERMINAL_RECORD}")" = "${steam_pid}" ]]
 grep -Fxq -- "${TEST_ROOT}/ins.AppImage" <<<"${steam_args}"
 [[ "$(tail -n 3 <<<"${steam_args}")" = $'game\nmenu\n--from-steam' ]]
 if grep -q '^ID=steamos' /etc/os-release 2>/dev/null; then
 	grep -Fxq -- "--appimage-extract-and-run" <<<"${steam_args}"
 fi
+orphan_pid="$(cat "${STEAM_ORPHAN_RECORD}")"
+for _ in $(seq 1 100); do
+	if [[ ! -e "/proc/${orphan_pid}" ]]; then
+		break
+	fi
+	/bin/sleep 0.02
+done
+[[ ! -e "/proc/${orphan_pid}" ]]
 printf 'Terminal launch integration checks passed\n'
