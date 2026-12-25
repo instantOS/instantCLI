@@ -7,6 +7,86 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0](https://github.com/instantOS/instantCLI/compare/v0.20.0...v0.21.0) - 2026-12-25
+
+### Breaking changes
+
+- Regenerate the system_info table in saved configs. The cpu_vendor field replaces has_amd_cpu and has_intel_cpu. Bump the resume schema to invalidate incompatible checkpoints.
+
+### Added
+
+- let instantWM own its preferences
+- add sorting and controller shortcuts to setup picker
+- share gamepad input and add Yazi controller support
+- resolve dependency commands during ensure
+- add mise backend and UMU dependency pilot
+- add Mise fallbacks for bundled tools
+- group ins shortcuts in dedicated Steam collection
+- add shortcut management submenu and safe Steam sync
+- show detailed scrollable shortcut sync results
+- show spinner while restarting Steam
+- show structured launch command previews
+- launch Steam menu fullscreen in Game Mode
+- create initial backup when adding a game
+- add Kitty dependency with MISE fallback
+- ensure Kitty when adding menu shortcuts
+- add scoped optional dependency prompts
+
+### Changed
+
+- simplify menu selection, ownership and status options
+- represent clone access with one mode and reject conflicting flags
+- use a single CPU vendor for detection and package selection
+- rename install tests to dependency probes
+- model package specs per manager
+- extract Steam collection sync submodule
+- make raw launch commands authoritative
+- simplify Steam shortcut mutation results
+
+### Fixed
+
+- clarify discovery previews and verify save matches
+- make rename and move reject folder destinations
+- set GPG_TTY for pass subprocesses
+- bundle supported fzf in AppImage and avoid retry loop
+- size preview rules to the pane on narrow terminals
+- prevent invalid transcript timing and unrelated cue edits
+- plan dual-boot layouts and verify filesystem sizes before shrinking partitions
+- honor encryption across destination selection and tracked updates
+- enforce mutually exclusive picker and list modes
+- report current and legacy services independently of dependencies
+- share session settings across setup, package selection and summaries
+- preserve explicit Steam shortcut app IDs
+- only suggest Steam for known app IDs
+- discover Junk Store Epic prefixes
+- allow universal package fallbacks on immutable systems
+- show and manage menu Steam and desktop shortcuts
+- shell-quote Mise tool specs in install hints
+- exclude system installers on immutable systems
+- preserve resolved Flatpak arguments and Mise paths
+- keep Steam shortcuts with distinct app IDs
+- scan Epic save candidates across prefixes and confirm uncertain matches
+- keep Steam-launched menu attached to terminal
+- refresh menu shortcut during Steam sync
+- strip deleted suffix from resolved executable path
+- update instantos-terminal for Konsole compatibility
+- recover from missing fzf under minimal PATH
+- hydrate PATH from MISE for minimal launchers
+- clear Steam preload from preview processes
+- remove decorative gaps on compact terminals
+- reap detached terminal helpers in Steam menus
+- lazygit bootstrapping
+
+### Other
+
+- better new game experience
+- isolate polkit tests from the graphical session
+- bump stuff
+- make preview assertions independent of terminal width
+- Add launcher-specific configuration actions to the game menu
+- steam shortcut sync planning mode
+- fix token thingy
+
 ## [0.20.0](https://github.com/instantOS/instantCLI/compare/v0.19.0...v0.20.0) - 2026-12-08
 
 ### Added
