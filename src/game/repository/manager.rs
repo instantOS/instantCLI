@@ -4,9 +4,10 @@ use anyhow::{Context, Result, bail};
 
 use crate::common::{TildePath, paths};
 use crate::game::config::{InstantGameConfig, games_config_path};
-use crate::menu::protocol::FzfPreview;
-use crate::menu_utils::{DialogOutcome, FzfSelectable, FzfWrapper, HeaderBuilder};
+use crate::game::setup_choice::{Choice, select};
+use crate::menu_utils::{DialogOutcome, FzfWrapper, HeaderBuilder};
 use crate::restic::error::ResticError;
+use crate::ui::catppuccin::colors;
 use crate::ui::nerd_font::NerdFont;
 
 use super::init::{RepositoryIntent, prepare_repository};
@@ -59,51 +60,29 @@ fn default_password() -> String {
     InstantGameConfig::default().repo_password
 }
 
-#[derive(Clone)]
-struct Choice<T> {
-    label: &'static str,
-    description: &'static str,
-    value: T,
-}
-
-impl<T: Clone> FzfSelectable for Choice<T> {
-    fn fzf_display_text(&self) -> String {
-        self.label.to_string()
-    }
-
-    fn fzf_preview(&self) -> FzfPreview {
-        FzfPreview::Text(self.description.to_string())
-    }
-}
-
-fn choose<T: Clone>(title: &str, subtitle: &str, choices: Vec<Choice<T>>) -> Result<Option<T>> {
-    match FzfWrapper::builder()
-        .header(
-            HeaderBuilder::new(NerdFont::BackupRestore, title)
-                .subtitle(subtitle)
-                .build(),
-        )
-        .items(choices)
-        .select_one()?
-    {
-        DialogOutcome::Submitted(choice) => Ok(Some(choice.value)),
-        DialogOutcome::Cancelled => Ok(None),
-    }
+fn choose<T: Clone>(header: HeaderBuilder, choices: Vec<Choice<T>>) -> Result<Option<T>> {
+    Ok(select(header, choices)?.map(|choice| choice.value))
 }
 
 fn choose_intent() -> Result<Option<RepositoryIntent>> {
     choose(
-        "Set up game backups",
-        "Esc cancels. No repository settings are saved until storage is verified.",
+        HeaderBuilder::new(NerdFont::BackupRestore, "Set up game backups")
+            .subtitle("Verify storage before saving."),
         vec![
             Choice {
+                icon: NerdFont::Plus,
+                color: colors::GREEN,
                 label: "Create new backups",
-                description: "Start a new backup repository. Choose a dedicated folder; an existing repository will never be overwritten.",
+                description: "Start a new backup repository in a dedicated folder.",
+                tip: "Choose this on your first device. Existing repositories will never be overwritten.",
                 value: RepositoryIntent::Create,
             },
             Choice {
+                icon: NerdFont::Link,
+                color: colors::BLUE,
                 label: "Connect existing backups",
-                description: "Use backups from another device. Select the same storage and folder. Games with backups can then be configured on this device.",
+                description: "Use the same storage account and backup folder as your other device.",
+                tip: "After connecting, choose which games to set up here.",
                 value: RepositoryIntent::Connect,
             },
         ],
@@ -120,22 +99,31 @@ enum Storage {
 fn choose_storage() -> Result<Option<String>> {
     loop {
         let Some(storage) = choose(
-            "Where should game backups live?",
-            "Cloud storage can be shared across devices. A local folder alone does not sync between machines.",
+            HeaderBuilder::new(NerdFont::Database, "Where should game backups live?")
+                .subtitle("Select a storage location."),
             vec![
                 Choice {
+                    icon: NerdFont::CloudSync,
+                    color: colors::SAPPHIRE,
                     label: "Cloud storage (rclone)",
-                    description: "Choose an existing rclone remote or configure your cloud account. Then select a folder for game backups.",
+                    description: "Choose a cloud account with rclone, then select a folder for game backups.",
+                    tip: "Use the same account and folder on every device.",
                     value: Storage::Cloud,
                 },
                 Choice {
+                    icon: NerdFont::Folder,
+                    color: colors::PEACH,
                     label: "Local folder",
-                    description: "Store backups on this computer, an external drive, or a mounted network share. This is separate from your game's save folder.",
+                    description: "Store backups on this computer, an external drive or a mounted network share.",
+                    tip: "Choose a folder separate from your game saves. A local folder alone does not sync across devices.",
                     value: Storage::Local,
                 },
                 Choice {
+                    icon: NerdFont::Terminal,
+                    color: colors::MAUVE,
                     label: "Advanced: repository URL",
-                    description: "Enter a restic backend URL, such as sftp:user@host:/backups/games, or rclone:remote:folder. Backend tools and credentials must already be configured.",
+                    description: "Enter a restic backend URL. Configure the backend tools and credentials first.",
+                    tip: "Examples\nsftp:user@host:/backups/games\nrclone:remote:folder",
                     value: Storage::Advanced,
                 },
             ],
@@ -160,9 +148,16 @@ fn prompt_local_repository() -> Result<Option<String>> {
         .to_string_lossy()
         .to_string();
     loop {
-        match FzfWrapper::input(&format!(
-            "Backup folder (not the game's saves). Leave empty for {default}"
-        ))? {
+        let header = HeaderBuilder::new(NerdFont::Folder, "Choose a local backup folder")
+            .field("Default", &default)
+            .subtitle("Enter an absolute path or ~/folder, or leave blank for the default.")
+            .subtitle("Keep backups separate from your game's save folder.");
+        match FzfWrapper::builder()
+            .header(header)
+            .prompt("Folder")
+            .input()
+            .input_dialog()?
+        {
             DialogOutcome::Cancelled => return Ok(None),
             DialogOutcome::Submitted(input) => {
                 let input = if input.trim().is_empty() {
@@ -183,9 +178,18 @@ fn prompt_local_repository() -> Result<Option<String>> {
 
 fn prompt_advanced_repository() -> Result<Option<String>> {
     loop {
-        match FzfWrapper::input(
-            "Restic repository URL or absolute path (rclone format: rclone:remote:folder)",
-        )? {
+        let header = HeaderBuilder::new(
+            NerdFont::Terminal,
+            "Enter a restic repository URL or absolute path",
+        )
+        .field("SFTP", "sftp:user@host:/backups/games")
+        .field("rclone", "rclone:remote:folder");
+        match FzfWrapper::builder()
+            .header(header)
+            .prompt("Repository")
+            .input()
+            .input_dialog()?
+        {
             DialogOutcome::Cancelled => return Ok(None),
             DialogOutcome::Submitted(input) => match normalize_repository(&input) {
                 Ok(repository) => return Ok(Some(repository)),
@@ -226,38 +230,53 @@ fn review(
         RepositoryIntent::Connect => "Connect existing backups",
     };
     let password_info = if password == default_password() {
-        "Built-in password: easy to use across devices, NOT private encryption. Access protection comes from your storage account."
+        "Built-in. No private encryption."
     } else {
-        "Custom password: saved locally in plaintext for automatic sync. Keep a separate copy for another device or recovery."
+        "Custom. Stored locally in plaintext."
     };
-    let mut summary = format!(
-        "Action: {action}\nStorage: {repository}\n{password_info}\nExisting game entries and save paths are kept. No game saves are restored here."
-    );
+    let mut header = HeaderBuilder::new(NerdFont::BackupRestore, "Review backup setup")
+        .field("Action", action)
+        .field("Storage", repository)
+        .field("Password", password_info)
+        .subtitle("No saves will be restored or paths changed.");
     if let Some(error) = error {
-        summary.push_str(&format!("\n\nStorage check failed: {error}\nNo repository settings were saved. Edit a setting below, or retry."));
+        header = header
+            .field("Storage check failed", error)
+            .subtitle("No settings were saved. Edit a setting or retry.");
     }
     choose(
-        "Review backup setup",
-        &summary,
+        header,
         vec![
             Choice {
+                icon: NerdFont::Check,
+                color: colors::GREEN,
                 label: "Continue: verify and save",
-                description: "Perform the selected action, then save repository settings. Creating backups writes a new restic repository at this location; connecting only verifies access.",
+                description: "Verify access before saving the settings on this device.",
+                tip: "Creating writes a new repository. Connecting checks the existing one without restoring saves.",
                 value: ReviewAction::Proceed,
             },
             Choice {
-                label: "Choose a different storage location",
-                description: "Select another remote, folder, or repository URL.",
+                icon: NerdFont::FolderOpen,
+                color: colors::BLUE,
+                label: "Change storage location",
+                description: "Choose another remote, folder or repository URL.",
+                tip: "To connect, match the backup location on your other device.",
                 value: ReviewAction::Storage,
             },
             Choice {
-                label: "Advanced: repository password",
-                description: "Use the built-in password for easy multi-device setup, or set/enter a custom password. Changing this setting does NOT change a password on an existing repository.",
+                icon: NerdFont::Key,
+                color: colors::PEACH,
+                label: "Repository password",
+                description: "Choose the built-in password or enter a custom one.",
+                tip: "This setting cannot change the password of an existing repository.",
                 value: ReviewAction::Password,
             },
             Choice {
-                label: "Change: new or existing backups",
-                description: "Switch between creating a repository and connecting to one that already exists.",
+                icon: NerdFont::Refresh,
+                color: colors::MAUVE,
+                label: "Change backup action",
+                description: "Switch between creating a repository and connecting to an existing one.",
+                tip: "Choose Connect if another device already uses this folder.",
                 value: ReviewAction::Intent,
             },
         ],
@@ -266,17 +285,23 @@ fn review(
 
 fn prompt_password(intent: RepositoryIntent) -> Result<Option<String>> {
     let Some(custom) = choose(
-        "Repository password",
-        "The built-in password needs no transfer between devices, but provides no private encryption.",
+        HeaderBuilder::new(NerdFont::Key, "Repository password")
+            .subtitle("Reconnect with the same password."),
         vec![
             Choice {
-                label: "Use built-in password (default)",
-                description: "Use the same built-in password as other instantCLI installations. Protect your backups using your storage account permissions.",
+                icon: NerdFont::Key,
+                color: colors::BLUE,
+                label: "Use built-in password",
+                description: "Every instantCLI installation knows this password. You can connect another device without copying a password.",
+                tip: "There is no private encryption. Restrict access to your storage account or backup folder.",
                 value: false,
             },
             Choice {
+                icon: NerdFont::Lock,
+                color: colors::PEACH,
                 label: "Use a custom password",
-                description: "Saved in plaintext in the local games.toml for unattended sync. You must keep a separate copy and use the same password on other devices. Lost passwords cannot be reset to recover backups.",
+                description: "Use the same password on all devices. Automatic sync stores it in plaintext in the local games.toml file.",
+                tip: "Keep a separate copy. A lost password cannot be reset to recover backups.",
                 value: true,
             },
         ],
@@ -382,7 +407,7 @@ fn run_wizard(config: &mut InstantGameConfig, options: InitOptions) -> Result<In
 
 fn connection_guidance(error: &anyhow::Error) -> String {
     match error.downcast_ref::<ResticError>() {
-        Some(ResticError::InvalidPassword) => "The repository password is incorrect. Choose Advanced: repository password and enter the password used when these backups were created.".to_string(),
+        Some(ResticError::InvalidPassword) => "The repository password is incorrect. Choose Repository password and enter the password used when these backups were created.".to_string(),
         Some(ResticError::RepositoryLocked) => "The repository is locked. Wait for other backup operations to finish, then retry.".to_string(),
         _ => format!("{error:#}\nCheck your network, storage credentials and folder. For rclone, use the storage picker to test or reconfigure the remote."),
     }
@@ -556,7 +581,7 @@ mod tests {
     fn password_errors_have_specific_recovery() {
         let error = anyhow::Error::new(ResticError::InvalidPassword);
         let message = connection_guidance(&error);
-        assert!(message.contains("Advanced: repository password"));
+        assert!(message.contains("Repository password"));
         assert!(!message.contains("no restic repository"));
     }
 }

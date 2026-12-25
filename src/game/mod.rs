@@ -17,6 +17,7 @@ pub mod restic;
 pub(crate) mod save_groups;
 pub(crate) mod save_runtime;
 pub mod setup;
+mod setup_choice;
 pub mod utils;
 
 pub use cli::GameCommands;

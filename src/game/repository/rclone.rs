@@ -6,8 +6,12 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::common::deps::RCLONE;
 use crate::common::package::{InstallResult, ensure_all, expose_dependency_commands};
+use crate::game::setup_choice::select;
+use crate::menu::protocol::FzfPreview;
 use crate::menu_utils::{DialogOutcome, FzfSelectable, FzfWrapper, HeaderBuilder};
+use crate::ui::catppuccin::{colors, format_back_icon, format_icon_colored};
 use crate::ui::nerd_font::NerdFont;
+use crate::ui::preview::PreviewBuilder;
 
 const DEFAULT_FOLDER: &str = "instant-games";
 
@@ -147,11 +151,47 @@ enum Choice {
 impl FzfSelectable for Choice {
     fn fzf_display_text(&self) -> String {
         match self {
-            Self::Remote(name) => format!("{name} · configured remote/account"),
-            Self::Manage => "Create or manage remotes (rclone config)".into(),
-            Self::Retry => "Retry".into(),
-            Self::Back => "Back".into(),
+            Self::Remote(name) => format!(
+                "{} {name}:",
+                format_icon_colored(NerdFont::Cloud2, colors::SAPPHIRE)
+            ),
+            Self::Manage => format!(
+                "{} Create or manage remotes",
+                format_icon_colored(NerdFont::Settings, colors::MAUVE)
+            ),
+            Self::Retry => format!(
+                "{} Retry",
+                format_icon_colored(NerdFont::Refresh, colors::GREEN)
+            ),
+            Self::Back => format!("{} Back", format_back_icon()),
         }
+    }
+
+    fn fzf_preview(&self) -> FzfPreview {
+        let preview = PreviewBuilder::new();
+        match self {
+            Self::Remote(name) => preview
+                .header(NerdFont::Cloud2, name)
+                .text("Check access to this remote, then choose a backup folder.")
+                .blank()
+                .subtext("Default folder")
+                .text(&format!("{name}:{DEFAULT_FOLDER}"))
+                .blank()
+                .subtext("Connecting another device? Match the account and folder, even if the remote has a different name here."),
+            Self::Manage => preview
+                .header(NerdFont::Settings, "Manage remotes")
+                .text("Open rclone config to add a storage account or update an existing connection.")
+                .blank()
+                .subtext("Quit rclone to refresh the list and continue setup."),
+            Self::Retry => preview
+                .header(NerdFont::Refresh, "Retry")
+                .text("Repeat the failed rclone check after fixing your connection or account settings.")
+                .blank()
+                .subtext("This check does not create or modify backups."),
+            Self::Back => preview
+                .header(NerdFont::ArrowLeft, "Back")
+                .text("Return to the previous selection without saving a backup location."),
+        }.build()
     }
 
     fn fzf_key(&self) -> String {
@@ -177,22 +217,18 @@ fn choose_with(backend: &mut impl RcloneBackend) -> Result<Option<String>> {
                 continue;
             }
         };
-        let mut header = HeaderBuilder::new(NerdFont::Folder, "Choose an rclone remote")
-            .subtitle("A remote identifies a storage account or connection, not the backup folder.")
-            .subtitle("Next, choose a folder inside that account for your game backups.");
-        if remotes.is_empty() {
-            header =
-                header.subtitle("No remotes configured. Create one using rclone config below.");
-        }
+        let header = HeaderBuilder::new(NerdFont::CloudSync, "Choose an rclone remote").subtitle(
+            if remotes.is_empty() {
+                "Create your first remote below."
+            } else {
+                "Choose an account, then a folder."
+            },
+        );
         let mut choices: Vec<_> = remotes.into_iter().map(Choice::Remote).collect();
         choices.extend([Choice::Manage, Choice::Back]);
-        let remote = match FzfWrapper::builder()
-            .header(header)
-            .items(choices)
-            .select_one()?
-        {
-            DialogOutcome::Submitted(Choice::Remote(remote)) => remote,
-            DialogOutcome::Submitted(Choice::Manage) => {
+        let remote = match select(header, choices)? {
+            Some(Choice::Remote(remote)) => remote,
+            Some(Choice::Manage) => {
                 manage(backend)?;
                 continue;
             }
@@ -229,19 +265,10 @@ fn manage(backend: &mut impl RcloneBackend) -> Result<()> {
 }
 
 fn recovery(title: &str, error: &anyhow::Error) -> Result<Option<Choice>> {
-    let result = FzfWrapper::builder()
-        .header(
-            HeaderBuilder::new(NerdFont::Folder, title)
-                .subtitle(format!("{error:#}"))
-                .subtitle("Check the connection and rclone configuration, then retry.")
-                .subtitle("This does not determine whether a backup repository exists."),
-        )
-        .items(vec![Choice::Retry, Choice::Manage, Choice::Back])
-        .select_one()?;
-    Ok(match result {
-        DialogOutcome::Submitted(choice) => Some(choice),
-        DialogOutcome::Cancelled => None,
-    })
+    let header = HeaderBuilder::new(NerdFont::CloudAlert, title)
+        .subtitle(format!("{error:#}"))
+        .subtitle("The repository itself has not been checked yet.");
+    select(header, vec![Choice::Retry, Choice::Manage, Choice::Back])
 }
 
 fn prompt_folder(remote: &str) -> Result<Option<String>> {
@@ -251,13 +278,11 @@ fn prompt_folder(remote: &str) -> Result<Option<String>> {
             .header(
                 HeaderBuilder::new(NerdFont::Folder, "Choose the backup folder")
                     .field("Remote/account", format!("{remote}:"))
-                    .subtitle("Use the SAME account and folder on your other devices.")
-                    .subtitle(
-                        "Remote names may differ between devices; the storage location must match.",
-                    )
+                    .subtitle("Use the same account and folder on every device.")
                     .subtitle("Enter a relative folder, e.g. instant-games or backups/games.")
                     .subtitle("The folder need not exist yet. Empty input uses instant-games."),
             )
+            .prompt("Folder")
             .query(&query)
             .input()
             .input_dialog()?;
@@ -325,6 +350,25 @@ fn build_repository(remote: &str, folder: &str) -> Result<String> {
 mod tests {
     use super::*;
     use crate::menu_utils::MockQueue;
+
+    #[test]
+    fn remote_choices_preview_the_destination_and_next_steps() {
+        use crate::ui::text::strip_ansi;
+
+        let remote = Choice::Remote("my drive".into());
+        assert_eq!(remote.fzf_key(), "remote:my drive");
+        for (choice, detail) in [
+            (remote, "my drive:instant-games"),
+            (Choice::Manage, "rclone config"),
+            (Choice::Retry, "failed rclone check"),
+            (Choice::Back, "without saving"),
+        ] {
+            let FzfPreview::Text(text) = choice.fzf_preview() else {
+                panic!("expected preview for {choice:?}");
+            };
+            assert!(strip_ansi(&text).contains(detail));
+        }
+    }
 
     #[derive(Default)]
     struct FakeRclone {

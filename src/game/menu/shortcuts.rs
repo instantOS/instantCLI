@@ -255,7 +255,7 @@ pub(super) fn run_shortcuts_menu() -> Result<()> {
         if let Some(index) = cursor.initial_index(&entries) {
             builder = builder.initial_index(index);
         }
-        let selection = builder.items(entries.to_vec()).select_one()?;
+        let selection = builder.items(entries.to_vec()).padded().select_one()?;
         match selection {
             DialogOutcome::Submitted(item) => {
                 cursor.update(&item, &entries);

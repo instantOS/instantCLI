@@ -385,12 +385,31 @@ fn handle_init(
         },
     )?;
     if interactive && outcome == super::repository::manager::InitOutcome::Ready {
-        use crate::menu_utils::{DialogOutcome, FzfWrapper};
-        if let DialogOutcome::Submitted("Set up games") = FzfWrapper::builder()
-            .header("Backup storage is ready. What next?")
-            .items(vec!["Finish", "Set up games"])
-            .select_one()?
-        {
+        use crate::game::setup_choice::{Choice, select};
+        use crate::menu_utils::HeaderBuilder;
+        use crate::ui::catppuccin::colors;
+        use crate::ui::nerd_font::NerdFont;
+
+        let choices = vec![
+            Choice {
+                icon: NerdFont::Check,
+                color: colors::GREEN,
+                label: "Finish",
+                description: "Leave setup with your backup location saved.",
+                tip: "You can set up games later from the game menu.",
+                value: false,
+            },
+            Choice {
+                icon: NerdFont::Gamepad,
+                color: colors::MAUVE,
+                label: "Set up games",
+                description: "Choose games to configure on this device.",
+                tip: "Review detected games and existing backups before choosing save paths.",
+                value: true,
+            },
+        ];
+        let header = HeaderBuilder::new(NerdFont::CloudCheck, "Backup storage is ready");
+        if select(header, choices)?.is_some_and(|choice| choice.value) {
             setup::setup_uninstalled_games()?
         }
     }

@@ -270,16 +270,47 @@ pub(super) enum CheckBackups<'a> {
 
 pub(super) fn check_before_adding(repo: &RepositoryLookup) -> Result<CheckBackups<'_>> {
     if repo.result.get().is_none() {
-        match FzfWrapper::builder()
-            .gamepad_navigation(true)
-            .header(HeaderBuilder::new(NerdFont::BackupRestore, "Checking for existing backups")
-                .subtitle("Wait to set up saves, or configure the launcher now and finish saves later.").build())
-            .items(vec!["Wait for the repository check", "Set up launch only", "Back"])
-            .select_one()?
-        {
-            DialogOutcome::Submitted("Wait for the repository check") => {}
-            DialogOutcome::Submitted("Set up launch only") => return Ok(CheckBackups::LaunchOnly(None)),
-            _ => return Ok(CheckBackups::Back),
+        use crate::game::setup_choice::{Choice, select};
+        use crate::ui::catppuccin::colors;
+
+        #[derive(Clone)]
+        enum Action {
+            Wait,
+            LaunchOnly,
+            Back,
+        }
+
+        let choices = vec![
+            Choice {
+                icon: NerdFont::Clock,
+                color: colors::BLUE,
+                label: "Wait for the repository check",
+                description: "Look for previous backups before choosing a save path.",
+                tip: "Choose this if you already play this game on another device.",
+                value: Action::Wait,
+            },
+            Choice {
+                icon: NerdFont::Play,
+                color: colors::GREEN,
+                label: "Set up launch only",
+                description: "Configure how to start the game without waiting for storage.",
+                tip: "Save sync stays off until you finish setting up saves.",
+                value: Action::LaunchOnly,
+            },
+            Choice {
+                icon: NerdFont::ArrowLeft,
+                color: colors::SUBTEXT0,
+                label: "Back",
+                description: "Return to game selection.",
+                tip: "No game will be added.",
+                value: Action::Back,
+            },
+        ];
+        let header = HeaderBuilder::new(NerdFont::BackupRestore, "Checking for existing backups");
+        match select(header, choices)?.map(|choice| choice.value) {
+            Some(Action::Wait) => {}
+            Some(Action::LaunchOnly) => return Ok(CheckBackups::LaunchOnly(None)),
+            Some(Action::Back) | None => return Ok(CheckBackups::Back),
         }
     }
     Ok(match repo.wait()? {

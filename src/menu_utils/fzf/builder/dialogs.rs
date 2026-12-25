@@ -43,7 +43,11 @@ impl InputBuilder {
             &self.shared,
             FzfCommandOptions {
                 prompt_suffix: Some(" "),
-                header: None,
+                header: self
+                    .shared
+                    .header
+                    .as_ref()
+                    .map(|header| header.to_fzf_string()),
                 include_additional_args: true,
                 cursor: None,
                 responsive_layout: true,
