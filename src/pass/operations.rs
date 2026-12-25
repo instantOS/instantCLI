@@ -537,20 +537,7 @@ pub(super) fn open_store_lazygit(store_dir: &Path) -> Result<()> {
         return Ok(());
     }
 
-    Command::new("lazygit")
-        .current_dir(store_dir)
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()
-        .with_context(|| {
-            format!(
-                "Failed to launch LazyGit in {} (is lazygit installed?)",
-                store_dir.display()
-            )
-        })?;
-
-    Ok(())
+    crate::common::git::open_lazygit(store_dir)
 }
 
 pub(super) fn pass_edit_editor() -> &'static str {

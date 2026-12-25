@@ -1,9 +1,32 @@
-use anyhow::{Context, Result};
 use std::io::IsTerminal;
 use std::{
     path::Path,
     process::{Command, Stdio},
 };
+
+use anyhow::{Context, Result};
+
+use crate::common::deps::LAZYGIT;
+use crate::common::package::InstallResult;
+
+pub fn open_lazygit(repo_path: &Path) -> Result<()> {
+    let outcome = LAZYGIT.ensure()?;
+    match &outcome.result {
+        InstallResult::Installed | InstallResult::AlreadyInstalled => {}
+        InstallResult::Declined => anyhow::bail!("lazygit installation cancelled"),
+        InstallResult::NotAvailable { hint, .. } => anyhow::bail!("missing dependency: {hint}"),
+        InstallResult::Failed { reason } => anyhow::bail!("lazygit installation failed: {reason}"),
+    }
+
+    outcome
+        .command(&LAZYGIT)
+        .context("lazygit dependency did not resolve a command")?
+        .command()
+        .current_dir(repo_path)
+        .status()
+        .with_context(|| format!("Failed to launch lazygit in {}", repo_path.display()))?;
+    Ok(())
+}
 
 /// Build a git command.
 ///
@@ -771,6 +794,33 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
+
+    #[test]
+    #[serial_test::serial]
+    fn open_lazygit_runs_mise_command_in_selected_repo() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let bin = TempDir::new()?;
+        let repo = TempDir::new()?;
+        let mise = bin.path().join("mise");
+        let tool = bin.path().join("resolved-lazygit");
+        fs::write(
+            &mise,
+            r#"#!/bin/sh
+[ "$*" = "which lazygit" ] && echo "${0%/*}/resolved-lazygit"
+"#,
+        )?;
+        fs::write(&tool, "#!/bin/sh\n: > launched\n")?;
+        for path in [mise, tool] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+        }
+        let _path = crate::dot::test_util::EnvGuard::set("PATH", bin.path());
+
+        open_lazygit(repo.path())?;
+
+        assert!(repo.path().join("launched").is_file());
+        Ok(())
+    }
 
     fn git(dir: &Path, args: &[&str]) -> Result<String> {
         run_git(dir, args)

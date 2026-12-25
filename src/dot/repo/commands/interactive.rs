@@ -77,12 +77,7 @@ pub fn open_repo_lazygit(config: &DotfileConfig, db: &Database, name: Option<&st
     let local_repo = repo_manager.get_repository_info(&repo_name)?;
     let repo_path = local_repo.local_path(config)?;
 
-    std::process::Command::new("lazygit")
-        .current_dir(&repo_path)
-        .status()
-        .context("Failed to launch lazygit")?;
-
-    Ok(())
+    crate::common::git::open_lazygit(&repo_path)
 }
 
 pub(super) fn open_repo_shell(

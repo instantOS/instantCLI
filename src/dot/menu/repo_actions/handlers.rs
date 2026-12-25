@@ -206,9 +206,7 @@ fn remove_repo(
 
 fn open_repo_lazygit(repo_name: &str, config: &DotfileConfig, db: &Database) -> Result<()> {
     if let Some(repo_path) = repo_path_if_available(repo_name, config, db) {
-        std::process::Command::new("lazygit")
-            .current_dir(&repo_path)
-            .status()?;
+        crate::common::git::open_lazygit(&repo_path)?;
     }
     Ok(())
 }

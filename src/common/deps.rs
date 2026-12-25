@@ -40,6 +40,25 @@ pub static GIT: Dependency = Dependency {
     probes: &[DependencyProbe::WhichSucceeds("git")],
 };
 
+pub static LAZYGIT: Dependency = Dependency {
+    name: "lazygit",
+    packages: &[
+        PackageDefinition::pacman("lazygit"),
+        PackageDefinition::apk("lazygit"),
+        PackageDefinition::mise(MiseTool::new(
+            "lazygit",
+            MiseBackend::Aqua {
+                package: "jesseduffield/lazygit",
+            },
+            "0.69.0",
+        )),
+    ],
+    probes: &[
+        DependencyProbe::WhichSucceeds("lazygit"),
+        DependencyProbe::MiseTool { binary: "lazygit" },
+    ],
+};
+
 pub static DELTA: Dependency = Dependency {
     name: "delta",
     packages: &[
@@ -335,6 +354,7 @@ mod tests {
         for (dependency, binary) in [
             (&FZF, "fzf"),
             (&GUM, "gum"),
+            (&LAZYGIT, "lazygit"),
             (&RESTIC, "restic"),
             (&RCLONE, "rclone"),
         ] {
