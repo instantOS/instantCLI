@@ -9,6 +9,7 @@ use std::process::{Command, Output};
 use anyhow::Result;
 
 use super::types::MenuKeybind;
+#[cfg(target_os = "linux")]
 use crate::menu_utils::GamepadButton;
 use crate::menu_utils::gamepad;
 pub(super) use crate::menu_utils::gamepad::LabelLayout;
@@ -168,6 +169,7 @@ pub(super) fn run<A>(
     #[cfg(not(target_os = "linux"))]
     {
         let mut cmd = cmd;
+        let mut run = run;
         let _ = (navigation, keybinds, action);
         run(&mut cmd)
     }
