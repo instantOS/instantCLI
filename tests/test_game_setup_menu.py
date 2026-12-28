@@ -253,7 +253,13 @@ def verify_live_local_chooser():
         finally:
             os.close(writer)
 
-        screen = wait_for(terminal, b"Confirm which installation belongs to this backup.")
+        # Discovery may have to download the Ludusavi manifest after the release;
+        # the 18 MB download can take tens of seconds on a slow connection.
+        screen = wait_for(
+            terminal,
+            b"Confirm which installation belongs to this backup.",
+            timeout=60,
+        )
         screen += drain(terminal, 0.3)
         assert b"Detected Example" in plain(screen), "late installation did not appear"
         # A late Steam match should stay available for selection. Escape should
