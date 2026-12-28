@@ -5,6 +5,10 @@ Run Rust tests with `cargo test` and shell integration tests with
 and uses `jq` to read its path from Cargo. Standalone shell tests prepare it
 before changing `HOME`. A failed build stops the tests.
 
+Shell tests run concurrently (up to eight workers, or the CPU count if lower)
+because each test owns an isolated `TEST_ROOT`. Set `TESTS_JOBS=1` to reproduce
+the old sequential behavior when debugging a flaky test.
+
 Rust filesystem tests must own a `tempfile::TempDir` and keep every write under
 it. Do not reuse fixed paths in the user's home or temporary directory. The
 installer configuration tests use a thread-local `TempDir`, destroyed when the
