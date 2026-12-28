@@ -514,7 +514,10 @@ fn handle_chord(chords: &[String], stdin: bool, backend: MenuBackend) -> Result<
     }
 
     if combined.is_empty() {
-        return Err(anyhow!("Provide at least one chord specification"));
+        return Err(anyhow!(
+            "Provide at least one chord specification, e.g. `ins menu chord a:Apple b:Banana`.\n{}",
+            chord::CHORD_USAGE_HINT
+        ));
     }
 
     match backend.resolve(false) {

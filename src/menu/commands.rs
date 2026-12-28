@@ -88,9 +88,15 @@ pub enum MenuCommands {
     /// Get menu server status information
     Status,
     /// Show chord navigator for provided chords and print the selected sequence
+    #[command(
+        long_about = "Show a chord navigator for the provided chords and print the key sequence of the selected chord.\n\nEach positional argument is a CHORD:DESCRIPTION specification. CHORD is one or more keys pressed in order; chords sharing a key prefix are nested into submenus automatically. DESCRIPTION is the label shown for the chord and must not be empty.\n\nWith --stdin, specifications are read from standard input, one chord per line.",
+        after_help = "Examples:\n  ins menu chord a:Apple b:Banana c:Cherry\n  ins menu chord g:Goto ga:Admin gp:Profile\n  ins menu chord 'e:Edit with $EDITOR'\n  printf 'a:Apple\\nb:Banana\\n' | ins menu chord --stdin\n\nFormat:\n  CHORD:DESCRIPTION   CHORD is one or more keys pressed in order; shared prefixes form submenus.\n                      DESCRIPTION is the label shown for the chord. Quote arguments that\n                      contain spaces or shell characters."
+    )]
     Chord {
+        /// Chord specification in CHORD:DESCRIPTION form (repeatable)
         #[arg(value_name = "CHORD:DESCRIPTION")]
         chords: Vec<String>,
+        /// Read chord specifications from stdin, one per line
         #[arg(long)]
         stdin: bool,
         #[arg(short = 'b', long = "backend", value_enum, default_value_t = MenuBackend::Auto)]

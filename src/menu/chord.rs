@@ -158,9 +158,14 @@ struct ChordSpec {
     description: String,
 }
 
+/// User-facing reminder of the chord specification format, appended to usage errors.
+pub(crate) const CHORD_USAGE_HINT: &str = "Chord specifications use the form CHORD:DESCRIPTION, e.g. `a:Apple` or `g:Goto ga:Admin`; pass one argument per chord, or use --stdin for one chord per line.";
+
 pub fn run_chord_selection(chord_specs: &[String]) -> Result<Option<String>> {
     if chord_specs.is_empty() {
-        return Err(anyhow!("Provide at least one chord specification"));
+        return Err(anyhow!(
+            "Provide at least one chord specification, e.g. `ins menu chord a:Apple b:Banana`.\n{CHORD_USAGE_HINT}"
+        ));
     }
 
     let parsed_specs = parse_chord_specs(chord_specs)?;
@@ -185,13 +190,15 @@ fn parse_chord_specs(raw: &[String]) -> Result<Vec<ChordSpec>> {
     let mut seen = BTreeSet::new();
 
     for entry in raw {
-        let (sequence, description) = entry
-            .split_once(':')
-            .ok_or_else(|| anyhow!("Chord '{entry}' must be in KEY:DESCRIPTION format"))?;
+        let (sequence, description) = entry.split_once(':').ok_or_else(|| {
+            anyhow!("Chord '{entry}' must be in CHORD:DESCRIPTION format, e.g. `a:Apple`")
+        })?;
 
         let sequence = sequence.trim();
         if sequence.is_empty() {
-            return Err(anyhow!("Chord '{entry}' must specify at least one key"));
+            return Err(anyhow!(
+                "Chord '{entry}' must specify at least one key before ':', e.g. `a:Apple`"
+            ));
         }
 
         if !sequence.chars().all(|ch| !ch.is_control()) {
@@ -203,7 +210,7 @@ fn parse_chord_specs(raw: &[String]) -> Result<Vec<ChordSpec>> {
         let description = description.trim();
         if description.is_empty() {
             return Err(anyhow!(
-                "Chord '{entry}' must include a non-empty description after ':'"
+                "Chord '{entry}' must include a non-empty description after ':', e.g. `a:Apple` (quote the argument if the description contains spaces)"
             ));
         }
 
@@ -957,7 +964,16 @@ mod tests {
     #[test]
     fn errors_on_invalid_format() {
         let specs = vec!["invalid".to_string()];
-        assert!(parse_chord_specs(&specs).is_err());
+        let error = parse_chord_specs(&specs).unwrap_err().to_string();
+        assert!(error.contains("CHORD:DESCRIPTION"));
+        assert!(error.contains("a:Apple"));
+    }
+
+    #[test]
+    fn empty_spec_error_includes_usage_example() {
+        let error = run_chord_selection(&[]).unwrap_err().to_string();
+        assert!(error.contains("ins menu chord a:Apple b:Banana"));
+        assert!(error.contains("CHORD:DESCRIPTION"));
     }
 
     #[test]

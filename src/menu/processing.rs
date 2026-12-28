@@ -53,9 +53,10 @@ impl RequestProcessor {
     /// Handle chord request
     fn handle_chord_request(&self, chords: Vec<String>) -> Result<MenuResponse> {
         if chords.is_empty() {
-            return Ok(MenuResponse::Error(
-                "Chord request must include at least one chord".to_string(),
-            ));
+            return Ok(MenuResponse::Error(format!(
+                "Chord request must include at least one chord. {}",
+                chord::CHORD_USAGE_HINT
+            )));
         }
 
         match chord::run_chord_selection(&chords) {
