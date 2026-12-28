@@ -18,6 +18,13 @@ cross-compile = ["vendored"]
 [profile.dev.package.sha2]
 opt-level = 3
 
+# Tests and local dev builds recompile this crate often. Line tables keep
+# useful backtraces without the full type/variable debug info that dominates
+# link time and disk use. Override with CARGO_PROFILE_DEV_PACKAGE_INS_DEBUG=full
+# when a debugger needs the full information.
+[profile.dev.package.ins]
+debug = "line-tables-only"
+
 [profile.upload]
 inherits = "dev"
 opt-level = "z"
